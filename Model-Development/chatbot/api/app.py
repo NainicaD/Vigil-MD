@@ -4,6 +4,7 @@
   GET  /api/search?q=<text>&limit=10     search box hits (local index, no BigQuery)
   GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity
   POST /api/answer                       {"question": "...", "entity": null | {...}} -> an answer
+  POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
 
 Contract: the front-end handover (draft API, section 2). Responses never carry SQL or query
 parameters: "sources" are trimmed to the query name and tables. Errors are JSON with a status
@@ -22,6 +23,7 @@ import collections
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -32,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from answer import pipeline
 from answer import templates
+from api import auth
 from query_layer import backend as ql_backend
 from query_layer import config
 from query_layer import summary
@@ -96,8 +99,11 @@ class RateLimiter:
 
 
 def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
-               web_dist: str | None = None, rate_limit: int = RATE_LIMIT) -> FastAPI:
-    """Builds the app. Tests pass a Chatbot with fakes; the server opens the real one."""
+               web_dist: str | None = None, rate_limit: int = RATE_LIMIT,
+               user_db: str | None = None, jwt_secret: str | None = None,
+               auth_rounds: int = auth.BCRYPT_ROUNDS) -> FastAPI:
+    """Builds the app. Tests pass a Chatbot with fakes; the server opens the real one.
+    Accounts: user_db or VIGIL_USER_DB (default in memory), jwt_secret or VIGIL_JWT_SECRET."""
     dataset = dataset or config.DATASET
     state = {"bot": bot}
     limiter = RateLimiter(rate_limit)
@@ -129,9 +135,10 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
 
     @app.exception_handler(HTTPException)
     async def http_error(_, exc: HTTPException):
-        body = exc.detail if isinstance(exc.detail, dict) else {"status": "bad_request",
+        kind = "unauthorized" if exc.status_code == 401 else "bad_request"
+        body = exc.detail if isinstance(exc.detail, dict) else {"status": kind,
                                                                 "text": str(exc.detail)}
-        return JSONResponse(status_code=exc.status_code, content=body)
+        return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
     @app.get("/api/health")
     def health():
@@ -180,6 +187,15 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         out = chatbot().answer(body.question, entity=entity)
         out.pop("question", None)            # the client sent it; nothing personal echoed back
         return public(out)
+
+    secret = jwt_secret or os.environ.get("VIGIL_JWT_SECRET")
+    if not secret:
+        # Tokens then stop working at every restart and differ between instances.
+        logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
+        secret = secrets.token_urlsafe(32)
+    store = auth.UserStore(user_db or os.environ.get("VIGIL_USER_DB", ":memory:"))
+    auth_router, _ = auth.create_router(store, secret, rounds=auth_rounds, limited=limited)
+    app.include_router(auth_router)
 
     dist = web_dist or os.environ.get("VIGIL_WEB_DIST")
     if dist and Path(dist).is_dir():

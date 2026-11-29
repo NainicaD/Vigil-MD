@@ -7,12 +7,17 @@
  *   entities/*.json     GET /api/entity/<kind>/<id>, matched on entity.type + entity.id inside
  *                       each file, so file names do not matter
  *   answers/*.json      POST /api/answer, picked by keywords (MOCK_QUESTIONS below)
+ *   (in memory)         /api/auth/*: accounts last until the page is reloaded. One example
+ *                       account exists: MOCK_USER below.
  *
  * Small delays imitate the real API so the loading states can be seen.
  */
 import type { Api, CallOptions } from "../api/client";
-import { NotFoundError, ServiceUnavailableError } from "../api/errors";
-import type { AnswerEntity, AnswerResponse, EntityResponse, SearchResponse } from "../api/types";
+import { ApiMessageError, NotFoundError, ServiceUnavailableError } from "../api/errors";
+import type { AnswerEntity, AnswerResponse, EntityResponse, SearchResponse, User } from "../api/types";
+
+/** The example account in mock mode. */
+export const MOCK_USER = { username: "demo", password: "password123", full_name: "Demo User" };
 
 const searchFile = import.meta.glob<SearchResponse>("./search.json", { eager: true, import: "default" });
 const entityFiles = import.meta.glob<EntityResponse>("./entities/*.json", { eager: true, import: "default" });
@@ -99,10 +104,59 @@ export interface MockDelays {
   search: number;
   entity: number;
   answer: number;
+  auth?: number;
 }
 
-export function createMockApi(delays: MockDelays = { search: 200, entity: 300, answer: 1200 }): Api {
+/** A token shaped like a JWT (header.payload.signature) so the app can read its expiry. */
+function mockToken(username: string): string {
+  const payload = btoa(JSON.stringify({ sub: username, exp: Math.floor(Date.now() / 1000) + 3600 }));
+  return `mock.${payload}.signature`;
+}
+
+function tokenSubject(token: string): string | null {
+  try {
+    const sub: unknown = JSON.parse(atob(token.split(".")[1] ?? "")).sub;
+    return typeof sub === "string" ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
+export function createMockApi(delays: MockDelays = { search: 200, entity: 300, answer: 1200, auth: 400 }): Api {
+  const authDelay = delays.auth ?? 0;
+  // Keyed by lower-case username: names are unique regardless of case, as in the API.
+  const users = new Map<string, { user: User; password: string }>([
+    [MOCK_USER.username, { user: { username: MOCK_USER.username, full_name: MOCK_USER.full_name }, password: MOCK_USER.password }],
+  ]);
+  const loggedOut = () => new ApiMessageError(401, "unauthorized", "Please log in again.");
+
   return {
+    async register({ username, password, full_name }, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const key = username.toLowerCase();
+      if (users.has(key)) throw new ApiMessageError(409, "conflict", "That username is taken.");
+      const user: User = { username, full_name: full_name || null };
+      users.set(key, { user, password });
+      return copy(user);
+    },
+
+    async login(username, password, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const found = users.get(username.toLowerCase());
+      if (!found || found.password !== password) {
+        throw new ApiMessageError(401, "unauthorized", "Wrong username or password.");
+      }
+      return { access_token: mockToken(found.user.username), token_type: "bearer" };
+    },
+
+    async me(token, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const sub = tokenSubject(token);
+      const found = sub ? users.get(sub.toLowerCase()) : undefined;
+      if (!found) throw loggedOut();
+      return copy(found.user);
+    },
+
     async search(query, { signal, limit = 10 }: CallOptions & { limit?: number } = {}) {
       await sleep(delays.search, signal);
       const words = query.toLowerCase().split(/\s+/).filter(Boolean);

@@ -11,7 +11,10 @@ import type {
   AnswerResponse,
   EntityKind,
   EntityResponse,
+  RegisterRequest,
   SearchResponse,
+  TokenResponse,
+  User,
 } from "./types";
 
 export interface CallOptions {
@@ -23,7 +26,16 @@ export interface Api {
   search(query: string, options?: CallOptions & { limit?: number }): Promise<SearchResponse>;
   entity(kind: EntityKind, entityId: string, options?: CallOptions): Promise<EntityResponse>;
   answer(question: string, entity: AnswerEntity | null, options?: CallOptions): Promise<AnswerResponse>;
+  /** Create an account. Does not log in. */
+  register(user: RegisterRequest, options?: CallOptions): Promise<User>;
+  login(username: string, password: string, options?: CallOptions): Promise<TokenResponse>;
+  /** The logged-in user, from a token returned by login. */
+  me(token: string, options?: CallOptions): Promise<User>;
 }
+
+/** Shown when the API rejects a form without a message of its own (422). */
+export const REGISTER_INVALID_MESSAGE = "Please check the form and try again.";
+export const LOGIN_INVALID_MESSAGE = "Enter your username and password.";
 
 /** Path for one entity. IDs contain ":" (dev:…) and spaces (manufacturer names). */
 export function entityPath(kind: EntityKind, entityId: string): string {
@@ -33,7 +45,11 @@ export function entityPath(kind: EntityKind, entityId: string): string {
 type Fetch = typeof fetch;
 
 export function createHttpApi(cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeoutMs">, fetchFn: Fetch = fetch): Api {
-  async function request<T>(path: string, init: RequestInit & CallOptions): Promise<T> {
+  /** `messages`: text to show for an error status whose body carries no text of its own. */
+  async function request<T>(
+    path: string,
+    { messages, ...init }: RequestInit & CallOptions & { messages?: Record<number, string> },
+  ): Promise<T> {
     const timeout = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -55,7 +71,11 @@ export function createHttpApi(cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeou
         res = await fetchFn(`${cfg.apiBaseUrl}${path}`, {
           ...init,
           signal: timeout.signal,
-          headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+          headers: {
+            Accept: "application/json",
+            ...(init.body ? { "Content-Type": "application/json" } : {}),
+            ...(init.headers as Record<string, string> | undefined),
+          },
         });
       } catch (error) {
         if (timedOut) throw new ServiceUnavailableError("timeout", error);
@@ -72,6 +92,8 @@ export function createHttpApi(cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeou
           const status = "status" in body && typeof body.status === "string" ? body.status : null;
           throw new ApiMessageError(res.status, status, body.text);
         }
+        const fallback = messages?.[res.status];
+        if (fallback) throw new ApiMessageError(res.status, null, fallback);
         throw new ServiceUnavailableError("server");
       }
       try {
@@ -99,6 +121,24 @@ export function createHttpApi(cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeou
       const body: AnswerRequest = { question, entity };
       return request<AnswerResponse>("/answer", { method: "POST", body: JSON.stringify(body), signal });
     },
+    register(user, { signal } = {}) {
+      return request<User>("/auth/register", {
+        method: "POST", body: JSON.stringify(user), signal, messages: { 422: REGISTER_INVALID_MESSAGE },
+      });
+    },
+    login(username, password, { signal } = {}) {
+      // OAuth2 password flow: form fields, not JSON.
+      return request<TokenResponse>("/auth/login", {
+        method: "POST",
+        body: new URLSearchParams({ username, password }).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        signal,
+        messages: { 422: LOGIN_INVALID_MESSAGE },
+      });
+    },
+    me(token, { signal } = {}) {
+      return request<User>("/auth/me", { method: "GET", headers: { Authorization: `Bearer ${token}` }, signal });
+    },
   };
 }
 
@@ -119,4 +159,7 @@ export const api: Api = {
   search: async (...args) => (await apiPromise).search(...args),
   entity: async (...args) => (await apiPromise).entity(...args),
   answer: async (...args) => (await apiPromise).answer(...args),
+  register: async (...args) => (await apiPromise).register(...args),
+  login: async (...args) => (await apiPromise).login(...args),
+  me: async (...args) => (await apiPromise).me(...args),
 };

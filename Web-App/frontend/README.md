@@ -102,6 +102,15 @@ ESLint also blocks, as errors: `console` calls (questions can contain health det
 | Device page | `/device/<kind>/<entity_id>` | Name, company, product codes; total reports with the API's `counts_note` beside them; reports by event type; reports per year (bars, plus a table by event type); top device and patient problems and the "no patient harm reported" count; recalls in the API's order (newest first) with class, date, status, reason and more details; sources and data date. `found: false`: a note that there is no data. Unknown entry: "Page not found". Failure: the service message and **Try again**. |
 | Assistant | panel on every page | Opened from the header ("Ask the assistant") or a device page's button. On a device page it sends that device as `entity` and says so; elsewhere `entity: null`. Conversation kept on screen for the session only. Enter sends, Shift+Enter is a new line, Esc closes. Side panel on wide screens, full screen at 720 px and below. |
 
+| Log in | `/login` | Username and password (with **Show password**). Errors show the API's text, e.g. *"Wrong username or password."* After logging in, goes back to the page the header's **Log in** link was clicked on. |
+| Create an account | `/register` | Username (3–20 letters, numbers, `.` `_` `-`), optional full name, password (8+ characters) and confirmation. The form is checked before sending, with the same rules as the API, and the first problem is focused. A new account is logged in straight away. |
+
+**Accounts.** The header shows **Log in**, or *"Signed in as …"* and **Log out**. The token is
+kept in memory only, like the chat (§7): reloading the page logs you out, and the session ends
+when the token expires (60 minutes by default). Nothing on the site requires logging in yet.
+In mock mode accounts last until reload, and one example account exists:
+**demo** / **password123**.
+
 Assistant replies, by `status` (handover §5):
 
 | status | Shown |

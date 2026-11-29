@@ -12,6 +12,26 @@ export function isEntityKind(value: string | undefined | null): value is EntityK
   return !!value && (ENTITY_KINDS as readonly string[]).includes(value);
 }
 
+// ---------------------------------------------------------------- /api/auth (user accounts)
+
+export interface User {
+  username: string;
+  full_name: string | null;
+}
+
+/** POST /api/auth/register (JSON). */
+export interface RegisterRequest {
+  username: string;
+  password: string;
+  full_name?: string | null;
+}
+
+/** POST /api/auth/login (form fields username, password). */
+export interface TokenResponse {
+  access_token: string;
+  token_type: "bearer";
+}
+
 // ---------------------------------------------------------------- GET /api/search
 
 export interface SearchHit {

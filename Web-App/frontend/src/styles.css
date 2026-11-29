@@ -669,3 +669,75 @@ h2 {
 .safe-text li + li {
   margin-top: 0.25rem;
 }
+
+/* ---- log in and create an account ---- */
+.auth-page {
+  max-width: 440px;
+  margin: 0 auto;
+}
+.auth-form {
+  display: grid;
+  gap: 1.1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field .label {
+  margin-bottom: 2px;
+}
+.input {
+  width: 100%;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+/* No red (handover §4): an invalid field gets a heavier border and a bold message. */
+.input[aria-invalid="true"] {
+  border: 2px solid var(--ink);
+}
+.field-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.field-error {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.auth-form .notice {
+  margin: 0;
+}
+.auth-switch {
+  margin-top: 1rem;
+  text-align: center;
+}
+a.btn {
+  display: inline-block;
+  text-decoration: none;
+}
+.user-menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+.user-name {
+  color: var(--muted);
+}
