@@ -27,13 +27,14 @@ class FakeSearchIndex(test_answer.FakeIndex):
 
 
 def client(labels=("counts",), rows=None, fake=None, rate_limit=30, resolution=None,
-           event_sink=lambda event: None):
+           event_sink=lambda event: None, search_rate_limit=60):
     bot, fake_bq, _ = test_answer.make_bot(list(labels), resolution=resolution, rows=rows,
                                            client=fake)
     bot.index = FakeSearchIndex(
         resolution or search.Resolution("resolved", [test_answer.hit()], "dreamstation"))
     return TestClient(api.create_app(bot=bot, dataset="vigil_md_test", rate_limit=rate_limit,
-                                     event_sink=event_sink)), fake_bq
+                                     event_sink=event_sink,
+                                     search_rate_limit=search_rate_limit)), fake_bq
 
 
 def test_health_reports_fingerprints_and_runs_no_query():
@@ -137,7 +138,25 @@ def test_questions_are_rate_limited_per_client():
     codes = [c.post("/api/answer", json={"question": "What can you do?"}).status_code
              for _ in range(3)]
     assert codes == [200, 200, 429]
-    assert c.get("/api/search", params={"q": "dreamstation"}).status_code == 200   # not limited
+    assert c.get("/api/search", params={"q": "dreamstation"}).status_code == 200   # own budget
+
+
+def test_search_is_rate_limited_on_its_own_budget():
+    c, _ = client(search_rate_limit=2)
+    codes = [c.get("/api/search", params={"q": "dreamstation"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    # The question budget is untouched: a search box must not spend a visitor's answers.
+    assert c.post("/api/answer", json={"question": "What can you do?"}).status_code == 200
+
+
+def test_docs_are_off_unless_enabled(monkeypatch):
+    c, _ = client()
+    assert c.get("/api/docs").status_code == 404
+    assert c.get("/api/openapi.json").status_code == 404
+    monkeypatch.setattr(api, "DOCS", True)
+    on, _ = client()
+    assert on.get("/api/docs").status_code == 200
+    assert on.get("/api/openapi.json").status_code == 200
 
 
 def test_rate_limiter_window_slides():

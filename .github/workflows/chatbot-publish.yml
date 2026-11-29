@@ -199,7 +199,8 @@ jobs:
           gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$PROJECT" \
             --service-account "$RUNTIME_SA" --min-instances 0 --max-instances 2 \
             --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
-            --set-env-vars VIGIL_BQ_DATASET="$DATASET" --no-traffic --tag "$REV_TAG" --quiet
+            --set-env-vars VIGIL_BQ_DATASET="$DATASET",VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3 \
+            --no-traffic --tag "$REV_TAG" --quiet
           describe() { gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" "$@"; }
           echo "revision=$(describe --format='value(status.latestCreatedRevisionName)')" >> "$GITHUB_OUTPUT"
           url=$(describe --format=json | python -c "import json, os, sys; print(next(t['url'] for t in json.load(sys.stdin)['status']['traffic'] if t.get('tag') == os.environ['REV_TAG']))")

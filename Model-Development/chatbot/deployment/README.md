@@ -1,0 +1,170 @@
+# Chatbot public access — runbook
+
+`public_access.sh` controls whether the `vigil-md` Cloud Run service is reachable from the
+internet, and the BigQuery ceiling that bounds what that costs.
+
+Run everything from this directory:
+
+```bash
+cd Model-Development/chatbot/deployment
+```
+
+> **`publish` makes the service callable by anyone on the internet, with no credentials.**
+> Every route becomes public, including the export routes. `rollback` undoes it in seconds.
+
+## Before you touch anything
+
+```bash
+./public_access.sh status
+```
+
+Read-only. Prints the service URL, ingress setting, who currently holds `roles/run.invoker`, and
+the effective BigQuery daily query quota.
+
+Any subcommand accepts `--print-only`, which prints the exact `gcloud` calls and makes none:
+
+```bash
+./public_access.sh publish --print-only
+./public_access.sh quota --print-only
+```
+
+Use it before running anything for real, and when you want a teammate to review what a command
+will do. This is the same `--print-only` contract the warehouse scripts use.
+
+## The daily quota is the thing that caps the bill
+
+The project has a BigQuery custom quota on query usage per day. It is **proactive** — a query that
+would exceed the remaining allowance is refused rather than cut off part-way — so it is a real
+ceiling, not an alarm.
+
+```bash
+./public_access.sh quota                 # show the current value
+./public_access.sh quota --set 102400    # 102400 MB = 100 GiB/day
+```
+
+Current value is **52429 MB/day (~51 GiB)**, which caps BigQuery spend near **$10/month worst
+case**.
+
+**Know the tradeoff before going public.** At `VIGIL_MAX_GB_PER_QUESTION=0.25`, ~51 GiB/day is
+roughly **200 questions per day**. Once the quota is spent, BigQuery refuses queries for everyone
+until midnight Pacific — the app stays up but answers stop. That is deliberate: a bounded outage
+beats an unbounded bill. If that ceiling is too low, raise it *before* publishing, because
+**lowering a quota takes minutes but raising one goes through Google's approval process.**
+
+## Budget alert
+
+```bash
+./public_access.sh budget                # $25/month, alerts at 50% and 90%
+./public_access.sh budget --amount 50
+```
+
+Needs `roles/billing.costsManager` on the billing account. If it fails with `PERMISSION_DENIED`,
+the script prints the exact grant command. This is a backstop for non-BigQuery spend (Cloud Run,
+egress, storage) — the quota above already covers BigQuery.
+
+## Going public
+
+```bash
+./public_access.sh publish
+```
+
+Asks you to type the service name to confirm. `--yes` skips the prompt — use it only in automation
+that already got a human decision. The command is idempotent: run it twice and the second run
+reports that nothing needed doing.
+
+Verify:
+
+```bash
+./public_access.sh status
+curl -s -o /dev/null -w '%{http_code}\n' "$(gcloud run services describe vigil-md \
+  --region us-central1 --project vigil-md-1792696816 --format='value(status.url)')/api/health"
+```
+
+Expect `200` with no auth token. Then watch BigQuery bytes scanned for the first 24 hours.
+
+## Rolling back
+
+```bash
+./public_access.sh rollback
+```
+
+Removes `allUsers` from the invoker role. Takes effect in seconds. Also idempotent.
+
+## Verify with curl, not the browser
+
+**The frontend registers a service worker.** It caches the app shell and serves it with no network
+request at all, so the site keeps loading normally in your browser long after the service has gone
+private. Incognito does not help: all incognito windows share one session, and the worker is
+registered within it.
+
+This has already caused one false alarm — the site appeared public after a correct rollback.
+
+Always check with:
+
+```bash
+curl -sI 'https://vigil-md-dzkyxiwfvq-uc.a.run.app/api/health' | head -3
+```
+
+`HTTP/2 403` with `server: Google Frontend` means the service is private: Google rejects the
+request before it reaches the container. `200` means it is public.
+
+A browser can never authenticate to a private Cloud Run service — that needs a `Bearer` identity
+token, which browsers do not send. So a page that renders while curl returns 403 is being served
+from your machine, not from Cloud Run.
+
+To clear it in Chrome: DevTools → Application → Service Workers → **Unregister**, then hard-reload.
+
+## Configuration
+
+**This repository is public.** Before running anything:
+
+```bash
+cp .env.example .env     # then fill in VIGIL_BILLING_ACCOUNT
+```
+
+`.env` is already ignored by the repo's `.gitignore` (any file named `.env`, at any depth), so it
+never reaches the public repository. The script sources it automatically.
+
+| Variable | Default | In git? |
+|---|---|---|
+| `VIGIL_BILLING_ACCOUNT` | **none — required for `budget`** | no, set it in `.env` |
+| `VIGIL_PROJECT` | `vigil-md-1792696816` | yes |
+| `VIGIL_REGION` | `us-central1` | yes |
+| `VIGIL_SERVICE` | `vigil-md` | yes |
+| `VIGIL_QUOTA_MB` | `52429` | yes |
+| `VIGIL_BUDGET_USD` | `25` | yes |
+
+Only the billing account is withheld. The project, region and service names are **not secrets** —
+they already appear in `.github/workflows/`, `.dvc/config` and the pipeline docs, and none of them
+grants access to anything. GCP access is controlled by IAM, not by keeping identifiers quiet.
+Treating them as secrets would mean scrubbing a dozen committed files for no security gain.
+
+`budget` refuses to run without a billing account rather than falling back to a default, so a
+teammate who has not set up `.env` gets a clear error instead of touching the wrong account.
+
+## Permissions each subcommand needs
+
+| Subcommand | Needs |
+|---|---|
+| `status` | `roles/run.viewer`, and Service Usage read for the quota line |
+| `quota` | `roles/serviceusage.serviceUsageAdmin` to change it |
+| `budget` | `roles/billing.costsManager` on the billing account |
+| `publish` / `rollback` | `roles/run.admin` (or `run.developer` + `iam.serviceAccountUser`) |
+
+## What this does not do
+
+No load balancer, no Cloud Armor, no VPC. The service is published on its `run.app` URL directly.
+
+That means **there is no per-client rate limiting you can trust.** The app's own limiter keys on
+`X-Forwarded-For`, which a visitor can forge, and its state is per-process so it does not hold
+across instances. Abuse is bounded by the daily quota, not by the limiter — one determined visitor
+can exhaust the day's BigQuery allowance for everybody.
+
+Fixing that properly means an external Application Load Balancer with Cloud Armor in front,
+roughly $18-25/month, plus disabling the default `run.app` URL (otherwise visitors route around
+Cloud Armor) and updating the CI smoke test in `.github/workflows/chatbot-publish.yml`. Worth
+doing if the URL gets a custom domain or starts seeing real traffic. Not worth it before then.
+
+The data side needs nothing further: BigQuery has no public endpoint, the runtime service account
+holds only `bigquery.jobUser` plus READER on `vigil_md_prod`, and `assert_read_only()` rejects any
+non-`SELECT` before it runs.
