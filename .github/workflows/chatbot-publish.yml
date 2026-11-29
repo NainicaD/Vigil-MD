@@ -226,7 +226,21 @@ jobs:
       - name: Move all traffic to the new revision
         env:
           REVISION: ${{ steps.deploy.outputs.revision }}
+          TAG_URL: ${{ steps.deploy.outputs.url }}
         run: |
+          # A tracked HOLD file keeps traffic where it is: the revision is still built, deployed
+          # and smoke-tested, but a rollback is not undone by the next merge. deployment/README.md.
+          HOLD=Model-Development/chatbot/deployment/HOLD
+          if [ -f "$HOLD" ]; then
+            echo "::warning::Deploy hold in place - traffic NOT moved to $REVISION."
+            { echo "### Deploy hold in place - traffic not moved"; echo "";
+              echo "- built and smoke-tested \`$REVISION\`, but left traffic where it was";
+              echo "- preview it at its tag URL: $TAG_URL";
+              echo "- release it by deleting \`$HOLD\` (that merge promotes as usual)"; echo "";
+              echo "Reason given in \`HOLD\`:"; echo ""; sed 's/^/> /' "$HOLD";
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           gcloud run services update-traffic "$SERVICE" --to-revisions "$REVISION=100" \
             --region "$REGION" --project "$PROJECT"
           # drop the tag URLs of earlier CI deploys (their revisions stay, for a manual rollback)
@@ -235,6 +249,6 @@ jobs:
           if [ -n "$old" ]; then
             gcloud run services update-traffic "$SERVICE" --remove-tags "$old" --region "$REGION" --project "$PROJECT"
           fi
-          { echo "### Deployed to Cloud Run (private)"; echo "";
+          { echo "### Deployed to Cloud Run"; echo "";
             echo "- revision \`$REVISION\`, image \`$IMAGE\`"; echo "- router \`$VERSION\`, dataset \`$DATASET\`";
             echo "- the previous revision stays available: \`gcloud run services update-traffic $SERVICE --to-revisions <revision>=100\`"; } >> "$GITHUB_STEP_SUMMARY"

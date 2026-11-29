@@ -90,6 +90,47 @@ Expect `200` with no auth token. Then watch BigQuery bytes scanned for the first
 
 Removes `allUsers` from the invoker role. Takes effect in seconds. Also idempotent.
 
+## Rolling back a bad deploy safely
+
+**A traffic rollback on its own does not survive.** `chatbot-publish.yml` promotes every successful
+deploy to 100% traffic with no human gate, so the next merge to `main` that touches
+`Model-Development/chatbot/**` will re-ship whatever you rolled back from.
+
+Do it in this order. Step 1 is the urgent one and needs only Cloud Run permissions:
+
+```bash
+# 1. Move traffic back. Immediate.
+gcloud run services update-traffic vigil-md --to-revisions REVISION=100 \
+  --region us-central1 --project vigil-md-1792696816
+
+# 2. Stop the next merge undoing it: commit a HOLD file saying why.
+printf 'Rolled back to REVISION on YYYY-MM-DD: <what broke>\n' \
+  > Model-Development/chatbot/deployment/HOLD
+# commit and push it
+
+# 3. Fix forward and merge as usual. CI keeps building, deploying and smoke-testing
+#    each revision - it just leaves traffic alone, and the tag URLs stay reachable.
+
+# 4. Release: delete HOLD and merge. That merge promotes as normal.
+```
+
+`./public_access.sh status` shows whether a hold is set, and every held CI run prints a warning
+plus a summary naming the revision it built and its tag URL.
+
+Two things that are easy to miss:
+
+- **Deleting `HOLD` is a deploy decision.** A merge that removes it promotes on the next run.
+  Reviewers should treat it as such.
+- **A rollback also rolls back the search index.** The SQLite index is baked into the image at
+  build time, so moving to an older revision moves the data snapshot with it.
+
+To list revisions you can roll back to:
+
+```bash
+gcloud run revisions list --service vigil-md --region us-central1 \
+  --project vigil-md-1792696816 --format="table(metadata.name, status.conditions[0].lastTransitionTime)"
+```
+
 ## Verify with curl, not the browser
 
 **The frontend registers a service worker.** It caches the app shell and serves it with no network

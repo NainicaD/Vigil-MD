@@ -78,6 +78,13 @@ is_public() {
 cmd_status() {
   say "project : $PROJECT"
   say "service : $SERVICE ($REGION)"
+  # Local file, no API call: shown even with --print-only, and when gcloud cannot reach anything.
+  if [ -f "$HERE/HOLD" ]; then
+    say "hold    : SET - CI builds and smoke-tests, but will NOT move traffic"
+    sed 's/^/          > /' "$HERE/HOLD"
+  else
+    say "hold    : none - CI promotes each successful deploy to 100% traffic"
+  fi
   say ""
   if [ "$PRINT_ONLY" -eq 1 ]; then
     say "would run:"
