@@ -226,14 +226,35 @@ def test_gate_blocks_publishing(wf):
     assert gate < publish, names
     assert "--report-only" not in steps[gate]["run"]        # a worse model fails the job
     assert "if" not in steps[gate]                          # the gate always runs after training
-    assert steps[publish]["if"] == ("success() && (github.event_name == 'push' || "
-                                    "(github.event_name == 'workflow_dispatch' && inputs.publish))")
+    publish_if = ("success() && ((github.event_name == 'push' && steps.inputs.outputs.changed == 'true') || "
+                  "(github.event_name == 'workflow_dispatch' && inputs.publish))")
+    assert steps[publish]["if"] == publish_if
+    setup = next(s for s in steps if s.get("uses", "").startswith("google-github-actions/setup-gcloud"))
+    assert setup["if"] == publish_if
     assert "--lineage ci" in steps[publish]["run"] and '--semver "$SEMVER"' in steps[publish]["run"]
     assert '--package "$PACKAGE"' in steps[publish]["run"]
     assert "--print-only" not in steps[publish]["run"]
     env = wf["jobs"]["train"]["env"]
     assert env["SEMVER"] == "${{ github.event.inputs.semver || 'auto' }}"          # a push: auto
     assert env["PACKAGE"] == "${{ github.event.inputs.package || 'matching-same-device' }}"
+
+
+def test_a_push_publishes_only_when_a_training_input_changed(wf):
+    steps = wf["jobs"]["train"]["steps"]
+    i = next(k for k, s in enumerate(steps) if s.get("id") == "inputs")
+    check = steps[i]
+    assert check["if"] == "github.event_name == 'push'"
+    assert check["env"]["BEFORE"] == "${{ github.event.before }}"
+    lines = [line.strip() for line in check["run"].splitlines() if line.strip()]
+    assert lines[0] == "set -o pipefail"
+    assert lines[1].startswith('python ci/training_changed.py --before "$BEFORE" --after "$GITHUB_SHA" '
+                               '--github-output "$GITHUB_OUTPUT"')
+    publish = next(k for k, s in enumerate(steps) if "s11_package_final" in s.get("run", ""))
+    assert i < publish
+    mail = steps[-1]["env"]
+    assert mail["PUBLISH_REQUESTED"] == ("${{ (github.event_name == 'push' && steps.inputs.outputs.changed == 'true') "
+                                         "|| (github.event_name == 'workflow_dispatch' && inputs.publish) }}")
+    assert "no training input" in mail["PUBLISH_NOT_REQUESTED_WHY"]
 
 
 def test_dispatch_inputs_for_the_retraining_trigger(wf):

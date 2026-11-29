@@ -10,7 +10,7 @@ code runs, and (on the shared branches) retrains the models on the real BigQuery
 |---|---|---|---|---|
 | `test` | every pull request and push that touches `Model-Development/` | no | `python -m pytest`: the mocked tests | ~2 min |
 | `smoke-train` | same | no | `ci/make_ci_feature_table.py` makes a synthetic feature table, `s05` builds the hand-sheet features from the committed sheet, `s06` trains all four models on the synthetic table (1 trial, no MLflow), `ci/check_training_outputs.py` checks the outputs, `s08` scores the hand sheet, `ci/gate.py --report-only` proves the gate runs (never fails here) | ~3 min |
-| `train` | push to `main` (a merged PR), **Actions → model-training → Run workflow**, or the retraining trigger of the Airflow DAGs (by API) | yes | `s03 → s04 → s05 → s06 → s08` on the real label set, checks the outputs, runs the **model gate**, uploads the results; on a push or a run with `publish=true`, if the gate passed, **publishes** the model to Artifact Registry (`s11`); then e-mails the result (`ci/notify.py`) | 20-60 min |
+| `train` | push to `main` (a merged PR), **Actions → model-training → Run workflow**, or the retraining trigger of the Airflow DAGs (by API) | yes | `s03 → s04 → s05 → s06 → s08` on the real label set, checks the outputs, runs the **model gate**, uploads the results; on a push that changed a training input (`ci/training_changed.py`) or a run with `publish=true`, if the gate passed, **publishes** the model to Artifact Registry (`s11`); then e-mails the result (`ci/notify.py`) | 20-60 min |
 
 - `train` needs `test` and `smoke-train` to pass first.
 - A newer push to the same branch cancels the older push run (`concurrency`). Runs started by hand or by the trigger have their own group and are not cancelled by a push.
@@ -50,12 +50,24 @@ code runs, and (on the shared branches) retrains the models on the real BigQuery
   The champion's hand numbers (precision 1.000, 0 FP) are optimistic: the C1 rule was written after
   looking at v1.0.0's false positives on the same hand sheet. So a new model loses 0.04 hand precision
   (about 3 false positives) against an inflated reference before the tolerance fails it.
-- **Publish** (`s11 --semver auto --lineage ci`, push only, after the gate passed): the next PATCH
+- **Publish** (`s11 --semver auto --lineage ci`, after the gate passed; on a push only when the push
+  changed a training input, see below; or a run with `publish=true`): the next PATCH
   version of `matching-same-device` in `vigil-md-models`, annotated `mlflow=gh-run-<id>`,
   `git=git-<sha7>`. `ci/publish.py` refuses again if `gate.json` did not pass or the tree has
   uncommitted files. It skips a version that already exists, and it skips a bundle that decides like the
   newest published version (same `model.json` and `tfidf.pkl` checksums, cutoff and IE gate): a retrain that
-  reproduces the model gets no new version. v1.1.1 was such a copy of v1.1.0, published before this check.
+  reproduces the model gets no new version. v1.1.1 and v1.1.2 are such copies of v1.1.0, published before
+  this check (the matching DAGs keep using v1.1.0: `Data-Pipeline/docs/MATCHING_RUNBOOK.md` section 3).
+- **Training inputs** (`ci/training_changed.py`): the push's changed files are compared with a list (the
+  scripts `s03`-`s06` and `s11`, `eval/`, `vigil_model/`, `labels/`, `sql/labels/`, `ci/gate.py`,
+  `ci/gate.json`, `ci/champion_metrics.json`, `ci/publish.py`, the requirements files and this workflow).
+  A push that changed none of them trains and gates but does not publish; the e-mail says "not
+  published: this push changed no training input". Why: the label and query data come from a GitHub
+  cache that GitHub deletes after 7 days without use. On a miss, `s04` reads the live prod tables, so the
+  model files differ a little and the identical-files check above would not stop a new version for a
+  docs-only push; the matching DAGs would then score all of prod again. When the changed files are not
+  known (a new branch, a force push), the run publishes. A script added to the training chain must be
+  added to the list (`tests/test_training_changed.py` checks that every listed file exists).
 
 ## 3. One-time GCP setup (done 2026-11-13)
 
@@ -124,7 +136,8 @@ gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT_ID"
 The file is on `main`, so manual runs (with the `trials` and `refresh_data` inputs) are available;
 a manual run trains and gates, and publishes only with `publish=true`. Training also runs on a push to `main` that touches
 `Model-Development/matching/` (a merged pull request), and a push run publishes the next patch version
-when the gate passes.
+when the gate passes and the push changed a training input (section 2, "Training inputs"). To publish
+after a push that did not, start a run by hand with `publish=true`.
 
 ## 4. Cost
 

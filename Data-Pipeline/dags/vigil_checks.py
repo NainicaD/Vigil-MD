@@ -9,7 +9,10 @@ check    = anomaly checks (scripts/warehouse/check_staging.py)
 Both exit 3 when they find a data problem. That is not retried, because the
 data would be the same; other errors are retried as usual.
 """
+import hashlib
+import re
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from airflow.sdk.exceptions import AirflowFailException
 
@@ -118,8 +121,8 @@ MATCHING_DIR = "../Model-Development/matching"          # relative to Data-Pipel
 CANDIDATES_SCRIPT = f"{MATCHING_DIR}/scripts/s13_build_candidates.py"
 SCORE_SCRIPT = f"{MATCHING_DIR}/scripts/s12_score_pairs.py"
 MODEL_LINKS_SCRIPT = "scripts/warehouse/load_model_links.py"
-# Downloaded by hand from Artifact Registry (package matching-same-device); see the DAG docstring.
-MATCHING_BUNDLE = f"{MATCHING_DIR}/models/matching-same-device-v1.1.0"
+# The bundle is no longer a fixed folder: task sync_bundle (vigil_helpers.sync_bundle) picks the newest
+# published model (see BUNDLE_PIN_VARIABLE below for a rollback).
 MATCHING_WORK_DIR = "/opt/airflow/logs/matching"         # outside the repo, shared by the workers
 CHECK_WORK_DIR = f"{MATCHING_WORK_DIR}/check"            # vigil_md_matching_check: never mixed
 WORK_DIRS = {"vigil_md_matching": MATCHING_WORK_DIR, "vigil_md_matching_check": CHECK_WORK_DIR}
@@ -149,6 +152,80 @@ RETRAIN_WORKFLOW = "model-training.yml"
 RETRAIN_REF = "main"            # the branch the triggered run trains from; DAG param retrain_ref
 RETRAIN_PACKAGE = "matching-same-device"   # where a passing model is published; DAG param retrain_package
 RETRAIN_SEMVER = "auto"         # newest + 1 patch; a test package's first version needs e.g. 0.0.1
+
+
+# ── Model bundle pick-up (Model Deployment guidelines 5.4, the redeploy) ──────
+# sync_bundle (first task of both matching DAGs) uses the newest published model: the newest version,
+# or an older one that decides exactly like it (bundle_to_use). Only bundles that passed the model gate
+# are published, so the newest one is approved.
+BUNDLE_FILES = ("model.json", "tfidf.pkl", "meta.json", "README.txt")   # what manifest.json must list
+# An Airflow Variable holding a bundle folder (relative to Data-Pipeline/) pins both matching DAGs to
+# it, scheduled runs included, until the Variable is deleted (rollback). The DAG param bundle still
+# wins for one run.
+BUNDLE_PIN_VARIABLE = "vigil_md_matching_bundle"
+
+
+def versions_newest_first(names: list[str]) -> list[str]:
+    """The version names of the form v<MAJOR>.<MINOR>.<PATCH>, newest first. The numbers are compared
+    as numbers, so v1.1.10 is newer than v1.1.9 (as text it would not be). Names of another form are
+    ignored. Pure function."""
+    found = [(tuple(int(g) for g in m.groups()), name) for name in names
+             if (m := re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", name))]
+    return [name for _, name in sorted(found, reverse=True)]
+
+
+def newest_version(names: list[str]) -> str | None:
+    """The highest version name of the form v<MAJOR>.<MINOR>.<PATCH>, or None if there is none.
+    Pure function."""
+    ordered = versions_newest_first(names)
+    return ordered[0] if ordered else None
+
+
+def bundle_decisions(manifest: dict, meta: dict) -> tuple | None:
+    """What decides a pair: the model and encoder files (their sha256 in manifest.json), the cutoff and
+    the IE gate version (meta.json). The same rule as decisions() in
+    Model-Development/matching/ci/publish.py, which refuses to publish a bundle that decides like the
+    newest one. None when the manifest names no model or encoder file. Pure function."""
+    sha = manifest.get("sha256", {})
+    if not sha.get("model.json") or not sha.get("tfidf.pkl"):
+        return None
+    return (sha["model.json"], sha["tfidf.pkl"], meta.get("cutoff"), meta.get("ie_gate", "e6_e3b"))
+
+
+def bundle_to_use(versions: list[str], decisions_of) -> str | None:
+    """The version to use: the newest one, or the oldest of the versions just before it that decide
+    exactly like it (bundle_decisions). v1.1.1 and v1.1.2 repeat v1.1.0's files (published on 2026-11-13,
+    before publish.py skipped such copies); taking v1.1.2 would change the model label of the links and
+    make the next run score every MAUDE row again for nothing. The walk stops at the first version that
+    decides differently or whose decisions are unknown (None). versions: any order; decisions_of(version)
+    -> tuple or None (it may raise: the caller decides). Pure apart from decisions_of."""
+    ordered = versions_newest_first(versions)
+    if not ordered:
+        return None
+    chosen = ordered[0]
+    newest = decisions_of(chosen)
+    if newest is None:
+        return chosen
+    for older in ordered[1:]:
+        if decisions_of(older) != newest:
+            break
+        chosen = older
+    return chosen
+
+
+def bundle_problems(folder: str | Path, manifest: dict) -> list[str]:
+    """What is wrong with a downloaded bundle folder, compared with its manifest.json (already read
+    into a dict). Empty list = every file is there and has the sha256 the manifest names. Reads the
+    files, changes nothing."""
+    listed = manifest.get("sha256", {})
+    problems = [f"{name}: not listed in manifest.json" for name in BUNDLE_FILES if name not in listed]
+    for name, expected in listed.items():
+        path = Path(folder) / name
+        if not path.exists():
+            problems.append(f"{name}: missing")
+        elif hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            problems.append(f"{name}: sha256 differs from manifest.json")
+    return problems
 
 
 def retrain_reason(precision: float | None = None, psi: float | None = None,
