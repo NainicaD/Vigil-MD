@@ -291,65 +291,100 @@ def download_bundle_file(package: str, version: str, file_name: str, dest: Path,
     dest.write_bytes(r.content)
 
 
-def _read_manifest(folder: Path) -> dict:
-    """manifest.json of a bundle folder, or {} when it is missing (bundle_problems then fails
-    every file)."""
+def _read_json(path: Path) -> dict:
+    """A JSON file as a dict, or {} when it is missing."""
     import json  # pylint: disable=import-outside-toplevel
-    path = folder / "manifest.json"
     return json.loads(path.read_text()) if path.exists() else {}
 
 
-def _newest_local_bundle(package: str, models: Path) -> str | None:
-    """The newest bundle version of `package` already on disk that passes the sha256 check."""
-    from vigil_checks import bundle_problems, newest_version  # pylint: disable=import-outside-toplevel
+def _read_manifest(folder: Path) -> dict:
+    """manifest.json of a bundle folder, or {} when it is missing (bundle_problems then fails
+    every file)."""
+    return _read_json(folder / "manifest.json")
+
+
+def _local_decisions(folder: Path) -> tuple | None:
+    """bundle_decisions of a bundle folder on disk (its manifest.json and meta.json)."""
+    from vigil_checks import bundle_decisions  # pylint: disable=import-outside-toplevel
+    return bundle_decisions(_read_manifest(folder), _read_json(folder / "meta.json"))
+
+
+def _local_bundle_to_use(package: str, models: Path) -> str | None:
+    """The version to use among the intact bundles of `package` already on disk, by the same rule as
+    for the registry (vigil_checks.bundle_to_use): with v1.1.0 and an identical v1.1.2 on disk, v1.1.0."""
+    from vigil_checks import bundle_problems, bundle_to_use  # pylint: disable=import-outside-toplevel
     if not models.exists():
         return None
     prefix = f"{package}-"
     good = []
     for folder in models.iterdir():
         # "matching-same-device-v1.1.0" -> "v1.1.0". A folder of another package
-        # ("matching-same-device-test-v0.0.1" -> "test-v0.0.1") is not a version name, so it is ignored.
+        # ("matching-same-device-test-v0.0.1" -> "test-v0.0.1") is not a version name, so it is ignored;
+        # so is a download in progress (".matching-same-device-v1.1.3.<random>.partial").
         if folder.is_dir() and folder.name.startswith(prefix):
             if not bundle_problems(folder, _read_manifest(folder)):
                 good.append(folder.name[len(prefix):])
-    return newest_version(good)
+    return bundle_to_use(good, lambda v: _local_decisions(models / f"{prefix}{v}"))
+
+
+def _published_decisions(package: str, version: str, models: Path, session) -> tuple | None:
+    """bundle_decisions of a published version: from the folder on disk when it is there and intact,
+    else from its manifest.json and meta.json in the registry (two small files, about 2 KB)."""
+    import tempfile  # pylint: disable=import-outside-toplevel
+    from vigil_checks import bundle_decisions, bundle_problems  # pylint: disable=import-outside-toplevel
+    folder = models / f"{package}-{version}"
+    if folder.is_dir() and not bundle_problems(folder, _read_manifest(folder)):
+        return _local_decisions(folder)
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in ("manifest.json", "meta.json"):
+            download_bundle_file(package, version, name, Path(tmp) / name, session)
+        return bundle_decisions(_read_json(Path(tmp) / "manifest.json"), _read_json(Path(tmp) / "meta.json"))
 
 
 def sync_bundle(package: str = BUNDLE_PACKAGE, session=None, root: Path = REPO) -> dict:
-    """Make sure the newest published bundle of `package` is on disk and intact, and say which one
-    to use. Returns {"bundle": folder relative to Data-Pipeline/, "version": "v1.1.3",
-    "new": True if it was downloaded just now}.
+    """Make sure the bundle of `package` to use is on disk and intact, and say which one it is.
+    Returns {"bundle": folder relative to Data-Pipeline/, "version": "v1.1.3",
+    "new": True if it was downloaded just now, "fallback": None, or the registry error when the
+    registry could not be used and a bundle already on disk was taken}.
 
+    - Which version: the newest published one, or the oldest of the versions just before it with the
+      same model files, cutoff and IE gate (vigil_checks.bundle_to_use), so a republished copy never
+      changes the links' model label and never makes the next run score every MAUDE row again.
     - Already on disk and intact: used as it is, no download.
-    - Not on disk: the files are downloaded into a temporary folder, checked against manifest.json,
-      and only then renamed to the real folder, so a half-finished download is never used.
-    - Artifact Registry cannot be reached (no network, no login): the newest intact bundle already
-      on disk is used, with a warning. With none on disk, this fails.
+    - Not on disk: the files are downloaded into a temporary folder of this run only, checked against
+      manifest.json, and only then renamed to the real folder, so a half-finished download is never
+      used. If another run (the other matching DAG) finished the same download first, its folder is
+      checked and used.
+    - Artifact Registry cannot be used (no network, no login, no permission, a broken version): the
+      bundle on disk chosen by the same rule is used and "fallback" names the error (choose_bundle
+      e-mails it). With none on disk, this fails.
     - A damaged bundle (a sha256 that differs from manifest.json) always fails; it is never used.
     root: the Data-Pipeline folder (tests pass a temporary one)."""
     import shutil  # pylint: disable=import-outside-toplevel
-    from vigil_checks import BUNDLE_FILES, MATCHING_DIR, bundle_problems, newest_version  # pylint: disable=import-outside-toplevel
+    import tempfile  # pylint: disable=import-outside-toplevel
+    from vigil_checks import BUNDLE_FILES, MATCHING_DIR, bundle_problems, bundle_to_use  # pylint: disable=import-outside-toplevel
 
     models_rel = f"{MATCHING_DIR}/models"           # relative to Data-Pipeline/, as the bundle param
     models = root / models_rel
 
-    def result(version: str, new: bool) -> dict:
-        return {"bundle": f"{models_rel}/{package}-{version}", "version": version, "new": new}
+    def result(version: str, new: bool, fallback: str | None = None) -> dict:
+        return {"bundle": f"{models_rel}/{package}-{version}", "version": version, "new": new,
+                "fallback": fallback}
 
     def fall_back(error: Exception) -> dict:
-        local = _newest_local_bundle(package, models)
+        local = _local_bundle_to_use(package, models)
         if local is None:
-            raise RuntimeError(f"Artifact Registry could not be reached ({error}) and no intact "
+            raise RuntimeError(f"Artifact Registry could not be used ({error}) and no intact "
                                f"{package} bundle is on disk in {models_rel}") from error
-        log.warning("Artifact Registry could not be reached (%s): using %s, already on disk",
-                    error, local)
-        return result(local, new=False)
+        log.warning("Artifact Registry could not be used (%s): using %s, already on disk", error, local)
+        return result(local, new=False, fallback=f"{type(error).__name__}: {error}"[:500])
 
-    # 1. which version is the newest published one?
+    # 1. which version? (registry calls only: any error here means the bundle on disk)
     try:
         session = session or _registry_session()
-        version = newest_version(published_versions(package, session))
-    except Exception as e:  # pylint: disable=broad-except  # network, login or API error
+        versions = published_versions(package, session)
+        version = bundle_to_use(versions, lambda v: _published_decisions(package, v, models, session))
+    except Exception as e:  # pylint: disable=broad-except  # network, login, permission or API error
         return fall_back(e)
     if version is None:
         raise RuntimeError(f"Artifact Registry has no v<MAJOR>.<MINOR>.<PATCH> version of {package}")
@@ -363,10 +398,11 @@ def sync_bundle(package: str = BUNDLE_PACKAGE, session=None, root: Path = REPO) 
         log.info("bundle %s is on disk and intact", folder.name)
         return result(version, new=False)
 
-    # 3. download into a temporary folder
-    partial = models / f".{package}-{version}.partial"
-    shutil.rmtree(partial, ignore_errors=True)       # left over from an earlier, interrupted try
-    partial.mkdir(parents=True)
+    # 3. download into a temporary folder of this run only, next to the real one (the same disk,
+    #    so the rename in step 4 happens in one step)
+    models.mkdir(parents=True, exist_ok=True)
+    partial = Path(tempfile.mkdtemp(prefix=f".{package}-{version}.", suffix=".partial", dir=models))
+    partial.chmod(0o755)                              # mkdtemp makes it readable by its owner only
     try:
         download_bundle_file(package, version, "manifest.json", partial / "manifest.json", session)
         for file_name in BUNDLE_FILES:
@@ -380,42 +416,95 @@ def sync_bundle(package: str = BUNDLE_PACKAGE, session=None, root: Path = REPO) 
     if problems:
         shutil.rmtree(partial, ignore_errors=True)
         raise RuntimeError(f"downloaded {package} {version} is damaged, not used: {problems}")
-    partial.rename(folder)
-    log.warning("downloaded new bundle %s from Artifact Registry", folder.name)
+    try:
+        partial.rename(folder)
+    except OSError:
+        # the other matching DAG renamed its own download first: use that one if it is intact
+        shutil.rmtree(partial, ignore_errors=True)
+        if not folder.is_dir() or bundle_problems(folder, _read_manifest(folder)):
+            raise
+        log.info("bundle %s was downloaded by another run at the same time; using it", folder.name)
+        return result(version, new=False)
+    log.warning("downloaded bundle %s from Artifact Registry", folder.name)
     return result(version, new=True)
 
 
 def build_bundle_message(version: str, package: str, dag_id: str, run_id: str) -> tuple[str, str]:
-    """The e-mail subject and HTML body when a new bundle is taken into use. Pure function."""
+    """The e-mail subject and HTML body when a bundle is downloaded and taken into use. Pure function."""
     from html import escape  # pylint: disable=import-outside-toplevel
+    from vigil_checks import BUNDLE_PIN_VARIABLE  # pylint: disable=import-outside-toplevel
     subject = f"[Vigil-MD] Matching model {version} now in use"
-    html = (f"<p>The matching DAGs now use <b>{escape(package)} {escape(version)}</b>, the newest version "
-            f"published to Artifact Registry. It passed the model gate before it was published.</p>"
+    html = (f"<p>The matching DAGs now use <b>{escape(package)} {escape(version)}</b>, the newest model "
+            f"published to Artifact Registry (later versions with the same model files, cutoff and gate "
+            f"are not taken). It passed the model gate before it was published.</p>"
             f"<p>Taken into use by <b>{dag_id}</b>, run <code>{escape(run_id)}</code>.</p>"
-            f"<ul><li>vigil_md_matching re-scores every MAUDE row of the pool once, because the model "
-            f"version changed.</li>"
+            f"<ul><li>If the model links were made by another version, vigil_md_matching re-scores every "
+            f"MAUDE row of the pool once (on prod about as long as the backfill).</li>"
             f"<li>The drift check (score_psi) is skipped until the baseline is rebuilt for this "
             f"version (vigil_checks.MATCHING_BASELINE).</li>"
-            f"<li>To go back: set the DAG param <code>bundle</code> to the previous folder.</li></ul>"
+            f"<li>To go back: set the Airflow Variable <code>{BUNDLE_PIN_VARIABLE}</code> to the previous "
+            f"folder (all runs), or the DAG param <code>bundle</code> (one run).</li></ul>"
             f'<p><a href="{airflow_url(dag_id)}">Airflow</a></p>')
     return subject, html
 
 
+def build_fallback_message(error: str, version: str, package: str, dag_id: str,
+                           run_id: str) -> tuple[str, str]:
+    """The e-mail subject and HTML body when Artifact Registry could not be used and a bundle already
+    on disk was taken. Pure function."""
+    from html import escape  # pylint: disable=import-outside-toplevel
+    subject = f"[Vigil-MD] Matching model registry not reachable; {version} on disk used"
+    html = (f"<p><b>{dag_id}</b>, run <code>{escape(run_id)}</code>, could not use Artifact Registry "
+            f"(package {escape(package)}):</p><pre>{escape(error)}</pre>"
+            f"<p>It went on with <b>{escape(version)}</b>, already on disk. A newer published model is "
+            f"not taken until the registry works again. If the error is a permission error (403), the "
+            f"gcloud login mounted into the containers needs Artifact Registry Reader on vigil-md-models; "
+            f"if it is a login error, run <code>gcloud auth application-default login</code>.</p>"
+            f'<p><a href="{airflow_url(dag_id)}">Airflow</a></p>')
+    return subject, html
+
+
+def _pinned_bundle() -> str | None:
+    """The bundle folder in the Airflow Variable vigil_checks.BUNDLE_PIN_VARIABLE, or None when it is
+    not set or empty."""
+    from airflow.sdk import Variable  # pylint: disable=import-outside-toplevel
+    from vigil_checks import BUNDLE_PIN_VARIABLE  # pylint: disable=import-outside-toplevel
+    value = Variable.get(BUNDLE_PIN_VARIABLE, default=None)
+    return value.strip() if value and value.strip() else None
+
+
 def choose_bundle(**context) -> dict:
-    """Task sync_bundle, the first task of both matching DAGs. A folder in the param bundle (set by
-    hand, e.g. a rollback) wins and nothing is downloaded; otherwise sync_bundle() picks the newest
-    published version of the param bundle_package, and a version downloaded just now is announced
-    by e-mail ("now in use"). The returned dict goes to XCom."""
+    """Task sync_bundle, the first task of both matching DAGs. The bundle, in this order:
+    1. the param bundle (set by hand for one run): used as it is, nothing is downloaded;
+    2. the Airflow Variable vigil_checks.BUNDLE_PIN_VARIABLE (a rollback for all runs, scheduled ones
+       too, until it is deleted): checked against its manifest.json, nothing is downloaded;
+    3. sync_bundle() for the param bundle_package. A version downloaded just now is announced by
+       e-mail ("now in use"); a registry error that made it use the bundle on disk too.
+    The returned dict goes to XCom."""
+    from vigil_checks import BUNDLE_PIN_VARIABLE, bundle_problems  # pylint: disable=import-outside-toplevel
     params = context["params"]
     if params.get("bundle"):
         log.warning("bundle set by hand: %s (the newest published version is not checked)", params["bundle"])
         return {"bundle": params["bundle"], "version": None, "new": False}
+    pinned = _pinned_bundle()
+    if pinned:
+        problems = bundle_problems(REPO / pinned, _read_manifest(REPO / pinned))
+        if problems:
+            raise RuntimeError(f"Airflow Variable {BUNDLE_PIN_VARIABLE} names {pinned}, which is missing or "
+                               f"damaged: {problems}. Fix the folder, or delete the Variable to use the "
+                               f"newest published model.")
+        log.warning("bundle pinned by the Airflow Variable %s: %s (the registry is not asked)",
+                    BUNDLE_PIN_VARIABLE, pinned)
+        return {"bundle": pinned, "version": _read_json(REPO / pinned / "meta.json").get("version"),
+                "new": False}
     package = params.get("bundle_package") or BUNDLE_PACKAGE
     chosen = sync_bundle(package)
+    dag_id, run_id = context["ti"].dag_id, context["run_id"]
     if chosen["new"]:
         # only the run that downloads it sends this; the next runs find the folder on disk
-        send_email(*build_bundle_message(chosen["version"], package, context["ti"].dag_id,
-                                         context["run_id"]))
+        send_email(*build_bundle_message(chosen["version"], package, dag_id, run_id))
+    if chosen.get("fallback"):
+        send_email(*build_fallback_message(chosen["fallback"], chosen["version"], package, dag_id, run_id))
     return chosen
 
 

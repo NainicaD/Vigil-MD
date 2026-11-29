@@ -39,24 +39,37 @@ In `.env`, set these values (see the comments in `.env.example`):
 
 ## 3. The model bundle
 
-Nothing to download by hand. The first task of both matching DAGs, `sync_bundle`, asks Artifact Registry (repository `vigil-md-models`, package `matching-same-device`) for the newest published version and uses it:
+Nothing to download by hand. The first task of both matching DAGs, `sync_bundle`, asks Artifact Registry (repository `vigil-md-models`, package `matching-same-device`) for the newest published model and uses it:
 
+- Which version: the newest one, unless the versions just before it have the same `model.json` and `tfidf.pkl` (sha256 in `manifest.json`), cutoff and IE gate (`meta.json`); then the oldest of those. v1.1.1 and v1.1.2 are copies of v1.1.0 (published on 2026-11-13, before `ci/publish.py` refused copies), so the DAGs use v1.1.0, the version prod's links were made with. Taking a copy would change the links' model label and make the next run score every row again for nothing. Only the small `manifest.json` and `meta.json` of each version are read to compare (about 2 KB each).
 - On disk already (`Model-Development/matching/models/matching-same-device-<version>`): it checks each file against `manifest.json` (sha256) and uses it.
-- Not on disk: it downloads the files into a temporary folder, checks them, and only then renames the folder. A half-finished download is never used.
-- Artifact Registry cannot be reached (no network): it uses the newest intact bundle already on disk, with a warning in the task log. With none on disk, the task fails.
+- Not on disk: it downloads the files (about 7 MB) into a temporary folder of this run only, checks them, and only then renames the folder. A half-finished download is never used. If the other matching DAG finished the same download first, its folder is checked and used.
+- Artifact Registry cannot be used (no network, no login, no permission): it uses the intact bundle already on disk chosen by the same rule, and e-mails "[Vigil-MD] Matching model registry not reachable; vX.Y.Z on disk used" with the error. With none on disk, the task fails.
 - A file whose sha256 differs from `manifest.json`: the task fails. That bundle is never used.
 
-Only bundles that passed the model gate are published, so the newest version is an approved one. The run that downloads a new version sends the e-mail "[Vigil-MD] Matching model vX.Y.Z now in use" (`VIGIL_ALERT_EMAIL_TO`). Git ignores the `models/` folder. `tfidf.pkl` is a pickle file: use only bundles from this registry.
+Only bundles that passed the model gate are published, so the newest version is an approved one. The run that downloads a version sends the e-mail "[Vigil-MD] Matching model vX.Y.Z now in use" (`VIGIL_ALERT_EMAIL_TO`). Git ignores the `models/` folder. `tfidf.pkl` is a pickle file: use only bundles from this registry.
 
 The containers reach Artifact Registry with the mounted gcloud login (`gcloud auth application-default login`, step 2). Your account needs Artifact Registry Reader on `vigil-md-models`. The Airflow image has no gcloud CLI; `sync_bundle` calls the REST API.
 
-A new version means:
-- The next `vigil_md_matching` run scores every row again (the model version changed, section 8). On prod: about 70 minutes, under 8 GB of BigQuery.
+A new model means:
+- The next `vigil_md_matching` run scores every row again (the model label changed, section 8): as long as the backfill and with the same BigQuery caps (section 7: about 2 to 2.5 h on prod; candidate query 2.85 GB, sibling-key query capped at 10 GB, `load_links` capped at 5 GB).
 - The drift check skips `score_psi` until the baseline is replaced for the new version (section 8, "Drift").
+- CI publishes a new version on a push to `main` only when the push changed a training input (`Model-Development/matching/ci/training_changed.py`), and never a copy of the newest version. The first such push will be the merge of `model-dev/batch-scorer` into `main`: it makes the IE gate `e6_e3b_c1_m1` the default, so CI publishes v1.1.3 with M1 in its `meta.json`, and prod is scored again once. Plan it; afterwards remove `MATCHING_IE_GATE` (below) and replace the drift baseline.
 
-**Rollback, or a fixed version.** Set the DAG param `bundle` to a folder, relative to `Data-Pipeline/`, for example `../Model-Development/matching/models/matching-same-device-v1.1.0`. Then that folder is used and nothing is downloaded. Empty (the default) = the newest published version.
+**Rollback, or a fixed version.**
+- For all runs, scheduled ones too: set the Airflow Variable `vigil_md_matching_bundle` to a folder, relative to `Data-Pipeline/`. Both DAGs use it and ask the registry nothing until the Variable is deleted. A missing or damaged folder fails the task.
+  ```bash
+  docker compose exec airflow-scheduler airflow variables set vigil_md_matching_bundle ../Model-Development/matching/models/matching-same-device-v1.1.0
+  docker compose exec airflow-scheduler airflow variables delete vigil_md_matching_bundle
+  ```
+  The Variable lives in the Airflow database of that machine only.
+- For one run: the DAG param `bundle`, a folder relative to `Data-Pipeline/`. It wins over the Variable. Empty (the default) = the Variable, else the newest published model.
 
-**Test.** Trigger a matching DAG on dev with conf `{"dataset": "vigil_md_dev", "bundle_package": "matching-same-device-test"}`. It takes the newest version of the test package (section 8b publishes there), so a test never changes the bundle prod uses.
+**Test.** The test package `matching-same-device-test` has no version (deleted on 2026-11-27). First publish one with the test of section 8b (`retrain_semver` `0.0.1`). Then trigger a matching DAG on dev with conf `{"dataset": "vigil_md_dev", "bundle_package": "matching-same-device-test"}`: it downloads that version and e-mails "now in use"; a second run finds it on disk. A test never changes the bundle prod uses. Afterwards delete the test version (it writes to the registry, so agree it with the team first):
+```bash
+gcloud artifacts versions delete v0.0.1 --package matching-same-device-test \
+  --repository vigil-md-models --location us-central1 --project vigil-md-1792696816
+```
 
 The DAGs apply the IE gate `e6_e3b_c1_m1` on top of the bundle (param `ie_gate`). This gate removes a known error: links to another size of the same product family when the report has no model number (`Model-Development/matching/docs/EXPERIMENTS.md`, row M1). When a bundle that names this gate in its `meta.json` is released, remove `MATCHING_IE_GATE` in `Data-Pipeline/dags/vigil_checks.py`.
 
@@ -161,7 +174,7 @@ At most one retraining is started per 7 days: if a manual (`workflow_dispatch`) 
 
 Setup, once: create a fine-grained GitHub token (GitHub → Settings → Developer settings → Fine-grained tokens) for this repository only, with the permission "Actions: read and write". Put it in `.env` as `VIGIL_GITHUB_TOKEN` and recreate the containers (`docker compose up -d`). Without the token everything runs as before, and a needed retrain fails its task, so the failure e-mail goes out.
 
-Test or demo (on `vigil_md_dev`, without a real drop): trigger `vigil_md_matching_check` with conf `{"dataset": "vigil_md_dev", "retrain_precision": 0.99, "retrain_ref": "<your branch>", "retrain_package": "matching-same-device-test", "retrain_semver": "0.0.1"}`. The test package keeps a test from becoming a real release; `0.0.1` because `auto` needs an existing version (later tests: `auto`). Until the workflow with the `reason` and `publish` inputs is on `main`, GitHub refuses a start on `main` (HTTP 422), so set `retrain_ref` to the branch that has it.
+Test or demo (on `vigil_md_dev`, without a real drop): trigger `vigil_md_matching_check` with conf `{"dataset": "vigil_md_dev", "retrain_precision": 0.99, "retrain_ref": "<your branch>", "retrain_package": "matching-same-device-test", "retrain_semver": "0.0.1"}`. The test package keeps a test from becoming a real release; `0.0.1` because `auto` needs an existing version (the package is empty since 2026-11-27; while a test version exists, later tests use `auto`). Until the workflow with the `reason` and `publish` inputs is on `main`, GitHub refuses a start on `main` (HTTP 422), so set `retrain_ref` to the branch that has it.
 
 ## 9. Where to look
 
@@ -181,7 +194,9 @@ Test or demo (on `vigil_md_dev`, without a real drop): trigger `vigil_md_matchin
 | No records in Kibana | `VIGIL_LOGSTASH_HOST` is not set, or ELK is stopped | step 2, step 4 |
 | `score` is killed (exit 137) | not enough memory | `workers=1`, or more WSL memory (step 1) |
 | "checkpoints of other input" | the run folder has parts from another candidate file, batch, bundle or gate | delete `Data-Pipeline/logs/matching/<run_id>/parts` |
-| `sync_bundle` failed: "could not be reached ... and no intact ... bundle is on disk" | no network or no login on a laptop without a bundle | `gcloud auth application-default login` (step 2), check the network, run again |
+| `sync_bundle` failed: "could not be used ... and no intact ... bundle is on disk" | no network, no login or no permission on a laptop without a bundle | `gcloud auth application-default login` (step 2), Artifact Registry Reader on `vigil-md-models`, check the network, run again |
+| E-mail "registry not reachable; vX.Y.Z on disk used" | the same, on a laptop with a bundle: the run went on with it | as above; a newer model is not taken until it works |
+| `sync_bundle` failed: "Airflow Variable vigil_md_matching_bundle names ..." | the pinned folder is missing or damaged | fix the folder, or delete the Variable (section 3) |
 | `sync_bundle` failed: "damaged, not used" | a file differs from `manifest.json` | delete that folder in `Model-Development/matching/models/` and run again; if it fails again, tell the model owner |
 | UDI precision warning | precision 0.90 to 0.95 in the weekly check | prod was 0.941 on 2026-11-24 (one link per device, gate M1): UDI vs model-number disagreements (mostly Dexcom) and missed candidates. Watch the trend |
 | Slice warning or alert | a slice of the weekly check is clearly under 0.95 / 0.90 | `slice_flags` in the run's `check_report.json`; compare with the last check. Known on 2026-11-24: multi-match devices, Dexcom, product codes PQF and QBJ (`reports/models/MODEL_METRICS.md`) |
@@ -194,7 +209,8 @@ Test or demo (on `vigil_md_dev`, without a real drop): trigger `vigil_md_matchin
 
 - The UDI check is optimistic: rows with a UDI are easier than the rows the model is for.
 - The M1 gate is an override until the next bundle release.
-- `sync_bundle` takes the newest version of the package. A published version that should not be used must be removed from Artifact Registry, or pinned around with the param `bundle`.
+- `sync_bundle` takes the newest published model of the package. A published version that should not be used must be removed from Artifact Registry, or pinned around with the Airflow Variable `vigil_md_matching_bundle` (section 3).
+- A new model is scored on prod straight away: the gate on the hand sheet is the only check before it. A step that first scores it on the weekly UDI sample and promotes it only if precision is not worse (a canary) is not built; it is a team decision.
 - A changed GUDID record does not cause old MAUDE rows to be scored again. A MAUDE row that gets an exact UDI link keeps its old model link. Run `full=true` from time to time (for example after a GUDID release).
   Future fix: in `sql/scoring/01_candidates.sql`, move the `since` filter from the pool to the end, and select the pool rows that changed plus the pool rows with a candidate in a GUDID group with a changed record (`gudid.last_updated_at > @since`). Score all candidates of these rows again, so the delete-and-insert in `load_model_links.py` stays correct. Give the load step the changed MAUDE rows that left the pool, and delete their model links.
 - Metricbeat reads the Docker socket, which gives full control of Docker. Use this setup on a local machine only.

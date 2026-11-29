@@ -19,15 +19,17 @@ from html import escape as html_escape
 from pathlib import Path
 
 
-def outcome(gate: str, publish: str, publish_requested: bool, log: str) -> tuple[str, str]:
+def outcome(gate: str, publish: str, publish_requested: bool, log: str,
+            not_requested_why: str = "") -> tuple[str, str]:
     """(status, detail) of one run. gate / publish: the steps' outcomes (success, failure, skipped,
-    cancelled, or "" when the step did not run). Pure function."""
+    cancelled, or "" when the step did not run). not_requested_why: why publishing was not asked for
+    (default: a run started without publish). Pure function."""
     if gate == "failure":
         return "champion kept", "the new model did not pass the model gate, so nothing was published"
     if gate != "success":
         return "failed", "the run stopped before the model gate; see the run log"
     if not publish_requested:
-        return "not published", "the gate passed; this run was started without publish"
+        return "not published", f"the gate passed; {not_requested_why or 'this run was started without publish'}"
     if publish == "failure":
         last = next((line for line in reversed(log.splitlines()) if line.strip()), "")
         return "failed", "the gate passed, but publishing failed" + (f": {last.strip()[:300]}" if last else "; see the run log")
@@ -90,7 +92,8 @@ def main(argv=None) -> int:
     env = os.environ.get
     log = a.publish_log.read_text() if a.publish_log and a.publish_log.exists() else ""
     status, detail = outcome(env("GATE_OUTCOME", ""), env("PUBLISH_OUTCOME", ""),
-                             env("PUBLISH_REQUESTED", "false") == "true", log)
+                             env("PUBLISH_REQUESTED", "false") == "true", log,
+                             env("PUBLISH_NOT_REQUESTED_WHY", ""))
     checks = failed_checks(a.gate_json) if status == "champion kept" else []
     print(f"{status}: {detail}")
     if a.summary:

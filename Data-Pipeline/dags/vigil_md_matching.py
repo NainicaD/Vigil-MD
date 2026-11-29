@@ -5,10 +5,11 @@ or by hand. The default dataset is vigil_md_prod; give conf {"dataset": "vigil_m
 test extract. The first prod run is a backfill by hand: full=true (docs/MATCHING_RUNBOOK.md).
 
 Tasks:
-  0. sync_bundle       — vigil_helpers.choose_bundle: the newest published version of
+  0. sync_bundle       — vigil_helpers.choose_bundle: the newest published model of
                          bundle_package (Artifact Registry), downloaded and checked against
                          manifest.json if it is not on disk yet; the folder goes to the other
-                         tasks through XCom. A folder in the param bundle wins (rollback).
+                         tasks through XCom. A folder in the param bundle (one run) or the
+                         Airflow Variable vigil_md_matching_bundle (all runs) wins (rollback).
   1. candidates        — s13_build_candidates.py: MAUDE rows with no usable UDI link that changed
                          since the last load (or all: full=true, or the link table was made by
                          another bundle/gate) → vigil_md_model.match_candidates_<dataset> and a
@@ -168,8 +169,9 @@ with DAG(
         "workers":  Param(2, type="integer", minimum=1,
                           description="scoring processes; each holds one copy of the bundle"),
         "bundle":   Param("", type="string",
-                          description="empty = the newest published version (task sync_bundle); "
-                                      "a folder relative to Data-Pipeline/ = that one (rollback)"),
+                          description="empty = the Airflow Variable vigil_md_matching_bundle if set, else the newest "
+                                      "published model (task sync_bundle); "
+                                      "a folder relative to Data-Pipeline/ = that one, for this run"),
         "bundle_package": Param(BUNDLE_PACKAGE, type="string",
                                 description="sync_bundle uses the newest version of this package; "
                                             "a test: matching-same-device-test"),

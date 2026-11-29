@@ -6,7 +6,8 @@ feature), so these rows test it. Read the numbers as a trend: rows with a UDI ar
 pool. Nothing is loaded into a link table.
 
 Tasks:
-  0. sync_bundle       — as in vigil_md_matching: the newest published bundle, or the param bundle.
+  0. sync_bundle       — as in vigil_md_matching: the newest published model, or the param bundle,
+                         or the Airflow Variable vigil_md_matching_bundle.
   1. candidates        — s13 --mode udi_check: a fixed sample (sample_per_10k) of UDI-linked rows
                          → vigil_md_model.match_candidates_check_<dataset> (never the pool's table)
                          and a parquet file, with true_group_key and sibling keys.
@@ -148,8 +149,9 @@ with DAG(
         "sample_per_10k": Param(100, type="integer", minimum=1, maximum=10000,
                                 description="UDI-linked MAUDE rows sampled per 10,000 (100 = 1%)"),
         "bundle":         Param("", type="string",
-                                description="empty = the newest published version (task sync_bundle); "
-                                            "a folder relative to Data-Pipeline/ = that one (rollback)"),
+                                description="empty = the Airflow Variable vigil_md_matching_bundle if set, else the newest "
+                                            "published model (task sync_bundle); "
+                                            "a folder relative to Data-Pipeline/ = that one, for this run"),
         "bundle_package": Param(BUNDLE_PACKAGE, type="string",
                                 description="sync_bundle uses the newest version of this package; "
                                             "a test: matching-same-device-test"),

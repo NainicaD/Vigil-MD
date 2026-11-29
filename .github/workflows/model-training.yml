@@ -149,6 +149,19 @@ jobs:
         if: env.REASON != ''
         run: printf '**Started by the retraining trigger:** %s\n\n' "$REASON" >> "$GITHUB_STEP_SUMMARY"
 
+      # A push publishes only when it changed a training input (ci/training_changed.py). Without this, an
+      # expired data cache gives slightly different model files for a push that changed no training
+      # input, and the matching DAGs would score every MAUDE row of prod again. A run by hand or by the
+      # retraining trigger publishes when started with publish=true.
+      - name: Did this push change a training input?
+        id: inputs
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -o pipefail
+          python ci/training_changed.py --before "$BEFORE" --after "$GITHUB_SHA" --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Authenticate to GCP (Workload Identity Federation)
         uses: google-github-actions/auth@v2
         with:
@@ -228,14 +241,15 @@ jobs:
             Model-Development/matching/data/label_set_v2_fs2_features.manifest.json
             Model-Development/matching/data/label_set_v2_fs2_features.tfidf.pkl
 
-      # Only after the gate passed (a failed step skips this), on a push or a run started with
-      # publish=true (the retraining trigger). s11 refuses again if gate.json did not pass or the
-      # tree has uncommitted files, and skips an existing version or the same decisions.
+      # Only after the gate passed (a failed step skips this), on a push that changed a training input
+      # (step "inputs") or a run started with publish=true (the retraining trigger). s11 refuses again
+      # if gate.json did not pass or the tree has uncommitted files, and skips an existing version or
+      # the same decisions.
       - uses: google-github-actions/setup-gcloud@v2
-        if: success() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+        if: success() && ((github.event_name == 'push' && steps.inputs.outputs.changed == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish))
       - name: Publish the gated model to Artifact Registry (s11)
         id: publish
-        if: success() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+        if: success() && ((github.event_name == 'push' && steps.inputs.outputs.changed == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish))
         run: |
           # without pipefail the step would take tee's exit code and pass when s11 fails (2026-11-24)
           set -o pipefail
@@ -254,7 +268,8 @@ jobs:
           ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
           GATE_OUTCOME: ${{ steps.gate.outcome }}
           PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
-          PUBLISH_REQUESTED: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+          PUBLISH_REQUESTED: ${{ (github.event_name == 'push' && steps.inputs.outputs.changed == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
+          PUBLISH_NOT_REQUESTED_WHY: ${{ github.event_name == 'push' && 'this push changed no training input (ci/training_changed.py)' || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REF_NAME: ${{ github.ref_name }}
         run: python ci/notify.py --publish-log "$RUNNER_TEMP/publish.log" --gate-json data/scores/gate.json --summary "$GITHUB_STEP_SUMMARY"

@@ -28,6 +28,57 @@ def test_newest_version(names, expected):
     assert C.newest_version(names) == expected
 
 
+def test_versions_newest_first():
+    assert C.versions_newest_first(["v1.1.9", "latest", "v1.1.10", "v1.0.0"]) == ["v1.1.10", "v1.1.9", "v1.0.0"]
+
+
+# ── bundle_decisions and bundle_to_use ───────────────────────────────────────
+
+def _decisions(table: dict):
+    asked = []
+    return asked, lambda v: asked.append(v) or table[v]
+
+
+@pytest.mark.parametrize("table, expected", [
+    ({"v1.0.0": "A", "v1.1.0": "B", "v1.1.1": "B", "v1.1.2": "B"}, "v1.1.0"),   # the registry on 2026-11-28
+    ({"v1.1.0": "B", "v1.1.2": "B", "v1.1.3": "C"}, "v1.1.3"),                  # a new model is taken
+    ({"v1.1.0": "B", "v1.1.3": "C", "v1.1.4": "B"}, "v1.1.4"),                  # B again after C: the walk stops at C
+    ({"v1.1.0": "B", "v1.1.1": None, "v1.1.2": "B"}, "v1.1.2"),                 # unknown in between: stop there
+    ({"v1.1.0": "B", "v1.1.2": None}, "v1.1.2"),                                # newest unknown: the newest
+    ({"v1.1.0": "B"}, "v1.1.0"),
+])
+def test_bundle_to_use(table, expected):
+    _, decisions_of = _decisions(table)
+    assert C.bundle_to_use(list(table), decisions_of) == expected
+
+
+def test_bundle_to_use_stops_reading_at_the_first_difference():
+    asked, decisions_of = _decisions({"v0.9.0": "X", "v1.0.0": "A", "v1.1.0": "B", "v1.1.2": "B"})
+    assert C.bundle_to_use(["v0.9.0", "v1.0.0", "v1.1.0", "v1.1.2"], decisions_of) == "v1.1.0"
+    assert asked == ["v1.1.2", "v1.1.0", "v1.0.0"]                  # v0.9.0 is never read
+
+
+def test_bundle_to_use_without_versions():
+    assert C.bundle_to_use([], lambda v: pytest.fail("not called")) is None
+
+
+def test_bundle_decisions_and_publish_py_agree():
+    # sync_bundle must call "the same model" exactly what ci/publish.py refuses to publish again
+    import importlib.util
+    path = ROOT.parent / "Model-Development" / "matching" / "ci" / "publish.py"
+    spec = importlib.util.spec_from_file_location("matching_publish_under_test", path)
+    publish = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(publish)
+    manifest = {"sha256": {"model.json": "aa", "tfidf.pkl": "bb", "meta.json": "cc"}}
+    for meta in ({"cutoff": 0.6179, "ie_gate": "e6_e3b_c1"}, {"cutoff": 0.5}, {}):
+        assert C.bundle_decisions(manifest, meta) == publish.decisions(manifest, meta)
+
+
+def test_bundle_decisions_without_model_files_is_unknown():
+    assert C.bundle_decisions({"sha256": {"model.json": "aa"}}, {"cutoff": 0.6}) is None
+    assert C.bundle_decisions({}, {}) is None
+
+
 # ── bundle_problems ──────────────────────────────────────────────────────────
 
 def _make_bundle(folder: Path) -> dict:
@@ -118,9 +169,14 @@ class FakeRegistry:
         return FakeResponse(content=data)
 
 
-def _published(version: str) -> dict:
-    """The files of one published bundle, with a manifest that matches them."""
-    files = {name: f"{version} {name}".encode() for name in C.BUNDLE_FILES}
+def _published(version: str, model: str | None = None, gate: str = "e6_e3b_c1") -> dict:
+    """The files of one published bundle, with a manifest that matches them. model: the name of the
+    model and encoder files' contents (default: the version, so every version is another model);
+    two versions with the same model and gate decide alike."""
+    model = model or version
+    files = {"model.json": f"{model} model.json".encode(), "tfidf.pkl": f"{model} tfidf.pkl".encode(),
+             "meta.json": json.dumps({"version": version, "cutoff": 0.6179, "ie_gate": gate}).encode(),
+             "README.txt": f"{version} README.txt".encode()}
     manifest = {"version": version, "sha256": {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}
     return {**files, "manifest.json": json.dumps(manifest).encode()}
 
@@ -136,10 +192,10 @@ def _models(tmp_path: Path) -> Path:
     return tmp_path / "Model-Development" / "matching" / "models"
 
 
-def _put_on_disk(tmp_path: Path, version: str, package: str = "matching-same-device") -> None:
+def _put_on_disk(tmp_path: Path, version: str, package: str = "matching-same-device", **kw) -> None:
     folder = _models(tmp_path) / f"{package}-{version}"
     folder.mkdir()
-    for name, data in _published(version).items():
+    for name, data in _published(version, **kw).items():
         (folder / name).write_bytes(data)
 
 
@@ -148,11 +204,75 @@ def test_sync_downloads_the_newest_version(tmp_path):
     reg = FakeRegistry({"v1.1.0": _published("v1.1.0"), "v1.1.3": _published("v1.1.3")})
     got = H.sync_bundle(session=reg, root=root)
     assert got == {"bundle": "../Model-Development/matching/models/matching-same-device-v1.1.3",
-                   "version": "v1.1.3", "new": True}
+                   "version": "v1.1.3", "new": True, "fallback": None}
     folder = _models(tmp_path) / "matching-same-device-v1.1.3"
     assert sorted(p.name for p in folder.iterdir()) == sorted([*C.BUNDLE_FILES, "manifest.json"])
     assert not list(_models(tmp_path).glob(".*partial"))      # the temporary folder is gone
     assert (root / got["bundle"]).is_dir()                    # the path works from Data-Pipeline/
+    assert oct(folder.stat().st_mode & 0o777) == "0o755"      # not mkdtemp's owner-only 0o700
+
+
+# The registry on 2026-11-28: v1.1.1 and v1.1.2 repeat v1.1.0's files; v1.0.0 has the older gate.
+REGISTRY_NOV_28 = {"v1.0.0": _published("v1.0.0", model="m1", gate="e6_e3b"),
+                   "v1.1.0": _published("v1.1.0", model="m1"), "v1.1.1": _published("v1.1.1", model="m1"),
+                   "v1.1.2": _published("v1.1.2", model="m1")}
+
+
+def test_a_republished_copy_keeps_the_bundle_in_use(tmp_path):
+    # prod's links were made by v1.1.0: taking v1.1.2 would score every MAUDE row again for nothing
+    root = _root(tmp_path)
+    _put_on_disk(tmp_path, "v1.1.0", model="m1")
+    reg = FakeRegistry(REGISTRY_NOV_28)
+    got = H.sync_bundle(session=reg, root=root)
+    assert (got["version"], got["new"], got["fallback"]) == ("v1.1.0", False, None)
+    # only the small files are read to compare; v1.1.0 is compared from disk
+    assert sorted(reg.downloads) == sorted(f"matching-same-device:{v}:{f}" for v in ("v1.0.0", "v1.1.1", "v1.1.2")
+                                           for f in ("manifest.json", "meta.json"))
+
+
+def test_a_machine_without_a_bundle_downloads_the_oldest_identical_version(tmp_path):
+    root = _root(tmp_path)
+    got = H.sync_bundle(session=FakeRegistry(REGISTRY_NOV_28), root=root)
+    assert (got["version"], got["new"]) == ("v1.1.0", True)
+    assert [p.name for p in _models(tmp_path).iterdir()] == ["matching-same-device-v1.1.0"]
+
+
+def test_a_new_model_after_copies_is_taken(tmp_path):
+    root = _root(tmp_path)
+    _put_on_disk(tmp_path, "v1.1.0", model="m1")
+    reg = FakeRegistry({**REGISTRY_NOV_28, "v1.1.3": _published("v1.1.3", model="m2")})
+    assert H.sync_bundle(session=reg, root=root)["version"] == "v1.1.3"
+
+
+def test_only_a_new_gate_is_also_a_new_model(tmp_path):
+    # the same files with gate M1 decide differently (v1.0.0 -> v1.1.0 was such a change)
+    root = _root(tmp_path)
+    _put_on_disk(tmp_path, "v1.1.0", model="m1")
+    reg = FakeRegistry({**REGISTRY_NOV_28, "v1.1.3": _published("v1.1.3", model="m1", gate="e6_e3b_c1_m1")})
+    assert H.sync_bundle(session=reg, root=root)["version"] == "v1.1.3"
+
+
+def test_the_other_dag_finishing_the_same_download_first_is_fine(tmp_path):
+    root = _root(tmp_path)
+    reg = FakeRegistry({"v1.1.3": _published("v1.1.3")})
+    real_get = reg.get
+
+    def get(url, params=None, timeout=None):
+        answer = real_get(url, params, timeout)
+        if url.endswith("README.txt:download") and not (_models(tmp_path) / "matching-same-device-v1.1.3").exists():
+            _put_on_disk(tmp_path, "v1.1.3")                  # the other run renames its folder now
+        return answer
+
+    reg.get = get
+    got = H.sync_bundle(session=reg, root=root)
+    assert (got["version"], got["new"]) == ("v1.1.3", False)  # the other run sends the e-mail
+    assert [p.name for p in _models(tmp_path).iterdir()] == ["matching-same-device-v1.1.3"]
+
+
+def test_a_models_folder_that_does_not_exist_yet_is_made(tmp_path):
+    (tmp_path / "Data-Pipeline").mkdir()                      # a fresh clone: models/ is not in git
+    got = H.sync_bundle(session=FakeRegistry({"v1.1.0": _published("v1.1.0")}), root=tmp_path / "Data-Pipeline")
+    assert got["new"] is True
 
 
 def test_sync_uses_a_bundle_already_on_disk_without_downloading(tmp_path):
@@ -177,12 +297,33 @@ def test_sync_without_network_uses_the_newest_bundle_on_disk(tmp_path):
     _put_on_disk(tmp_path, "v0.0.1", package="matching-same-device-test")   # another package: ignored
     got = H.sync_bundle(session=FakeRegistry({}, down=True), root=root)
     assert got == {"bundle": "../Model-Development/matching/models/matching-same-device-v1.1.2",
-                   "version": "v1.1.2", "new": False}
+                   "version": "v1.1.2", "new": False,
+                   "fallback": "ConnectionError: network is unreachable"}
+
+
+def test_without_network_a_copy_on_disk_keeps_the_bundle_in_use(tmp_path):
+    root = _root(tmp_path)
+    _put_on_disk(tmp_path, "v1.1.0", model="m1")
+    _put_on_disk(tmp_path, "v1.1.2", model="m1")               # e.g. downloaded by hand
+    got = H.sync_bundle(session=FakeRegistry({}, down=True), root=root)
+    assert got["version"] == "v1.1.0" and got["fallback"]
+
+
+def test_a_permission_error_also_falls_back_and_is_named(tmp_path):
+    root = _root(tmp_path)
+    _put_on_disk(tmp_path, "v1.1.0")
+
+    class Forbidden(FakeRegistry):
+        def get(self, url, params=None, timeout=None):
+            return FakeResponse(status=403)
+
+    got = H.sync_bundle(session=Forbidden({}), root=root)
+    assert got["version"] == "v1.1.0" and got["fallback"] == "RuntimeError: HTTP 403"
 
 
 def test_sync_without_network_and_nothing_on_disk_fails(tmp_path):
     root = _root(tmp_path)
-    with pytest.raises(RuntimeError, match="could not be reached"):
+    with pytest.raises(RuntimeError, match="could not be used"):
         H.sync_bundle(session=FakeRegistry({}, down=True), root=root)
 
 
@@ -209,7 +350,7 @@ def test_a_download_that_breaks_halfway_falls_back_and_leaves_nothing(tmp_path):
     del broken["tfidf.pkl"]                                   # the registry answers 404 for it
     got = H.sync_bundle(session=FakeRegistry({"v1.1.0": _published("v1.1.0"), "v1.1.3": broken}),
                         root=root)
-    assert got["version"] == "v1.1.0" and got["new"] is False
+    assert got["version"] == "v1.1.0" and got["new"] is False and "404" in got["fallback"]
     assert sorted(p.name for p in _models(tmp_path).iterdir()) == ["matching-same-device-v1.1.0"]
 
 
@@ -244,8 +385,10 @@ class FakeTaskInstance:
 @pytest.mark.parametrize("new, mails", [(True, 1), (False, 0)])
 def test_an_empty_bundle_param_uses_the_newest_published_one(monkeypatch, new, mails):
     seen, sent = [], []
+    monkeypatch.setattr(H, "_pinned_bundle", lambda: None)
     monkeypatch.setattr(H, "sync_bundle",
-                        lambda package: seen.append(package) or {"bundle": "b", "version": "v0.0.1", "new": new})
+                        lambda package: seen.append(package) or {"bundle": "b", "version": "v0.0.1", "new": new,
+                                                                 "fallback": None})
     monkeypatch.setattr(H, "send_email", lambda subject, html: sent.append(subject) or True)
     H.choose_bundle(params={"bundle": "", "bundle_package": "matching-same-device-test"},
                     ti=FakeTaskInstance(), run_id="manual__1")
@@ -253,11 +396,46 @@ def test_an_empty_bundle_param_uses_the_newest_published_one(monkeypatch, new, m
     assert sent == ["[Vigil-MD] Matching model v0.0.1 now in use"] * mails   # only a new download
 
 
+def test_a_registry_error_is_e_mailed_not_only_logged(monkeypatch):
+    sent = []
+    monkeypatch.setattr(H, "_pinned_bundle", lambda: None)
+    monkeypatch.setattr(H, "sync_bundle", lambda package: {"bundle": "b", "version": "v1.1.0", "new": False,
+                                                           "fallback": "RuntimeError: HTTP 403"})
+    monkeypatch.setattr(H, "send_email", lambda subject, html: sent.append((subject, html)) or True)
+    got = H.choose_bundle(params={"bundle": "", "bundle_package": ""}, ti=FakeTaskInstance(), run_id="manual__1")
+    assert got["bundle"] == "b"                                       # the run goes on with the bundle on disk
+    (subject, html), = sent
+    assert subject == "[Vigil-MD] Matching model registry not reachable; v1.1.0 on disk used"
+    assert "HTTP 403" in html and "Artifact Registry Reader" in html
+
+
+def test_a_pinned_bundle_is_used_by_every_run_and_the_registry_is_not_asked(monkeypatch, tmp_path):
+    root = _root(tmp_path)
+    _put_on_disk(tmp_path, "v1.1.0")
+    pin = "../Model-Development/matching/models/matching-same-device-v1.1.0"
+    monkeypatch.setattr(H, "REPO", root)
+    monkeypatch.setattr(H, "_pinned_bundle", lambda: pin)
+    monkeypatch.setattr(H, "sync_bundle", lambda *a, **k: pytest.fail("must not be called"))
+    got = H.choose_bundle(params={"bundle": "", "bundle_package": ""}, ti=FakeTaskInstance(), run_id="scheduled__1")
+    assert got == {"bundle": pin, "version": "v1.1.0", "new": False}
+    # the param still wins for one run
+    assert H.choose_bundle(params={"bundle": "other"})["bundle"] == "other"
+
+
+def test_a_pinned_folder_that_is_missing_or_damaged_fails_the_task(monkeypatch, tmp_path):
+    root = _root(tmp_path)
+    monkeypatch.setattr(H, "REPO", root)
+    monkeypatch.setattr(H, "_pinned_bundle", lambda: "../Model-Development/matching/models/gone")
+    with pytest.raises(RuntimeError, match="vigil_md_matching_bundle names .*gone, which is missing or damaged"):
+        H.choose_bundle(params={"bundle": "", "bundle_package": ""}, ti=FakeTaskInstance(), run_id="scheduled__1")
+
+
 def test_the_now_in_use_message_names_the_version_and_the_way_back():
     subject, html = H.build_bundle_message("v1.1.3", "matching-same-device", "vigil_md_matching", "manual__1")
     assert subject == "[Vigil-MD] Matching model v1.1.3 now in use"
     assert "matching-same-device v1.1.3" in html and "manual__1" in html
     assert "re-scores" in html and "drift" in html and "<code>bundle</code>" in html
+    assert "<code>vigil_md_matching_bundle</code>" in html
 
 
 def test_tasks_use_the_folder_sync_bundle_chose_unless_one_was_set():
