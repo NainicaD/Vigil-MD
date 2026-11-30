@@ -135,6 +135,9 @@ jobs:
       REGION: us-central1
       SERVICE: vigil-md
       RUNTIME_SA: vigil-md-chatbot@vigil-md-1792696816.iam.gserviceaccount.com
+      # User accounts: a private bucket the runtime SA can create and read objects in; the
+      # login signing key is the Secret Manager secret vigil-jwt-secret (runtime SA: accessor).
+      USER_BUCKET: vigil-md-1792696816-users
       DATASET: vigil_md_prod
       VERSION: ${{ needs.publish.outputs.version }}
     steps:
@@ -199,7 +202,9 @@ jobs:
           gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$PROJECT" \
             --service-account "$RUNTIME_SA" --min-instances 0 --max-instances 2 \
             --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
-            --set-env-vars VIGIL_BQ_DATASET="$DATASET" --no-traffic --tag "$REV_TAG" --quiet
+            --set-env-vars VIGIL_BQ_DATASET="$DATASET",VIGIL_USER_BUCKET="$USER_BUCKET" \
+            --set-secrets VIGIL_JWT_SECRET=vigil-jwt-secret:latest \
+            --no-traffic --tag "$REV_TAG" --quiet
           describe() { gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" "$@"; }
           echo "revision=$(describe --format='value(status.latestCreatedRevisionName)')" >> "$GITHUB_OUTPUT"
           url=$(describe --format=json | python -c "import json, os, sys; print(next(t['url'] for t in json.load(sys.stdin)['status']['traffic'] if t.get('tag') == os.environ['REV_TAG']))")

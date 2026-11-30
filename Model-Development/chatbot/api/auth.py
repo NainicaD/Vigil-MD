@@ -11,12 +11,16 @@ changes:
 - An unknown username and a wrong password get the same reply and take the same time.
 - Login and registration use the API's rate limiter.
 
-Accounts are kept in SQLite. VIGIL_USER_DB names the file; when it is unset they are kept in
-memory and lost on restart. Cloud Run's disk is temporary either way, so before anyone relies
-on accounts in production they need a real database (Cloud SQL or Firestore).
+Where accounts are kept:
+- VIGIL_USER_BUCKET set (online): one private JSON file per user in that Cloud Storage bucket,
+  users/<lower-case username>.json (GcsUserStore). Shared by every Cloud Run instance and kept
+  across restarts and deploys.
+- Otherwise (laptop, tests): SQLite (UserStore). VIGIL_USER_DB names the file; unset, accounts
+  are kept in memory and lost on restart.
 """
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import threading
@@ -91,6 +95,51 @@ class UserStore:
         if row is None:
             return None
         return {"username": row[0], "hashed_password": row[1], "full_name": row[2]}
+
+
+class GcsUserStore:
+    """Users as private JSON files in a Cloud Storage bucket: users/<lower-case username>.json.
+
+    Usernames are unique regardless of case, as in UserStore. A new file is written with
+    if_generation_match=0 ("only if no such file exists"), so of two sign-ups with the same name
+    at the same moment exactly one succeeds, and an existing account is never overwritten.
+    The app's service account needs only Storage Object Creator and Storage Object Viewer on
+    the bucket. Usernames are limited to letters, digits, ".", "_" and "-" (UserCreate), which
+    are safe in object names.
+    """
+
+    PREFIX = "users/"
+
+    def __init__(self, bucket: str, client=None):
+        if client is None:
+            from google.cloud import storage  # pylint: disable=import-outside-toplevel
+            client = storage.Client()
+        self.bucket = client.bucket(bucket)
+
+    def _blob(self, username: str):
+        return self.bucket.blob(f"{self.PREFIX}{username.lower()}.json")
+
+    def add(self, username: str, hashed_password: str, full_name: str | None) -> bool:
+        """False when the username is already taken."""
+        from google.api_core.exceptions import PreconditionFailed  # pylint: disable=import-outside-toplevel
+        data = json.dumps({"username": username, "hashed_password": hashed_password,
+                           "full_name": full_name,
+                           "created_at": datetime.now(timezone.utc).isoformat()})
+        try:
+            self._blob(username).upload_from_string(data, content_type="application/json",
+                                                    if_generation_match=0)
+            return True
+        except PreconditionFailed:
+            return False
+
+    def get(self, username: str) -> dict | None:
+        from google.api_core.exceptions import NotFound  # pylint: disable=import-outside-toplevel
+        try:
+            record = json.loads(self._blob(username).download_as_bytes())
+        except NotFound:
+            return None
+        return {"username": record["username"], "hashed_password": record["hashed_password"],
+                "full_name": record.get("full_name")}
 
 
 def _unauthorized(text: str) -> HTTPException:

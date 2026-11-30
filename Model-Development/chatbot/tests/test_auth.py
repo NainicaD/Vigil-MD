@@ -166,3 +166,105 @@ def test_tampered_token_is_rejected(client):
 
 def test_existing_routes_still_work(client):
     assert client.get("/api/nope").status_code == 404
+
+
+# --- Cloud Storage store (online) -------------------------------------------------------------
+
+class FakeBlob:
+    """The two Blob calls GcsUserStore makes, with Cloud Storage's precondition semantics."""
+
+    def __init__(self, objects, name):
+        self.objects, self.name = objects, name
+
+    def upload_from_string(self, data, content_type=None, if_generation_match=None):
+        from google.api_core.exceptions import PreconditionFailed
+        assert content_type == "application/json"
+        assert if_generation_match == 0, "accounts must only ever be created, never overwritten"
+        if self.name in self.objects:
+            raise PreconditionFailed("object exists")
+        self.objects[self.name] = data
+
+    def download_as_bytes(self):
+        from google.api_core.exceptions import NotFound
+        if self.name not in self.objects:
+            raise NotFound("no such object")
+        return self.objects[self.name].encode()
+
+
+class FakeGcsClient:
+    def __init__(self):
+        self.objects: dict[str, str] = {}
+        self.bucket_name = None
+
+    def bucket(self, name):
+        self.bucket_name = name
+        objects = self.objects
+
+        class Bucket:  # pylint: disable=too-few-public-methods
+            def blob(self, blob_name):
+                return FakeBlob(objects, blob_name)
+        return Bucket()
+
+
+def gcs_client():
+    fake = FakeGcsClient()
+    store = auth.GcsUserStore("vigil-md-test-users", client=fake)
+    router, _ = auth.create_router(store, SECRET, rounds=4)
+    app = api.FastAPI()
+    app.include_router(router)
+    return TestClient(app), fake
+
+
+def test_gcs_store_saves_one_private_file_per_user_with_only_a_hash():
+    c, fake = gcs_client()
+    assert register(c).status_code == 201
+    assert fake.bucket_name == "vigil-md-test-users"
+    assert list(fake.objects) == ["users/alice.json"]
+    import json
+    record = json.loads(fake.objects["users/alice.json"])
+    assert record["username"] == "alice" and record["full_name"] == "Alice Example"
+    assert ALICE["password"] not in fake.objects["users/alice.json"]
+    assert bcrypt.checkpw(ALICE["password"].encode(), record["hashed_password"].encode())
+
+
+def test_gcs_store_full_flow_register_login_me():
+    c, _ = gcs_client()
+    register(c)
+    token = login(c).json()["access_token"]
+    assert me(c, token).json() == {"username": "alice", "full_name": "Alice Example"}
+
+
+def test_gcs_store_taken_name_any_case_is_409_and_never_overwrites():
+    c, fake = gcs_client()
+    register(c)
+    before = fake.objects["users/alice.json"]
+    assert register(c, username="ALICE", password="another password").status_code == 409
+    assert fake.objects["users/alice.json"] == before
+    assert login(c, username="Alice").status_code == 200           # login ignores case too
+
+
+def test_gcs_store_unknown_user_and_wrong_password_are_the_same_401():
+    c, _ = gcs_client()
+    register(c)
+    assert login(c, username="nobody").json() == login(c, password="wrong pass").json()
+
+
+def test_app_uses_the_bucket_when_vigil_user_bucket_is_set(monkeypatch):
+    made = []
+
+    class Recorder(auth.UserStore):
+        def __init__(self, bucket):
+            made.append(bucket)
+            super().__init__()
+    monkeypatch.setattr(auth, "GcsUserStore", Recorder)
+    monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
+    api.create_app(dataset="vigil_md_test", jwt_secret=SECRET, auth_rounds=4)
+    assert made == ["vigil-md-1792696816-users"]
+
+
+def test_tests_and_laptops_keep_sqlite_even_with_a_bucket_set(monkeypatch):
+    monkeypatch.setattr(auth, "GcsUserStore", lambda bucket: pytest.fail("bucket used"))
+    monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
+    c = TestClient(api.create_app(dataset="vigil_md_test", user_db=":memory:", jwt_secret=SECRET,
+                                  auth_rounds=4))
+    assert register(c).status_code == 201

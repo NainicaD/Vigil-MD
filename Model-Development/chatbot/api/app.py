@@ -103,7 +103,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                user_db: str | None = None, jwt_secret: str | None = None,
                auth_rounds: int = auth.BCRYPT_ROUNDS) -> FastAPI:
     """Builds the app. Tests pass a Chatbot with fakes; the server opens the real one.
-    Accounts: user_db or VIGIL_USER_DB (default in memory), jwt_secret or VIGIL_JWT_SECRET."""
+    Accounts: VIGIL_USER_BUCKET (Cloud Storage, online) unless user_db is given, else
+    user_db or VIGIL_USER_DB (SQLite, default in memory); jwt_secret or VIGIL_JWT_SECRET."""
     dataset = dataset or config.DATASET
     state = {"bot": bot}
     limiter = RateLimiter(rate_limit)
@@ -193,7 +194,11 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         # Tokens then stop working at every restart and differ between instances.
         logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
         secret = secrets.token_urlsafe(32)
-    store = auth.UserStore(user_db or os.environ.get("VIGIL_USER_DB", ":memory:"))
+    bucket = os.environ.get("VIGIL_USER_BUCKET", "").strip()
+    if user_db is None and bucket:
+        store = auth.GcsUserStore(bucket)
+    else:
+        store = auth.UserStore(user_db or os.environ.get("VIGIL_USER_DB", ":memory:"))
     auth_router, _ = auth.create_router(store, secret, rounds=auth_rounds, limited=limited)
     app.include_router(auth_router)
 
