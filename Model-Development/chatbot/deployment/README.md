@@ -51,6 +51,11 @@ until midnight Pacific — the app stays up but answers stop. That is deliberate
 beats an unbounded bill. If that ceiling is too low, raise it *before* publishing, because
 **lowering a quota takes minutes but raising one goes through Google's approval process.**
 
+**The quota is per project, not per service.** The Airflow pipeline (loads, staging, merge) and the
+matching jobs use the same daily allowance. When visitors use it up, those jobs fail with a quota
+error until midnight Pacific too. Before publishing, check what the pipeline used on recent days;
+do not publish on a day with a large load or a matching re-score.
+
 ## Budget alert
 
 ```bash
@@ -200,6 +205,11 @@ That means **there is no per-client rate limiting you can trust.** The app's own
 `X-Forwarded-For`, which a visitor can forge, and its state is per-process so it does not hold
 across instances. Abuse is bounded by the daily quota, not by the limiter — one determined visitor
 can exhaust the day's BigQuery allowance for everybody.
+
+The reverse problem: the search limit (60/min) and the question limit (30/min) count per visitor
+IP. On shared Wi-Fi (the expo venue) everyone probably shares one public IP and so one budget, and
+several people searching at once can get "Too many searches". If that happens, raise
+`VIGIL_SEARCH_RATE_LIMIT_PER_MINUTE` for the demo day only.
 
 Fixing that properly means an external Application Load Balancer with Cloud Armor in front,
 roughly $18-25/month, plus disabling the default `run.app` URL (otherwise visitors route around

@@ -230,7 +230,8 @@ jobs:
         run: |
           # A tracked HOLD file keeps traffic where it is: the revision is still built, deployed
           # and smoke-tested, but a rollback is not undone by the next merge. deployment/README.md.
-          HOLD=Model-Development/chatbot/deployment/HOLD
+          # relative to the default working-directory (Model-Development/chatbot)
+          HOLD=deployment/HOLD
           if [ -f "$HOLD" ]; then
             echo "::warning::Deploy hold in place - traffic NOT moved to $REVISION."
             { echo "### Deploy hold in place - traffic not moved"; echo "";

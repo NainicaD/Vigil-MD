@@ -38,7 +38,8 @@ One guard at the top of the existing promote step. If a tracked file
 a warning and a run summary, then exits without moving traffic:
 
 ```bash
-HOLD=Model-Development/chatbot/deployment/HOLD
+# relative to the default working-directory (Model-Development/chatbot)
+HOLD=deployment/HOLD
 if [ -f "$HOLD" ]; then
   echo "::warning::Deploy hold in place - traffic NOT moved to $REVISION."
   ... run summary naming the revision, its tag URL, and how to release ...
@@ -95,16 +96,21 @@ There is no configuration step. If this section looks too short, that is the poi
 
 ## Checks
 
-**Before merging**, confirm the guard is on the right step and the stale label is gone:
+**Before merging**, confirm the guard tests the right path (the step runs inside the default
+working-directory, so the path is resolved against it) and the stale label is gone:
 
 ```bash
 python -c "
-import yaml
+import yaml, os
 d = yaml.safe_load(open('.github/workflows/chatbot-publish.yml'))
+wd = d['defaults']['run']['working-directory']
 s = [x for x in d['jobs']['deploy']['steps'] if x.get('name','').startswith('Move all traffic')][0]
-assert 'deployment/HOLD' in s['run'], 'guard missing'
+assert 'working-directory' not in s, 'step overrides the working directory; recheck the path'
+line = [l.strip() for l in s['run'].splitlines() if l.strip().startswith('HOLD=')][0]
+path = os.path.join(wd, line.split('=', 1)[1].split()[0])
+assert path == 'Model-Development/chatbot/deployment/HOLD', path
 assert '(private)' not in s['run'], 'stale (private) label still present'
-print('ok: promote step guarded, label fixed')
+print('ok: hold checks', path)
 "
 ```
 
