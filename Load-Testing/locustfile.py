@@ -21,9 +21,12 @@ separates them: "... 413 expected" (a filter matched more rows than a PDF holds)
 """
 from __future__ import annotations
 
+import io
 import os
 import random
+import re
 import time
+import zipfile
 
 import gevent
 from locust import HttpUser, LoadTestShape, between, constant, task
@@ -55,6 +58,23 @@ LAST_YEAR = 2026
 
 LARGE_TIMEOUT = 120          # s; Cloud Run stops a request at 60 s (504), so the 504 is seen
 FILE_TYPES = {"pdf": "application/pdf", "xlsx": "application/vnd.openxmlformats"}
+# Recall totals per filter, from /api/recalls (the index is read-only, so they stay valid). A
+# recall Excel file must hold exactly that many rows: run C got a 6.7 KB file for 59,705 recalls
+# with HTTP 200 (all threads sharing one SQLite connection). Sizes are no measure: files compress
+# well when recalls share their texts.
+TOTALS: dict[str, int] = {}
+
+
+def xlsx_recall_rows(body: bytes) -> int | None:
+    """Recall rows in a recall Excel file (its last sheet, without the header row); None if it
+    cannot be read. Standard library only: an .xlsx file is a zip of XML sheets."""
+    try:
+        z = zipfile.ZipFile(io.BytesIO(body))
+        sheets = sorted((n for n in z.namelist() if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n)),
+                        key=lambda n: int(re.search(r"\d+", n.rsplit("/", 1)[1]).group()))
+        return len(re.findall(rb"<row ", z.read(sheets[-1]))) - 1 if sheets else None
+    except (zipfile.BadZipFile, KeyError, ValueError):
+        return None
 
 # Device, company and product code pages seen in search results (kind, entity_id), for run B.
 SEEN: list[tuple[str, str]] = []
@@ -119,7 +139,22 @@ class VigilUser(HttpUser):
             r.success()
             return body
 
+    def _recall_total(self, filters: dict) -> int | None:
+        """How many recalls these filters select (/api/recalls), once per filter set."""
+        key = "&".join(f"{k}={v}" for k, v in sorted(filters.items()))
+        if key not in TOTALS:
+            body = self._json("GET", "/api/recalls", "/api/recalls (total for the file check)",
+                              lambda b: None if "total" in b else "shape", params=filters)
+            if body is None:
+                return None
+            TOTALS[key] = body["total"]
+        return TOTALS[key]
+
     def _file(self, path: str, name: str, fmt: str, params: dict, timeout: float | None = None):
+        # A recall Excel file must hold every recall its filters select: run C got an almost
+        # empty file with HTTP 200 (README.md, "Run C"). The total is looked up after the file,
+        # so a cold start (run D) still falls on the file itself.
+        filters = params
         params = {**params, "format": fmt}
         with self.client.get(path, params=params, name=name, catch_response=True,
                              timeout=timeout) as r:
@@ -132,8 +167,17 @@ class VigilUser(HttpUser):
                 self._fail(r, f"type {r.headers.get('Content-Type')}")
             elif not r.content:
                 self._fail(r, "empty file")
+            elif path == "/api/export/recalls" and fmt == "xlsx" and self._rows_wrong(r, filters):
+                pass                                              # _rows_wrong marked it failed
             else:
                 r.success()
+
+    def _rows_wrong(self, r, filters: dict) -> bool:
+        want, got = self._recall_total(filters), xlsx_recall_rows(r.content)
+        if want is not None and got != want:
+            self._fail(r, f"wrong file: {got} recall rows, {want} expected")
+            return True
+        return False
 
     # -- the site's requests -------------------------------------------------------------
     def search(self):
@@ -277,6 +321,7 @@ class ColdStart(VigilUser):
     @task
     def once(self):
         self.largest_excel("/api/export/recalls [xlsx, all] cold start")
+        gevent.sleep(5)              # let Locust write its CSV before it stops (run D's was empty)
         self.environment.runner.quit()
 
 

@@ -468,7 +468,9 @@ An **entity** is `(entity_type, entity_id)`, the same in the summary tables and 
 
 [`device_search/`](device_search/) finds entities from what people type. The website's search box
 and the chatbot share it. It runs on a local SQLite file (`data/search/<dataset>.sqlite`, not in
-git) built from `entity_catalog` and `device_catalog`; searching costs nothing.
+git) built from `entity_catalog` and `device_catalog`; searching costs nothing. The file is opened
+read-only, and each API thread reads it through its own connection: one shared connection gave
+errors and an incomplete Excel file under load (`Load-Testing/README.md`, 2026-11-30).
 
 ```python
 from device_search import DeviceIndex
