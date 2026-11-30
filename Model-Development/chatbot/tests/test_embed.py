@@ -242,3 +242,23 @@ def test_ci_caches_and_the_image_trains_the_pinned_encoder():
         assert "download.pytorch.org/whl/cpu" in text and "VIGIL_REQUIRE_ONNX_CHECK" in text, wf
     dockerfile = (CHATBOT / "Dockerfile").read_text()
     assert "download.pytorch.org/whl/cpu" in dockerfile and "--bundle /model" in dockerfile
+
+
+def test_importance_explains_router_b(fake, data, tmp_path):
+    from query_router import importance, train
+    pipe, meta = train.train(data["train"], data["val"], c_grid=(1.0,), model="minilm_tfidf")
+    train.save(pipe, meta, tmp_path / "m")
+    val = tmp_path / "val.jsonl"
+    val.write_text("\n".join(json.dumps(r) for r in data["val"][:50]))
+    report = importance.run(tmp_path / "m", tmp_path / "out", top_n=5, val=val)
+    counts = report["features"]["counts"]
+    assert len(counts["word_positive"]) == 5 and len(counts["char_positive"]) == 5
+    assert set(report["embedding_share"]) == set(importance.labels.LABELS)
+    assert all(0.0 <= v <= 1.0 for v in report["embedding_share"].values())
+
+
+def test_importance_of_the_tfidf_router_has_no_embedding_share(data, tmp_path):
+    from query_router import importance, train
+    pipe, meta = train.train(data["train"], data["val"], c_grid=(1.0,))
+    train.save(pipe, meta, tmp_path / "m")
+    assert importance.run(tmp_path / "m", tmp_path / "out", top_n=3)["embedding_share"] is None

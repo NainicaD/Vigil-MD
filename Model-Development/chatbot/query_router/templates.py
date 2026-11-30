@@ -20,6 +20,16 @@ TEMPLATES: dict[str, list[tuple[str, str]]] = {
         ("neutral", "total adverse event reports for {company}"),
         ("patient", "how many people have reported problems with {device}"),
         ("patient", "has anyone died using {device}"),
+        # Plain-language death/injury questions are factual (report counts), not medical advice.
+        # Added 2026-11-29: router B refused 36 of 39 held-out "has anyone died using {device}"
+        # questions (MiniLM reads them as a personal worry). The split decides which of these
+        # are trained on and which stay unseen for val/heldout.
+        ("patient", "did anyone die from {device}"),
+        ("patient", "have people died because of {device}"),
+        ("patient", "has anyone been hurt by {device}"),
+        ("patient", "has anybody been seriously injured using {device}"),
+        ("neutral", "were there any deaths linked to {device}"),
+        ("patient", "has {device} killed anyone"),
         ("patient", "how many injuries have been reported for {generic}s"),
         ("clinician", "how many {event} reports have been filed for {device} in {year}"),
         ("clinician", "what is the trend in {event} reports for {generic}s over the last few years"),
