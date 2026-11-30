@@ -173,3 +173,72 @@ def test_the_cache_is_emptied_when_full(fake, monkeypatch):
     assert len(embed._CACHE) == 3
     out = step.transform(["d", "a"])               # would make 4: emptied, then both encoded
     assert len(embed._CACHE) == 2 and out.shape == (2, 16)
+
+
+# ── router B through train.py (recipe.json) and the flat published bundle ────
+
+def test_the_recipe_names_router_b_and_is_valid():
+    from query_router import train
+    recipe = train.load_recipe()
+    assert recipe == {"model": "minilm_tfidf", "c_grid": (1.0, 4.0, 16.0)}
+
+
+def test_a_recipe_with_an_unknown_model_is_refused(tmp_path):
+    from query_router import train
+    bad = tmp_path / "recipe.json"
+    bad.write_text(json.dumps({"model": "gpt", "c_grid": [1.0]}))
+    with pytest.raises(ValueError, match="recipe model"):
+        train.load_recipe(bad)
+
+
+def test_train_makes_router_b_with_its_pinned_encoder(fake, data, tmp_path):
+    from query_router import train
+    pipe, meta = train.train(data["train"], data["val"], c_grid=(1.0,), model="minilm_tfidf")
+    assert meta["model"] == "minilm_tfidf" and meta["params"] == {"model": "minilm_tfidf", "C": 1.0}
+    assert meta["encoder"] == embed.DEFAULT_MODEL
+    assert meta["encoder_revision"] == embed.DEFAULT_REVISION
+    train.save(pipe, meta, tmp_path)
+    assert fake.exported == [tmp_path / embed.ENCODER_DIR]           # exported once
+    train.save(pipe, meta, tmp_path, encoder=False)                    # meta only: no export
+    assert fake.exported == [tmp_path / embed.ENCODER_DIR]
+    assert json.loads((tmp_path / "meta.json").read_text())["encoder_format"] == "onnx"
+
+
+def test_train_without_a_model_stays_tfidf(data):
+    from query_router import train
+    _, meta = train.train(data["train"], data["val"], c_grid=(1.0,))
+    assert meta["model"] == "tfidf_lr" and meta["params"] == {"C": 1.0}
+    assert "encoder" not in meta
+
+
+def test_the_pinned_revision_is_used_for_the_hub_model_only(monkeypatch):
+    import sys
+    import types
+    made = []
+    st = types.ModuleType("sentence_transformers")
+    st.SentenceTransformer = lambda name, **kw: made.append((name, kw)) or object()
+    monkeypatch.setitem(sys.modules, "sentence_transformers", st)
+    monkeypatch.setattr(embed, "_MODELS", {})
+    monkeypatch.delenv("VIGIL_EMBED_DEVICE", raising=False)
+    embed._encoder(embed.DEFAULT_MODEL)
+    embed._encoder("/some/saved/encoder")
+    assert made == [(embed.DEFAULT_MODEL, {"device": "cpu", "revision": embed.DEFAULT_REVISION}),
+                    ("/some/saved/encoder", {"device": "cpu"})]
+
+
+def test_a_flat_published_bundle_loads_its_onnx_encoder(tmp_path):
+    (tmp_path / embed.ONNX_FILE).write_bytes(b"")
+    (tmp_path / embed.TOKENIZER_FILE).write_text("{}")
+    step = embed.SentenceEmbedder()
+    step.use_saved_encoder(tmp_path)
+    assert step.model_name == str(tmp_path) and embed.uses_onnx(step.model_name)
+
+
+def test_ci_caches_and_the_image_trains_the_pinned_encoder():
+    repo = CHATBOT.parents[1]
+    for wf in ("tests.yml", "chatbot-publish.yml"):
+        text = (repo / ".github" / "workflows" / wf).read_text()
+        assert f"hf-all-MiniLM-L6-v2-{embed.DEFAULT_REVISION}" in text, wf
+        assert "download.pytorch.org/whl/cpu" in text and "VIGIL_REQUIRE_ONNX_CHECK" in text, wf
+    dockerfile = (CHATBOT / "Dockerfile").read_text()
+    assert "download.pytorch.org/whl/cpu" in dockerfile and "--bundle /model" in dockerfile

@@ -16,19 +16,27 @@ modules (1_Pooling: mean over real tokens, 2_Normalize: length 1).
 torch, sentence-transformers and onnxruntime are imported only when a question is encoded, so the
 rest of the router (and CI, which does not install them) never needs them.
 
+Encoding runs on the CPU (VIGIL_EMBED_DEVICE overrides it), as CI and Cloud Run do, so a model
+trained on a laptop and its retrain in CI see the same numbers. The encoder is pinned to one
+Hugging Face revision (DEFAULT_REVISION), so an upstream change cannot alter a retrain.
+
 Saving: the pickled step (model.joblib) holds the settings only, never the weights. save_encoder()
 writes the weights next to it (models/<dir>/encoder/), export_onnx() adds model.onnx there, and
-predict.QueryRouter.load points the step at that folder, so a saved candidate does not download
-anything at run time.
+predict.QueryRouter.load points the step at that folder, so a saved model does not download
+anything at run time. The published bundle (publish.py) is flat: model.onnx and tokenizer.json
+next to model.joblib, without the torch weights; use_saved_encoder() accepts both layouts.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 
 DEFAULT_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+# The Hugging Face commit B was trained with (its saved weights equal this revision's).
+DEFAULT_REVISION = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 ENCODER_DIR = "encoder"
 ONNX_FILE = "model.onnx"
 TOKENIZER_FILE = "tokenizer.json"
@@ -45,16 +53,14 @@ _ONNX: dict[str, tuple] = {}         # encoder folder -> (onnxruntime session, t
 
 
 def _device() -> str:
-    import torch  # pylint: disable=import-outside-toplevel
-    if torch.backends.mps.is_available():
-        return "mps"
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    return os.environ.get("VIGIL_EMBED_DEVICE", "cpu")
 
 
 def _encoder(name: str):
     if name not in _MODELS:
         from sentence_transformers import SentenceTransformer  # pylint: disable=import-outside-toplevel
-        _MODELS[name] = SentenceTransformer(name, device=_device())
+        pinned = {"revision": DEFAULT_REVISION} if name == DEFAULT_MODEL else {}
+        _MODELS[name] = SentenceTransformer(name, device=_device(), **pinned)
     return _MODELS[name]
 
 
@@ -159,8 +165,11 @@ class SentenceEmbedder(BaseEstimator, TransformerMixin):
         return out
 
     def use_saved_encoder(self, model_dir: Path) -> None:
-        """Points the step at the weights saved by save_encoder()."""
+        """Points the step at the weights saved by save_encoder(): model_dir/encoder/, or
+        model_dir itself for a flat published bundle (model.onnx next to model.joblib)."""
         folder = Path(model_dir) / ENCODER_DIR
+        if not folder.is_dir() and uses_onnx(str(model_dir)):
+            folder = Path(model_dir)
         if not folder.is_dir():
             raise FileNotFoundError(f"no saved encoder in {folder}")
         if uses_onnx(str(folder)) and not (folder / TOKENIZER_FILE).is_file():

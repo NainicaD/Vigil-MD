@@ -1,0 +1,5 @@
+{
+  "_comment": "What `python -m query_router.train` trains (CI, the Docker build, a local retrain). model: lr (TF-IDF + logistic regression, the earlier champion) or minilm_tfidf (router B: MiniLM embeddings + TF-IDF, chosen by the team 2026-11-29; needs requirements-tf.txt). c_grid: the C values tried, best on validation kept. train() called from Python without a recipe stays lr.",
+  "model": "minilm_tfidf",
+  "c_grid": [1.0, 4.0, 16.0]
+}

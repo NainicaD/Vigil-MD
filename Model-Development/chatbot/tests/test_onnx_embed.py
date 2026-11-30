@@ -1,35 +1,47 @@
 """Router B served without torch: the exported model.onnx (embed.export_onnx) must give the
 embeddings and the routing decisions of the torch encoder the thresholds were tuned with.
 
-Runs only where torch, sentence-transformers, onnxruntime and an exported encoder exist
-(models/minilm_tfidf/encoder/model.onnx: python -m query_router.compare --types minilm_tfidf,
-or embed.export_onnx on a saved encoder). Skipped otherwise, e.g. in CI without
-requirements-tf.txt. Measured on 2026-11-29: largest difference 4.4e-7 on 1,777 questions.
+Checks the model in VIGIL_ROUTER_DIR (default models/minilm_tfidf; CI sets models/baseline after
+python -m query_router.train). Needs torch, sentence-transformers, onnxruntime and the model's
+encoder/ folder with model.onnx and the torch weights. Skipped without them (the unit-test run
+in CI, which has no torch), unless VIGIL_REQUIRE_ONNX_CHECK=1: then a missing piece fails, so
+the training job cannot pass by skipping. Measured on 2026-11-29: largest difference 4.4e-7 on
+1,777 questions.
 
 Why 1e-5: adding noise of 1e-4 to the embeddings changed one question's labels; 1e-5 changed
 none. The decisions test is the one that matters: the shipped model must route exactly like the
 approved one.
 """
+import importlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-pytest.importorskip("torch")
-pytest.importorskip("sentence_transformers")
-pytest.importorskip("onnxruntime")
+REQUIRED = os.environ.get("VIGIL_REQUIRE_ONNX_CHECK") == "1"
+for _module in ("torch", "sentence_transformers", "onnxruntime"):
+    if REQUIRED:
+        importlib.import_module(_module)          # fails loudly when required
+    else:
+        pytest.importorskip(_module)
 
 from query_router import embed  # pylint: disable=wrong-import-position
 from query_router.labels import LABELS  # pylint: disable=wrong-import-position
 from query_router.predict import QueryRouter, _steps  # pylint: disable=wrong-import-position
 
 CHATBOT = Path(__file__).resolve().parents[1]
-MODEL_DIR = CHATBOT / "models" / "minilm_tfidf"
+MODEL_DIR = CHATBOT / os.environ.get("VIGIL_ROUTER_DIR", "models/minilm_tfidf")
 ENCODER = MODEL_DIR / embed.ENCODER_DIR
+READY = (ENCODER / embed.ONNX_FILE).is_file() and (ENCODER / "model.safetensors").is_file()
 
-pytestmark = pytest.mark.skipif(not (ENCODER / embed.ONNX_FILE).is_file(),
-                                reason=f"no exported encoder in {ENCODER}")
+pytestmark = pytest.mark.skipif(not READY and not REQUIRED,
+                                reason=f"no exported encoder with torch weights in {ENCODER}")
+
+
+def test_the_encoder_folder_is_complete():
+    assert READY, f"{ENCODER} needs model.onnx and model.safetensors"
 
 EDGE_CASES = ["", "   ", "dreamstation", "Which device?", "Ünïcödé pump ✓ 日本",
               "word " * 400]                       # longer than the 256-token limit

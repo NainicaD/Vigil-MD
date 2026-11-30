@@ -1,5 +1,6 @@
 """Tests for query_router.publish: only the approved model is published. No GCP: gcloud is faked."""
 import json
+import pathlib
 import subprocess
 
 import pytest
@@ -118,3 +119,52 @@ def test_refuses_uncommitted_changes_but_print_only_still_shows(model_dir, fake,
 
 def test_missing_model_files(tmp_path):
     assert publish.publish(tmp_path, 'p', print_only=True) == publish.EXIT_BAD_INPUT
+
+
+# ── a MiniLM router (router B): its ONNX encoder is published flat, without torch weights ──
+
+@pytest.fixture
+def minilm_dir(model_dir):
+    meta = json.loads((model_dir / 'meta.json').read_text())
+    (model_dir / 'meta.json').write_text(json.dumps({**meta, 'encoder': 'all-MiniLM-L6-v2'}))
+    enc = model_dir / 'encoder'
+    enc.mkdir()
+    for name, data in (('model.onnx', b'onnx'), ('tokenizer.json', b'{}'),
+                       ('model.safetensors', b'torch weights'), ('config.json', b'{}')):
+        (enc / name).write_bytes(data)
+    return model_dir
+
+
+def test_a_minilm_router_publishes_its_onnx_encoder_flat(minilm_dir, fake, monkeypatch):
+    calls, _ = fake
+    seen = {}
+
+    def run(cmd, check=True):
+        calls.append(cmd)
+        if cmd[3] == 'upload':
+            src = pathlib.Path(next(c for c in cmd if c.startswith('--source-directory='))
+                               .split('=', 1)[1])
+            seen['files'] = sorted(p.name for p in src.iterdir())
+            seen['manifest'] = json.loads((src / 'manifest.json').read_text())
+            return subprocess.CompletedProcess(cmd, 0, '', '')
+        return subprocess.CompletedProcess(cmd, 1, '', '')      # version does not exist yet
+    monkeypatch.setattr(publish, '_run', run)
+    assert publish.publish(minilm_dir, 'p', print_only=False) == 0
+    assert seen['files'] == ['manifest.json', 'meta.json', 'model.joblib', 'model.onnx',
+                             'tokenizer.json']                 # flat; no torch weights
+    assert set(seen['manifest']['sha256']) == {'model.joblib', 'meta.json', 'model.onnx',
+                                               'tokenizer.json'}
+
+
+def test_a_minilm_router_without_its_onnx_file_is_refused(minilm_dir, fake):
+    (minilm_dir / 'encoder' / 'model.onnx').unlink()
+    assert publish.publish(minilm_dir, 'p', print_only=True) == publish.EXIT_BAD_INPUT
+
+
+def test_bundle_writes_what_a_version_holds(minilm_dir, tmp_path):
+    out = tmp_path / 'bundle'
+    assert publish.main(['--model-dir', str(minilm_dir), '--bundle', str(out)]) == 0
+    assert sorted(p.name for p in out.iterdir()) == ['meta.json', 'model.joblib', 'model.onnx',
+                                                     'tokenizer.json']
+    assert publish.main(['--model-dir', str(tmp_path / 'nothing'), '--bundle', str(out)]) == \
+        publish.EXIT_BAD_INPUT
