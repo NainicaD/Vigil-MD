@@ -52,10 +52,14 @@ MAX_QUESTION_CHARS = 1000
 MAX_QUERY_CHARS = 200
 HIT_FIELDS = ("id", "kind", "entity_id", "title", "subtitle", "reports", "deaths", "injuries",
               "product_codes", "recalls", "enforcement")
-# Per client: questions and device pages read BigQuery, so they are limited; search is local.
+# Per client: questions and device pages read BigQuery, so they are limited; search is local
+# but still costs CPU against a small instance cap, so it has its own, looser limit.
 RATE_LIMIT = int(os.environ.get("VIGIL_RATE_LIMIT_PER_MINUTE", "30"))
+SEARCH_RATE_LIMIT = int(os.environ.get("VIGIL_SEARCH_RATE_LIMIT_PER_MINUTE", "60"))
 RESULT_CACHE = int(os.environ.get("VIGIL_RESULT_CACHE", "2000"))
 WARM_UP = os.environ.get("VIGIL_WARM_UP", "1") != "0"
+# The docs page lists the export routes, so it stays off unless a deployment asks for it.
+DOCS = os.environ.get("VIGIL_ENABLE_DOCS", "0") == "1"
 
 
 def warm_up(open_bot, sink=events.stdout_sink) -> dict:
@@ -136,12 +140,14 @@ class RateLimiter:
 
 def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                web_dist: str | None = None, rate_limit: int = RATE_LIMIT,
-               event_sink=events.stdout_sink) -> FastAPI:
+               event_sink=events.stdout_sink,
+               search_rate_limit: int = SEARCH_RATE_LIMIT) -> FastAPI:
     """Builds the app. Tests pass a Chatbot with fakes (and a list's append as event_sink);
     the server opens the real one."""
     dataset = dataset or config.DATASET
     state = {"bot": bot}
     limiter = RateLimiter(rate_limit)
+    search_limiter = RateLimiter(search_rate_limit)
     model_version = published_version()
 
     def chatbot() -> pipeline.Chatbot:
@@ -155,8 +161,9 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             warm_up(chatbot, event_sink)
         yield
 
-    app = FastAPI(title="Vigil MD API", docs_url="/api/docs", redoc_url=None,
-                  openapi_url="/api/openapi.json", lifespan=lifespan)
+    app = FastAPI(title="Vigil MD API", redoc_url=None, lifespan=lifespan,
+                  docs_url="/api/docs" if DOCS else None,
+                  openapi_url="/api/openapi.json" if DOCS else None)
 
     origins = [o.strip() for o in os.environ.get("VIGIL_CORS_ORIGINS", "").split(",") if o.strip()]
     if origins:
@@ -175,6 +182,15 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                 "status": "rate_limited", "text": "Too many questions in a minute. Please wait "
                                                   "a moment and try again."})
 
+    def limited_search(request: Request) -> None:
+        # Separate budget from limited(): a search box fires many requests while the visitor
+        # types, and those must not use up the allowance for questions and device pages.
+        client = request.client.host if request.client else "unknown"
+        if not search_limiter.allow(client):
+            raise HTTPException(status_code=429, detail={
+                "status": "rate_limited", "text": "Too many searches in a minute. Please wait "
+                                                  "a moment and try again."})
+
     @app.exception_handler(HTTPException)
     async def http_error(_, exc: HTTPException):
         body = exc.detail if isinstance(exc.detail, dict) else {"status": "bad_request",
@@ -191,8 +207,10 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                 "model_version": model_version}
 
     @app.get("/api/search")
-    def search(q: str = Query(min_length=2, max_length=MAX_QUERY_CHARS),
+    def search(request: Request,
+               q: str = Query(min_length=2, max_length=MAX_QUERY_CHARS),
                limit: int = Query(10, ge=1, le=25)):
+        limited_search(request)
         index = chatbot().index
         hits = index.search(q, limit=limit)
         return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits],
@@ -254,6 +272,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                         latency_ms=(time.perf_counter() - started) * 1000,
                         model_version=model_version, dataset=dataset,
                         entity_given=entity is not None,
+                        trace=events.trace_id(request.headers),
                         status=None if out is not None else "exception")
         out.pop("question", None)            # the client sent it; nothing personal echoed back
         out.pop(pipeline.ROUTER_SIGNALS, None)   # monitoring only (in the event above)

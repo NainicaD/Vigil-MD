@@ -72,6 +72,31 @@ def test_stdout_sink_writes_one_cloud_logging_json_line(capsys):
     assert data["status"] == "help"
 
 
+def test_trace_id_reads_either_cloud_run_header():
+    w3c = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    assert events.trace_id({"traceparent": w3c}) == "4bf92f3577b34da6a3ce929d0e0e4736"
+    legacy = {"x-cloud-trace-context": "105445aa7843bc8bf206b12000100000/1;o=1"}
+    assert events.trace_id(legacy) == "105445aa7843bc8bf206b12000100000"
+    # traceparent wins when both are present
+    assert events.trace_id({"traceparent": w3c, **legacy}) == "4bf92f3577b34da6a3ce929d0e0e4736"
+
+
+def test_trace_id_is_none_when_absent_or_malformed():
+    assert events.trace_id({}) is None                        # local run, no proxy
+    assert events.trace_id({"traceparent": ""}) is None
+    assert events.trace_id({"traceparent": "garbage"}) is None
+    assert events.trace_id({"traceparent": "00-tooshort-x-01"}) is None
+    assert events.trace_id({"x-cloud-trace-context": ""}) is None
+
+
+def test_stdout_sink_adds_the_trace_field_only_when_there_is_a_trace(capsys):
+    events.stdout_sink({"event": "router_decision", "trace": "abc123"})
+    data = json.loads(capsys.readouterr().out)
+    assert data["logging.googleapis.com/trace"] == "abc123"   # Cloud Logging lifts this out
+    events.stdout_sink({"event": "router_decision", "trace": None})
+    assert "logging.googleapis.com/trace" not in json.loads(capsys.readouterr().out)
+
+
 def test_emit_never_raises(caplog):
     def broken(event):
         raise ValueError("no")

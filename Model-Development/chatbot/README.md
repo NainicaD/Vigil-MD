@@ -679,9 +679,13 @@ top score and unknown-word share compared with the router's test-set baseline.
 | `entity_given`, `entity_types_found`, `n_entities` | device page or not; entity *types* found |
 | `context_used` | short-term memory rule used: null, `previous_question` or `entity` (never the previous question's text) |
 | `budget_gb_spent`, `latency_ms` | BigQuery GB used, time in the chatbot |
+| `trace` | the request's Cloud Trace id, so the event nests under its trace in Cloud Logging; `None` off Cloud Run |
+
 
 - **Never in an event:** the question text, the previous question sent as `context`, the search
-  phrase, entity ids, the answer text, the visitor's address or headers. Tests check this with a question that contains a name.
+  phrase, entity ids, the answer text, the visitor's address or any header that identifies them.
+  Tests check this with a question that contains a name. The one header value an event carries
+  is `trace`, a request id Cloud Run generates; it identifies a request, never a person.
 - **Monitoring cannot break an answer:** an error while writing the event is logged and the
   answer is returned as usual.
 - **In BigQuery:** the log sink `vigil-md-monitoring-events` (created 2026-11-19) copies the

@@ -1,0 +1,31 @@
+{
+  "displayName": "vigil-md uptime check failing",
+  "combiner": "OR",
+  "enabled": true,
+  "conditions": [
+    {
+      "displayName": "Health check failing from more than one region",
+      "conditionThreshold": {
+        "filter": "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"cloud_run_revision\" AND metric.label.check_id=\"__CHECK_ID__\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_NEXT_OLDER",
+            "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+            "groupByFields": ["resource.label.service_name"]
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 1,
+        "duration": "300s",
+        "trigger": { "count": 1 }
+      }
+    }
+  ],
+  "notificationChannels": ["__CHANNEL__"],
+  "alertStrategy": { "autoClose": "1800s" },
+  "documentation": {
+    "mimeType": "text/markdown",
+    "content": "The vigil-md health check is failing from more than one region.\n\nCheck, in order:\n\n1. `gcloud run services describe vigil-md --region us-central1 --project vigil-md-1792696816`\n2. Cloud Run logs for the serving revision.\n3. Whether the BigQuery daily quota is exhausted. `/api/health` runs no query, so a quota problem does NOT fail this check - but it does stop answers.\n\nTo roll back, see `Model-Development/chatbot/deployment/README.md`."
+  }
+}
