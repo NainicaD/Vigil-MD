@@ -20,16 +20,22 @@
 #     reports the version.
 ARG MODEL=train
 
+# Router B (query_router/recipe.json) trains with torch (CPU-only build) and exports its
+# encoder to ONNX; publish.py --bundle keeps only what a published version holds (model.onnx,
+# no torch weights). torch stays in this stage: the server stage never installs it.
 FROM python:3.12-slim AS model-train
 WORKDIR /build
-COPY Model-Development/chatbot/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY Model-Development/chatbot/requirements.txt Model-Development/chatbot/requirements-tf.txt ./
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --no-cache-dir torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir -r requirements-tf.txt
 COPY Model-Development/chatbot/query_router query_router
 ENV MLFLOW_TRACKING_URI=sqlite:////tmp/mlflow.db \
     VIGIL_MLFLOW_ARTIFACTS=/tmp/mlflow-artifacts \
     VIGIL_AUTHOR=docker-build \
     MLFLOW_DISABLE_AGENT_HINT=1
-RUN python -m query_router.generate && python -m query_router.train && cp -R models/baseline /model
+RUN python -m query_router.generate && python -m query_router.train \
+    && python -m query_router.publish --model-dir models/baseline --bundle /model
 
 FROM python:3.12-slim AS model-published
 COPY Model-Development/chatbot/models/published/ /model/

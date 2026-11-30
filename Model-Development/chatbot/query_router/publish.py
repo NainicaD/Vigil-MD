@@ -12,13 +12,19 @@ rebuilt from its commit.
 
 A version is named <rules fingerprint>-<commit> (e.g. 5d1584bb53b3-3a76436) and holds
 model.joblib, meta.json and manifest.json (commit, MLflow run id and version, metrics, SHA-256
-of each file). Publishing a version that already exists does nothing.
+of each file). A MiniLM router (meta.json "encoder") also holds model.onnx and tokenizer.json
+from its encoder/ folder, flat next to model.joblib, so it runs without torch (embed.py); the
+torch weights are not published. Publishing a version that already exists does nothing.
+
+--bundle OUT writes the same files into OUT (no checks, no upload): the Docker image's train
+stage uses it, so a retrained image holds exactly what a published version holds.
 
 Usage (from Model-Development/chatbot/; needs gcloud and write access to the repository):
   python -m query_router.publish --model-dir models/baseline --print-only
   python -m query_router.publish --model-dir models/baseline
   python -m query_router.publish --list
   python -m query_router.publish --download 5d1584bb53b3-3a76436 --out models/published
+  python -m query_router.publish --model-dir models/baseline --bundle /model
 
 Exit codes: 0 published, skipped or downloaded; 1 not the approved model; 2 bad input
 (missing files, uncommitted changes, checksum mismatch); 3 gcloud failed.
@@ -39,6 +45,8 @@ LOCATION = 'us-central1'
 REPOSITORY = 'vigil-md-models'
 PACKAGE = 'chatbot-query-router'
 MODEL_FILES = ('model.joblib', 'meta.json')
+# A MiniLM router's serving files: published name -> path inside the model directory
+ENCODER_FILES = {'model.onnx': 'encoder/model.onnx', 'tokenizer.json': 'encoder/tokenizer.json'}
 TOLERANCE = 1e-4      # metrics are rounded to 4 decimals
 EXIT_NOT_APPROVED, EXIT_BAD_INPUT, EXIT_GCLOUD = 1, 2, 3
 
@@ -61,6 +69,25 @@ def approval_problems(candidate: dict, champion: dict) -> list[str]:
         if want is None or got is None or abs(got - want) > TOLERANCE:
             problems.append(f'{name}: {got} vs champion {want}')
     return problems
+
+
+def bundle_files(model_dir: pathlib.Path) -> dict[str, pathlib.Path]:
+    """Published name -> source file of everything a version holds (besides manifest.json)."""
+    files = {name: model_dir / name for name in MODEL_FILES}
+    meta_file = model_dir / 'meta.json'
+    if meta_file.exists() and json.loads(meta_file.read_text()).get('encoder'):
+        files.update({name: model_dir / src for name, src in ENCODER_FILES.items()})
+    return files
+
+
+def write_bundle(model_dir: pathlib.Path, out: pathlib.Path) -> dict[str, str]:
+    """Copies bundle_files() flat into out; returns name -> SHA-256."""
+    out.mkdir(parents=True, exist_ok=True)
+    digests = {}
+    for name, src in bundle_files(model_dir).items():
+        shutil.copy2(src, out / name)
+        digests[name] = sha256(out / name)
+    return digests
 
 
 def version_name(rules_fingerprint: str, git_commit: str) -> str:
@@ -142,7 +169,8 @@ def publish(model_dir: pathlib.Path, project: str, print_only: bool) -> int:
     # Imported here so --list and --download need no scikit-learn.
     # pylint: disable-next=import-outside-toplevel
     from query_router import gate, tracking
-    missing = [f for f in MODEL_FILES if not (model_dir / f).exists()]
+    missing = [str(src.relative_to(model_dir)) for src in bundle_files(model_dir).values()
+               if not src.exists()]
     if missing:
         print(f'{model_dir} has no {", ".join(missing)}', file=sys.stderr)
         return EXIT_BAD_INPUT
@@ -169,11 +197,7 @@ def publish(model_dir: pathlib.Path, project: str, print_only: bool) -> int:
           f'run {meta.get("mlflow_run_id")})')
     with tempfile.TemporaryDirectory() as tmp:
         stage = pathlib.Path(tmp) / version
-        stage.mkdir()
-        files = {}
-        for name in MODEL_FILES:
-            shutil.copy2(model_dir / name, stage / name)
-            files[name] = sha256(stage / name)
+        files = write_bundle(model_dir, stage)
         (stage / 'manifest.json').write_text(
             json.dumps(manifest(meta, candidate, git, files, version,
                                 champion.get('model')), indent=2) + '\n')
@@ -216,7 +240,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--list', action='store_true', help='list the published versions')
     ap.add_argument('--download', metavar='VERSION', help='download a published version')
     ap.add_argument('--out', type=pathlib.Path, default=pathlib.Path('models/published'))
+    ap.add_argument('--bundle', metavar='OUT', type=pathlib.Path,
+                    help='write the files a version would hold into OUT (no checks, no upload)')
     a = ap.parse_args(argv)
+    if a.bundle:
+        missing = [str(p) for p in bundle_files(a.model_dir).values() if not p.exists()]
+        if missing:
+            print(f'missing: {", ".join(missing)}', file=sys.stderr)
+            return EXIT_BAD_INPUT
+        for name, digest in write_bundle(a.model_dir, a.bundle).items():
+            print(f'{name}  {digest[:12]}')
+        return 0
     if a.list:
         done = _run(list_cmd(a.project), check=False)
         print(done.stdout or done.stderr)

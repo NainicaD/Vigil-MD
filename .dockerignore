@@ -3,6 +3,7 @@
 *
 !Model-Development/chatbot/requirements.txt
 !Model-Development/chatbot/requirements-serve.txt
+!Model-Development/chatbot/requirements-tf.txt
 !Model-Development/chatbot/answer/
 !Model-Development/chatbot/api/
 !Model-Development/chatbot/device_search/

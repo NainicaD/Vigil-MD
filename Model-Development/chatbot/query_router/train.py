@@ -17,6 +17,11 @@ The parent run holds the required tags, the chosen params, the validation metric
 model files, and the model, registered as "chatbot-query-router".
 evaluate.py later adds the held-out metrics to the same run.
 
+The command line trains what query_router/recipe.json names (model type and C grid): router B
+(minilm_tfidf, MiniLM embeddings + TF-IDF) since 2026-11-29. A MiniLM model also gets its
+encoder saved and exported to ONNX (encoder/, embed.py), so it can be served without torch.
+train() and train_and_log() called from Python without a model stay TF-IDF + logistic regression.
+
 Usage (from Model-Development/chatbot/):
     python -m query_router.generate
     python -m query_router.train                    # registers a new model version
@@ -38,14 +43,20 @@ from .metrics import apply_thresholds, score, tune_thresholds
 
 MODEL_DIR = Path("models/baseline")
 C_GRID = (0.5, 1.0, 2.0, 4.0, 8.0)
+RECIPE_FILE = Path(__file__).resolve().parent / "recipe.json"
 
 
 MODEL_TYPES = ("lr", "svm", "nb")    # compare.py compares them on the same features
+# Item C: a frozen MiniLM sentence encoder (embed.py) before the same per-label logistic
+# regression; "minilm_tfidf" also keeps the TF-IDF features (typos, unseen device names).
+EMBEDDING_TYPES = ("minilm", "minilm_tfidf")
+# Item C: DistilBERT fine-tuned end to end (finetune.py), one sigmoid output per label.
+FINETUNED_TYPES = ("distilbert",)
 
 
-def build_pipeline(C: float, word_ngram_max: int = 2, char_ngram_min: int = 3,
+def build_pipeline(C: float | None = None, word_ngram_max: int = 2, char_ngram_min: int = 3,
                    char_ngram_max: int = 5, min_df: int = 2, class_weight: str | None = "balanced",
-                   model: str = "lr"):
+                   model: str = "lr", lr: float = 5e-5, epochs: int = 3, seed: int = 0):
     """The defaults are the baseline's settings; tune.py searches the others.
 
     model: "lr" logistic regression (the baseline), "svm" a linear SVM with calibrated
@@ -58,15 +69,26 @@ def build_pipeline(C: float, word_ngram_max: int = 2, char_ngram_min: int = 3,
     from sklearn.pipeline import FeatureUnion, Pipeline
     from sklearn.svm import LinearSVC
     from sklearn.feature_extraction.text import TfidfVectorizer
-    if model not in MODEL_TYPES:
-        raise ValueError(f"model must be one of {MODEL_TYPES}, got {model!r}")
-    features = FeatureUnion([
+    if model not in MODEL_TYPES + EMBEDDING_TYPES + FINETUNED_TYPES:
+        raise ValueError(f"model must be one of {MODEL_TYPES + EMBEDDING_TYPES + FINETUNED_TYPES}, "
+                         f"got {model!r}")
+    if model in FINETUNED_TYPES:       # no TF-IDF, no C: lr, epochs and seed are its settings
+        from .finetune import FineTunedClassifier  # pylint: disable=import-outside-toplevel
+        return Pipeline([("clf", FineTunedClassifier(lr=lr, epochs=epochs, seed=seed))])
+    tfidf = FeatureUnion([
         ("word", TfidfVectorizer(lowercase=True, ngram_range=(1, word_ngram_max), min_df=min_df,
                                  sublinear_tf=True)),
         ("char", TfidfVectorizer(lowercase=True, analyzer="char_wb",
                                  ngram_range=(char_ngram_min, char_ngram_max),
                                  min_df=min_df, sublinear_tf=True)),
     ])
+    if model in EMBEDDING_TYPES:
+        from .embed import SentenceEmbedder  # pylint: disable=import-outside-toplevel
+        features = (SentenceEmbedder() if model == "minilm" else
+                    FeatureUnion([("embedding", SentenceEmbedder()), ("tfidf", tfidf)]))
+        base = LogisticRegression(C=C, max_iter=4000, class_weight=class_weight)
+        return Pipeline([("features", features), ("clf", OneVsRestClassifier(base))])
+    features = tfidf
     if model == "lr":
         base = LogisticRegression(C=C, max_iter=2000, class_weight=class_weight)
     elif model == "svm":
@@ -118,42 +140,73 @@ def fit_and_score(params: dict, train_rows: list[dict], val_rows: list[dict]) ->
     return pipe, metrics, thresholds
 
 
-def train(train_rows: list[dict], val_rows: list[dict], c_grid=C_GRID) -> tuple:
+def load_recipe(path: Path = RECIPE_FILE) -> dict:
+    """recipe.json: {"model": "lr" | "minilm_tfidf" | ..., "c_grid": [...]}."""
+    recipe = json.loads(Path(path).read_text())
+    if recipe["model"] not in ("lr",) + EMBEDDING_TYPES:
+        raise ValueError(f"recipe model must be lr or one of {EMBEDDING_TYPES}, "
+                         f"got {recipe['model']!r}")
+    return {"model": recipe["model"], "c_grid": tuple(float(c) for c in recipe["c_grid"])}
+
+
+def model_name(model: str) -> str:
+    """meta.json "model": tfidf_lr for the TF-IDF baseline, else the type (minilm_tfidf)."""
+    return "tfidf_lr" if model == "lr" else model
+
+
+def train(train_rows: list[dict], val_rows: list[dict], c_grid=C_GRID, model: str = "lr") -> tuple:
     """Fit one pipeline per C, tune thresholds on validation, keep the best by macro-F1.
     Returns (pipeline, meta). Inside an active MLflow run, each C is a nested run."""
     mlflow = _active_mlflow()
+    name = model_name(model)
     best = None
     for C in c_grid:
-        pipe, metrics, thresholds = fit_and_score({"C": C}, train_rows, val_rows)
+        params = {"C": C} if model == "lr" else {"model": model, "C": C}
+        pipe, metrics, thresholds = fit_and_score(params, train_rows, val_rows)
         if mlflow:
-            with mlflow.start_run(run_name=f"tfidf_lr_C{C}", nested=True):
-                mlflow.log_params({"model": "tfidf_lr", "C": C})
+            with mlflow.start_run(run_name=f"{name}_C{C}", nested=True):
+                mlflow.log_params({"model": name, "C": C})
                 mlflow.log_metrics(flat_metrics(metrics, "val"))
         if best is None or metrics["macro_f1"] > best[2]["macro_f1"]:
-            best = (pipe, {"C": C}, metrics, thresholds)
+            best = (pipe, params, metrics, thresholds)
     pipe, params, metrics, thresholds = best
-    meta = {"model": "tfidf_lr", "labels": list(LABELS), "params": params,
+    meta = {"model": name, "labels": list(LABELS), "params": params,
             "rules_fingerprint": rules_fingerprint(),
             "thresholds": thresholds, "val_metrics": metrics,
             "n_train": len(train_rows), "n_val": len(val_rows)}
+    if model in EMBEDDING_TYPES:
+        from .embed import DEFAULT_MODEL, DEFAULT_REVISION  # pylint: disable=import-outside-toplevel
+        meta.update({"encoder": DEFAULT_MODEL, "encoder_revision": DEFAULT_REVISION,
+                     "encoder_format": "onnx"})
     return pipe, meta
 
 
-def save(pipe, meta: dict, out_dir: Path) -> None:
+def save(pipe, meta: dict, out_dir: Path, encoder: bool = True) -> None:
+    """model.joblib + meta.json; for a MiniLM model (meta "encoder") also the encoder's weights
+    and their ONNX export in out_dir/encoder/. encoder=False rewrites meta.json and model.joblib
+    only (e.g. to add the MLflow run id after the encoder was saved)."""
     import joblib
     out_dir.mkdir(parents=True, exist_ok=True)
+    if encoder and meta.get("encoder"):
+        from . import embed  # pylint: disable=import-outside-toplevel
+        from .predict import _steps  # pylint: disable=import-outside-toplevel
+        meta["encoder_format"] = "onnx"
+        step = next(s for s in _steps(pipe) if isinstance(s, embed.SentenceEmbedder))
+        embed.export_onnx(step.save_encoder(out_dir))
     joblib.dump(pipe, out_dir / "model.joblib")
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2))
 
 
-def train_and_log(data_dir: Path, out_dir: Path, c_grid=C_GRID, alias: str | None = None):
+def train_and_log(data_dir: Path, out_dir: Path, c_grid=C_GRID, alias: str | None = None,
+                  model: str = "lr"):
     """Train inside one MLflow parent run, register the model, save it. Returns meta."""
     train_path, val_path = data_dir / "train.jsonl", data_dir / "val.jsonl"
     mlflow = tracking.setup()
-    with mlflow.start_run(run_name="tfidf_lr-grid") as run:
+    with mlflow.start_run(run_name=f"{model_name(model)}-grid") as run:
         mlflow.set_tags({**tracking.required_tags([train_path, val_path]),
                          "rules_fingerprint": rules_fingerprint()})
-        pipe, meta = train(read_jsonl(train_path), read_jsonl(val_path), c_grid=c_grid)
+        pipe, meta = train(read_jsonl(train_path), read_jsonl(val_path), c_grid=c_grid,
+                           model=model)
         mlflow.log_params({"model": meta["model"], "C": meta["params"]["C"],
                            "c_grid": ",".join(str(c) for c in c_grid),
                            "n_train": meta["n_train"], "n_val": meta["n_val"]})
@@ -163,11 +216,14 @@ def train_and_log(data_dir: Path, out_dir: Path, c_grid=C_GRID, alias: str | Non
         # list would be turned into a table, which the text pipeline can't read.
         from mlflow.models import infer_signature
         example = np.array(["How many deaths does the pump have?"])
+        # MLflow's safe (skops) format asks for the router's own encoder step to be named
+        trusted = ({"skops_trusted_types": ["query_router.embed.SentenceEmbedder"]}
+                   if model in EMBEDDING_TYPES else {})
         info = mlflow.sklearn.log_model(pipe, name="model",
                                         registered_model_name=tracking.REGISTERED_MODEL,
                                         signature=infer_signature(example,
                                                                   pipe.predict_proba(example)),
-                                        input_example=example)
+                                        input_example=example, **trusted)
         version = str(info.registered_model_version)
         meta.update({"mlflow_run_id": run.info.run_id,
                      "registered_model": tracking.REGISTERED_MODEL, "model_version": version})
@@ -185,8 +241,13 @@ def main(argv=None) -> int:
     ap.add_argument("--out-dir", type=Path, default=MODEL_DIR)
     ap.add_argument("--alias", default=None,
                     help="point this registry alias (e.g. champion, challenger) at the new version")
+    ap.add_argument("--recipe", type=Path, default=RECIPE_FILE,
+                    help="model type and C grid to train (default query_router/recipe.json)")
     a = ap.parse_args(argv)
-    meta = train_and_log(a.data_dir, a.out_dir, alias=a.alias)
+    recipe = load_recipe(a.recipe)
+    print(f"recipe {a.recipe.name}: {recipe['model']}, C grid {list(recipe['c_grid'])}")
+    meta = train_and_log(a.data_dir, a.out_dir, c_grid=recipe["c_grid"], alias=a.alias,
+                         model=recipe["model"])
     m = meta["val_metrics"]
     print(f"best C={meta['params']['C']}: val macro-F1 {m['macro_f1']}, "
           f"out_of_scope recall {m['out_of_scope_recall']}, "
