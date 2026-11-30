@@ -47,7 +47,7 @@ GitHub signs in to Google Cloud without any stored password or key.
 | FDA data | Google Cloud Storage (original files) and BigQuery (warehouse) |
 | Experiment history | MLflow ([`Model-Development/MLFLOW.md`](Model-Development/MLFLOW.md)) |
 | Approved models | Google Cloud Artifact Registry, repository `vigil-md-models` |
-| Website and API | Google Cloud Run, service `vigil-md` (private: project members only) |
+| Website and API | Google Cloud Run, service `vigil-md`, public: https://vigil-md-292904548224.us-central1.run.app |
 
 ## Folders
 
@@ -55,6 +55,7 @@ GitHub signs in to Google Cloud without any stored password or key.
 |---|---|
 | `Data-Pipeline/` | Airflow DAGs, scripts, tests, data checks, bias analysis, DVC |
 | `Model-Development/` | The matching model and the chatbot ([overview](Model-Development/README.md)) |
+| `Deployment/` | How both models are deployed, monitored and retrained, replication steps, and the load test ([guide](Deployment/README.md)) |
 | `Web-App/frontend/` | The website |
 | `.github/workflows/` | The automated workflows above |
 | `docker-compose.yaml`, `docker-compose.elk.yml`, `docker-compose.mlflow.yml` | Airflow, logging (ELK) and the MLflow server, run with Docker |

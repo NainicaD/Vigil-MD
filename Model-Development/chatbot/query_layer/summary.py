@@ -15,13 +15,22 @@ from __future__ import annotations
 from collections import defaultdict
 
 from . import config, queries
-from .backend import BigQueryBackend, Budget, QueryRecord
+from .backend import BigQueryBackend, Budget, QueryBudgetExceeded, QueryRecord
 
 LINK_NOTE = {
     "device": "Reports linked to this device by UDI. Reports without a UDI are not counted.",
     "product_code": None,
     "manufacturer": "Reports where this manufacturer name appears, as normalized in MAUDE.",
 }
+# A device whose total includes reports that the matching model linked (no UDI on the report).
+# The reader-facing text says "matched by device details": what matters is that there is no UDI.
+MODEL_LINK_NOTE = ("{udi:,} reports carry this device's UDI and {model:,} were matched to it by "
+                   "device details (manufacturer, model and catalog number, product code), and a "
+                   "match can be wrong. Reports without a UDI that could not be matched are not "
+                   "counted.")
+MODEL_LINK_NOTE_ALL = ("None of these reports has a UDI: they were matched to this device by its "
+                       "details (manufacturer, model and catalog number, product code), and a "
+                       "match can be wrong. Reports that could not be matched are not counted.")
 
 
 def _sources(records: list[QueryRecord]) -> list[dict]:
@@ -35,16 +44,30 @@ def _budget(budget: Budget) -> dict:
 
 
 def summarize_counts(rows: list[dict]) -> dict:
-    """Rows of (year, event_type, reports) → totals by event type and by year. Pure."""
+    """Rows of (year, event_type, reports[, model_reports]) → totals by event type and by year,
+    and how many of the reports the matching model linked, in total and by event type (0 / {} on
+    tables without the column). Pure."""
     by_type: dict[str, int] = defaultdict(int)
+    model_by_type: dict[str, int] = defaultdict(int)
     by_year: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for r in rows:
         by_type[r["event_type"]] += r["reports"]
+        model_by_type[r["event_type"]] += r.get("model_reports") or 0
         if r["year"] is not None:
             by_year[int(r["year"])][r["event_type"]] += r["reports"]
-    return {"total_reports": sum(by_type.values()),
+    return {"total_reports": sum(by_type.values()), "model_reports": sum(model_by_type.values()),
             "by_event_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
+            "model_by_event_type": {et: n for et, n in model_by_type.items() if n},
             "by_year": {y: dict(v) for y, v in sorted(by_year.items())}}
+
+
+def counts_note(entity_type: str, counts: dict) -> str | None:
+    """The note next to a report total (the website shows it beside the number). Pure."""
+    model = counts.get("model_reports") or 0
+    if entity_type == "device" and model:
+        udi = counts["total_reports"] - model
+        return MODEL_LINK_NOTE.format(udi=udi, model=model) if udi else MODEL_LINK_NOTE_ALL
+    return LINK_NOTE[entity_type]
 
 
 def summarize_problems(rows: list[dict]) -> dict:
@@ -71,8 +94,8 @@ def device_summary(backend: BigQueryBackend, entity_type: str, entity_id: str,
     return {
         "entity": {"type": entity_type, "id": entity_id, "found": bool(cat),
                    **({k: cat[0][k] for k in ("title", "subtitle", "product_codes")} if cat else {})},
-        "counts": summarize_counts(cnt),
-        "counts_note": LINK_NOTE[entity_type],
+        "counts": (counts := summarize_counts(cnt)),
+        "counts_note": counts_note(entity_type, counts),
         "problems": summarize_problems(prob),
         "recalls": {"total": rec[0]["total_recalls"] if rec else 0,
                     "shown": [{k: v for k, v in r.items() if k != "total_recalls"} for r in rec]},
@@ -131,10 +154,23 @@ def narratives(backend: BigQueryBackend, entity_type: str, entity_id: str,
     if not cands:
         return {"entity": entity, "excerpts": [], "event_types": list(event_types),
                 "sources": _sources(rec1), "budget_gb": _budget(budget)}
-    keys = [c["mdr_report_key"] for c in cands]
-    dates = sorted({c["record_date"] for c in cands if c["record_date"]})
-    (texts,), rec2 = backend.run([queries.narrative_texts(backend.table, keys, dates,
-                                                          max_chars=max_chars)], budget)
+    # Step 2 reads whole months of maude_text: many candidates over many months can pass the
+    # cap (DreamStation's 20 newest injury reports did). Then fewer, newest first, are read:
+    # 2n, then n. The cap is checked by a dry run, so a refused try costs nothing.
+    newest = sorted(cands, key=lambda c: (str(c["record_date"] or ""), c["mdr_report_key"]),
+                    reverse=True)
+    sizes = [len(newest)] + [k for k in (2 * n, n) if k < len(newest)]
+    for i, k in enumerate(sizes):
+        use = newest[:k]
+        keys = [c["mdr_report_key"] for c in use]
+        dates = sorted({c["record_date"] for c in use if c["record_date"]})
+        try:
+            (texts,), rec2 = backend.run([queries.narrative_texts(backend.table, keys, dates,
+                                                                  max_chars=max_chars)], budget)
+            break
+        except QueryBudgetExceeded:
+            if i == len(sizes) - 1:
+                raise
     chosen = pick_narratives(texts, n, order=event_types)
     return {
         "entity": entity,

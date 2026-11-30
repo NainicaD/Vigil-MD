@@ -122,6 +122,7 @@ function ChatSection({ items }: { items: ChatHistoryItem[] }) {
                     question: item.question,
                     entity: item.entity,
                     about: item.about,
+                    context: null,           // a saved answer: no short-term memory to replay
                     state: "done",
                     response: item.answer,
                   }}

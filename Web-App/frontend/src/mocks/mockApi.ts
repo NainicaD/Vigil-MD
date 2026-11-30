@@ -23,6 +23,7 @@ import type {
   SearchResponse,
   User,
 } from "../api/types";
+import { mockFile, mockFilteredEntity, mockPageSourceSummary, mockRecallPage, mockSearchSummary } from "./mockRecalls";
 
 /** The example account in mock mode. */
 export const MOCK_USER = { username: "demo", password: "password123", full_name: "Demo User" };
@@ -188,7 +189,13 @@ export function createMockApi(
         const hay = [h.title, h.subtitle, h.entity_id, ...(h.product_codes ?? [])].join(" ").toLowerCase();
         return words.every((w) => hay.includes(w));
       });
-      return { query, hits: copy(hits.slice(0, limit)) };
+      // Each hit's recall and enforcement counts from its mock page, when there is one.
+      const shown = copy(hits.slice(0, limit)).map((h) => {
+        const page = ENTITIES.get(`${h.kind}|${h.entity_id}`);
+        const s = page ? mockPageSourceSummary(page, false) : null;
+        return { ...h, recalls: s?.recalls ?? 0, enforcement: s?.enforcement ?? 0 };
+      });
+      return { query, hits: shown, summary: mockSearchSummary(shown) };
     },
 
     async entity(kind, entityId, { signal } = {}) {
@@ -201,7 +208,7 @@ export function createMockApi(
           subtitle: found.entity.subtitle ?? null, created_at: now(),
         });
       }
-      return copy(found);
+      return { ...copy(found), source_summary: mockPageSourceSummary(found, false) };
     },
 
     async answer(question, entity, { signal, about } = {}) {
@@ -226,6 +233,24 @@ export function createMockApi(
       const h = mine();
       if (!h) throw loggedOut();
       h.searches.unshift({ query: query.trim(), created_at: now() });
+    },
+
+    // Recall finder and exports (mockRecalls.ts): example rows and a placeholder file.
+    async recalls(filters, page, { signal } = {}) {
+      await sleep(delays.search, signal);
+      return mockRecallPage(filters, page);
+    },
+
+    async entityFiltered(kind, entityId, filters, { signal } = {}) {
+      await sleep(delays.entity, signal);
+      const found = ENTITIES.get(`${kind}|${entityId}`);
+      if (!found) throw new NotFoundError();
+      return mockFilteredEntity(copy(found), filters);
+    },
+
+    async download(path, { signal } = {}) {
+      await sleep(delays.entity, signal);
+      return mockFile(path);
     },
   };
 }

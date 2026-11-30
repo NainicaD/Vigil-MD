@@ -1,0 +1,50 @@
+{
+  "built_at": "2026-11-30T04:08:36+00:00",
+  "rules_fingerprint": "55c5e4e448f5",
+  "model_version": null,
+  "data": "data/test/handwritten_test_v2.jsonl",
+  "profile": {
+    "n": 242,
+    "label_share": {
+      "counts": 0.161157,
+      "problems": 0.181818,
+      "recalls": 0.206612,
+      "narratives": 0.140496,
+      "identity": 0.119835,
+      "out_of_scope": 0.363636
+    },
+    "refusal_share": 0.338843,
+    "unclear_share": 0.070248,
+    "hist": {
+      "top_score": [
+        0.024793,
+        0.020661,
+        0.020661,
+        0.033058,
+        0.053719,
+        0.045455,
+        0.099174,
+        0.057851,
+        0.644628
+      ],
+      "unknown_word_share": [
+        0.136364,
+        0.152893,
+        0.239669,
+        0.177686,
+        0.157025,
+        0.107438,
+        0.028926
+      ],
+      "question_words": [
+        0.061983,
+        0.115702,
+        0.239669,
+        0.285124,
+        0.181818,
+        0.103306,
+        0.012397
+      ]
+    }
+  }
+}

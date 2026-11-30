@@ -6,7 +6,9 @@
 import { config, type AppConfig } from "../config";
 import { getAuthToken } from "./authToken";
 import { ApiMessageError, NotFoundError, ServiceUnavailableError } from "./errors";
+import type { FilteredEntity, RecallPage } from "./export";
 import type {
+  AnswerContext,
   AnswerEntity,
   AnswerRequest,
   AnswerResponse,
@@ -32,8 +34,12 @@ export interface Api {
   answer(
     question: string,
     entity: AnswerEntity | null,
-    options?: CallOptions & { about?: string | null },
+    options?: CallOptions & { context?: AnswerContext | null; about?: string | null },
   ): Promise<AnswerResponse>;
+  /** Recall finder and exports (api/export.ts builds the addresses). */
+  recalls(filters: URLSearchParams, page: number, options?: CallOptions): Promise<RecallPage>;
+  entityFiltered(kind: EntityKind, entityId: string, filters: URLSearchParams, options?: CallOptions): Promise<FilteredEntity>;
+  download(path: string, options?: CallOptions): Promise<Blob>;
   /** Create an account. Does not log in. */
   register(user: RegisterRequest, options?: CallOptions): Promise<User>;
   login(username: string, password: string, options?: CallOptions): Promise<TokenResponse>;
@@ -56,18 +62,24 @@ export function entityPath(kind: EntityKind, entityId: string): string {
 
 type Fetch = typeof fetch;
 
-export function createHttpApi(cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeoutMs">, fetchFn: Fetch = fetch): Api {
-  /** `messages`: text to show for an error status whose body carries no text of its own. */
+export function createHttpApi(
+  cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeoutMs"> & Partial<Pick<AppConfig, "downloadTimeoutMs">>,
+  fetchFn: Fetch = fetch,
+): Api {
+  /** `messages`: text to show for an error status whose body carries no text of its own;
+   *  `read`: how to read a successful body; `timeoutMs`: how long to wait. */
   async function request<T>(
     path: string,
     { messages, ...init }: RequestInit & CallOptions & { messages?: Record<number, string> },
+    read: (res: Response) => Promise<unknown> = (res) => res.json(),
+    timeoutMs: number = cfg.requestTimeoutMs,
   ): Promise<T> {
     const timeout = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       timeout.abort();
-    }, cfg.requestTimeoutMs);
+    }, timeoutMs);
 
     // Cancel when either the caller or the timeout says so.
     const caller = init.signal;
@@ -111,7 +123,7 @@ export function createHttpApi(cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeou
       }
       if (res.status === 204) return undefined as T;
       try {
-        return (await res.json()) as T;
+        return (await read(res)) as T;
       } catch (error) {
         if (timedOut) throw new ServiceUnavailableError("timeout", error);
         if (caller?.aborted) throw new DOMException("Aborted", "AbortError");
@@ -131,9 +143,23 @@ export function createHttpApi(cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeou
     entity(kind, entityId, { signal } = {}) {
       return request<EntityResponse>(entityPath(kind, entityId), { method: "GET", signal });
     },
-    answer(question, entity, { signal, about } = {}) {
-      const body: AnswerRequest = about ? { question, entity, about } : { question, entity };
+    answer(question, entity, { signal, context, about } = {}) {
+      // context and about only when there is one: without them the request is exactly as before.
+      const body: AnswerRequest = { question, entity, ...(context ? { context } : {}), ...(about ? { about } : {}) };
       return request<AnswerResponse>("/answer", { method: "POST", body: JSON.stringify(body), signal });
+    },
+    recalls(filters, page, { signal } = {}) {
+      const params = new URLSearchParams(filters);
+      params.set("page", String(page));
+      return request<RecallPage>(`/recalls?${params}`, { method: "GET", signal });
+    },
+    entityFiltered(kind, entityId, filters, { signal } = {}) {
+      return request<FilteredEntity>(`/export${entityPath(kind, entityId)}?format=json&${filters}`, { method: "GET", signal });
+    },
+    download(path, { signal } = {}) {
+      // A large Excel file can take longer than other requests: wait as long as Cloud Run does.
+      const timeoutMs = cfg.downloadTimeoutMs ?? cfg.requestTimeoutMs;
+      return request<Blob>(path, { method: "GET", signal }, (res) => res.blob(), timeoutMs);
     },
     register(user, { signal } = {}) {
       return request<User>("/auth/register", {
@@ -179,6 +205,9 @@ export const api: Api = {
   search: async (...args) => (await apiPromise).search(...args),
   entity: async (...args) => (await apiPromise).entity(...args),
   answer: async (...args) => (await apiPromise).answer(...args),
+  recalls: async (...args) => (await apiPromise).recalls(...args),
+  entityFiltered: async (...args) => (await apiPromise).entityFiltered(...args),
+  download: async (...args) => (await apiPromise).download(...args),
   register: async (...args) => (await apiPromise).register(...args),
   login: async (...args) => (await apiPromise).login(...args),
   me: async (...args) => (await apiPromise).me(...args),

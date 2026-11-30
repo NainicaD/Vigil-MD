@@ -6,6 +6,7 @@ import { config } from "../config";
 import { paths, type ReturnState } from "../routes";
 import { ChatPanel } from "./chat/ChatPanel";
 import { ChatToggle } from "./chat/ChatToggle";
+import "./export/export.css";
 
 function AccountArea() {
   const { user, logout } = useAuth();
@@ -45,6 +46,9 @@ export function Layout({ children }: { children: ReactNode }) {
       <header className="site-header">
         <Link to={paths.search()} className="brand">
           Vigil MD
+        </Link>
+        <Link to={paths.recalls()} className="nav-link">
+          Recalls
         </Link>
         {config.useMocks && (
           <span className="mock-badge" title="Answers come from example files, not the API">

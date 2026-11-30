@@ -1,4 +1,6 @@
 """Tests for api/app.py: the website's HTTP API, with the chatbot's fakes (no network, no cost)."""
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -20,13 +22,19 @@ class FakeSearchIndex(test_answer.FakeIndex):
         del text
         return [test_answer.hit()][:limit]
 
+    def source_summary(self, hits):
+        return {"results": len(hits), "maude": [], "recalls": None, "enforcement": None}
 
-def client(labels=("counts",), rows=None, fake=None, rate_limit=30, resolution=None):
+
+def client(labels=("counts",), rows=None, fake=None, rate_limit=30, resolution=None,
+           event_sink=lambda event: None, search_rate_limit=60):
     bot, fake_bq, _ = test_answer.make_bot(list(labels), resolution=resolution, rows=rows,
                                            client=fake)
     bot.index = FakeSearchIndex(
         resolution or search.Resolution("resolved", [test_answer.hit()], "dreamstation"))
-    return TestClient(api.create_app(bot=bot, dataset="vigil_md_test", rate_limit=rate_limit)), fake_bq
+    return TestClient(api.create_app(bot=bot, dataset="vigil_md_test", rate_limit=rate_limit,
+                                     event_sink=event_sink,
+                                     search_rate_limit=search_rate_limit)), fake_bq
 
 
 def test_health_reports_fingerprints_and_runs_no_query():
@@ -55,6 +63,7 @@ def test_search_returns_the_contract_fields_only():
     assert r.status_code == 200
     hit = r.json()["hits"][0]
     assert set(hit) == set(api.HIT_FIELDS) and hit["entity_id"] == DEV
+    assert set(r.json()) == {"query", "hits", "summary"}
     assert not bq.calls                       # local index, no BigQuery
 
 
@@ -124,12 +133,76 @@ def test_bad_answer_requests_are_rejected(body):
     assert not bq.calls
 
 
+def test_answer_without_context_says_no_context_was_used():
+    c, _ = client(labels=("counts",))
+    body = c.post("/api/answer", json={"question": "How many deaths has the DreamStation had?"}).json()
+    assert body["status"] == "answered" and body["context_used"] is None
+
+
+def test_a_device_named_after_which_device_answers_the_previous_question():
+    # The browser sends the previous turn; the server keeps nothing between requests.
+    c, _ = client(labels=())
+    r = c.post("/api/answer", json={
+        "question": "DreamStation", "entity": None,
+        "context": {"previous_question": "are there any deaths associated to this",
+                    "previous_status": "need_device", "entity": None}})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["context_used"] == "previous_question" and body["status"] == "answered"
+    assert [s["kind"] for s in body["sections"]] == ["headline", "counts", "footer"]
+    assert "question" not in body and "associated to this" not in r.text   # not echoed back
+
+
+def test_a_question_without_a_device_uses_the_context_entity():
+    c, _ = client(labels=("recalls",), resolution=search.Resolution("none", [], ""))
+    body = c.post("/api/answer", json={
+        "question": "what about recalls?",
+        "context": {"previous_question": "DreamStation deaths", "previous_status": "answered",
+                    "entity": {"entity_type": "device", "entity_id": DEV}}}).json()
+    assert body["context_used"] == "entity" and body["entities"][0]["id"] == DEV
+
+
+CONTEXT = {"previous_question": "any deaths?", "previous_status": "need_device"}
+
+
+@pytest.mark.parametrize("context", [
+    {**CONTEXT, "previous_question": "x" * 1001},          # longer than a question may be
+    {**CONTEXT, "previous_question": ""},
+    {**CONTEXT, "previous_status": "x" * 41},
+    {**CONTEXT, "entity": {"entity_type": "device", "entity_id": "x" * 201}},
+    {**CONTEXT, "entity": {"entity_type": "gadget", "entity_id": DEV}},
+    {"previous_status": "need_device"},                     # no previous question
+])
+def test_bad_context_is_rejected(context):
+    c, bq = client()
+    assert c.post("/api/answer", json={"question": "DreamStation", "context": context}).status_code == 422
+    assert not bq.calls
+
+
 def test_questions_are_rate_limited_per_client():
     c, _ = client(rate_limit=2)
     codes = [c.post("/api/answer", json={"question": "What can you do?"}).status_code
              for _ in range(3)]
     assert codes == [200, 200, 429]
-    assert c.get("/api/search", params={"q": "dreamstation"}).status_code == 200   # not limited
+    assert c.get("/api/search", params={"q": "dreamstation"}).status_code == 200   # own budget
+
+
+def test_search_is_rate_limited_on_its_own_budget():
+    c, _ = client(search_rate_limit=2)
+    codes = [c.get("/api/search", params={"q": "dreamstation"}).status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    # The question budget is untouched: a search box must not spend a visitor's answers.
+    assert c.post("/api/answer", json={"question": "What can you do?"}).status_code == 200
+
+
+def test_docs_are_off_unless_enabled(monkeypatch):
+    c, _ = client()
+    assert c.get("/api/docs").status_code == 404
+    assert c.get("/api/openapi.json").status_code == 404
+    monkeypatch.setattr(api, "DOCS", True)
+    on, _ = client()
+    assert on.get("/api/docs").status_code == 200
+    assert on.get("/api/openapi.json").status_code == 200
 
 
 def test_rate_limiter_window_slides():
@@ -198,7 +271,7 @@ REPO = CHATBOT.parents[1]
 
 def test_the_image_copies_every_package_the_api_imports():
     dockerfile = (CHATBOT / "Dockerfile").read_text()
-    for package in ("answer", "api", "device_search", "query_layer", "query_router"):
+    for package in ("answer", "api", "device_search", "export", "query_layer", "query_router"):
         assert f"COPY Model-Development/chatbot/{package} {package}" in dockerfile, package
     # the router: retrained by default, or the published one with its checksums checked
     assert "ARG MODEL=train" in dockerfile and "FROM model-${MODEL} AS model" in dockerfile
@@ -230,3 +303,92 @@ def test_serving_versions_match_training_versions():
     train, serve = pins(CHATBOT / "requirements.txt"), pins(CHATBOT / "requirements-serve.txt")
     for lib in ("scikit-learn", "google-cloud-bigquery", "fastapi", "uvicorn"):
         assert serve[lib] == train[lib], lib
+    # Router B is exported to ONNX where it is trained (requirements-tf.txt) and run by the image
+    tf = pins(CHATBOT / "requirements-tf.txt")
+    for lib in ("onnxruntime", "tokenizers"):
+        assert serve[lib] == tf[lib], lib
+
+
+# ── monitoring events (api/events.py) ────────────────────────────────────────
+
+SECRET_QUESTION = "My name is Jane Roe, my DreamStation shocked me, how many deaths has it had?"
+
+
+def test_each_answer_writes_one_event_without_the_question_text():
+    events = []
+    c, _ = client(labels=("counts",), event_sink=events.append)
+    r = c.post("/api/answer", json={"question": SECRET_QUESTION})
+    assert r.status_code == 200
+    (event,) = events
+    assert event["event"] == "router_decision" and event["schema_version"] == 1
+    assert event["status"] == "answered" and event["dataset"] == "vigil_md_test"
+    assert event["labels"] == ["counts"] and event["entity_types_found"] == ["device"]
+    assert event["question_chars"] == len(SECRET_QUESTION)
+    assert event["question_words"] == len(SECRET_QUESTION.split())
+    assert event["entity_given"] is False and event["latency_ms"] >= 0
+    text = json.dumps(event)
+    for part in ("Jane", "Roe", "shocked", "DreamStation", "dreamstation", DEV):
+        assert part not in text, part           # no question words, search phrase or entity id
+
+
+def test_the_response_is_unchanged_by_monitoring():
+    c, _ = client(labels=("counts",))
+    body = c.post("/api/answer", json={"question": SECRET_QUESTION}).json()
+    assert "router_signals" not in body and "question" not in body
+
+
+def test_refusals_and_device_page_questions_are_events_too():
+    events = []
+    c, _ = client(labels=(), event_sink=events.append)
+    c.post("/api/answer", json={"question": "Should I stop using my DreamStation?"})
+    c.post("/api/answer", json={"question": "Was it recalled?",
+                                "entity": {"entity_type": "device", "entity_id": DEV}})
+    assert events[0]["status"] == "refused" and events[0]["reply_kind"] == "medical_refusal"
+    assert events[0]["rule_hits"]                      # pattern names only
+    assert events[1]["entity_given"] is True
+
+
+def test_context_is_an_event_field_but_never_its_text():
+    events = []
+    c, _ = client(labels=(), event_sink=events.append)
+    previous = "Jane Roe asks: are there any deaths associated to this"
+    c.post("/api/answer", json={"question": "DreamStation",
+                                "context": {"previous_question": previous,
+                                            "previous_status": "need_device"}})
+    c.post("/api/answer", json={"question": "What can you do?"})
+    assert [e["context_used"] for e in events] == ["previous_question", None]
+    text = json.dumps(events)
+    for part in ("Jane", "Roe", "associated", "DreamStation", "dreamstation", DEV):
+        assert part not in text, part
+
+
+def test_rejected_requests_write_no_event():
+    events = []
+    c, _ = client(event_sink=events.append, rate_limit=1)
+    c.post("/api/answer", json={"question": ""})                  # 422
+    c.post("/api/answer", json={"question": "What can you do?"})  # 200
+    c.post("/api/answer", json={"question": "What can you do?"})  # 429
+    assert [e["status"] for e in events] == ["help"]
+
+
+def test_a_broken_event_sink_does_not_break_the_answer():
+    def broken(event):
+        raise OSError("stdout closed")
+    c, _ = client(event_sink=broken)
+    r = c.post("/api/answer", json={"question": "How many deaths has the DreamStation had?"})
+    assert r.status_code == 200 and r.json()["status"] == "answered"
+
+
+def test_an_exception_in_the_chatbot_is_an_event_and_still_an_error():
+    events = []
+    bot = test_answer.make_bot(["counts"])[0]
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("bug")
+    bot.answer = boom
+    app = api.create_app(bot=bot, dataset="vigil_md_test", event_sink=events.append)
+    r = TestClient(app, raise_server_exceptions=False).post(
+        "/api/answer", json={"question": "How many deaths?"})
+    assert r.status_code == 500
+    (event,) = events
+    assert event["status"] == "exception" and event["labels"] == [] and event["scores"] == {}

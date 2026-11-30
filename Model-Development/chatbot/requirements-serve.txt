@@ -6,6 +6,12 @@ joblib>=1.4
 google-cloud-bigquery==3.46.2
 fastapi==0.162.2
 uvicorn==0.54.0
+# Exports of search results (export/): PDF and Excel files, pure Python.
+reportlab==5.1.0
+XlsxWriter==3.3.1
+# Router B (MiniLM + TF-IDF) without torch: query_router/embed.py runs the exported model.onnx
+onnxruntime==1.32.0
+tokenizers==0.23.3
 # User accounts (api/auth.py): JWTs, password hashing, the login form, the accounts bucket
 pyjwt==2.10.1
 bcrypt==4.3.0

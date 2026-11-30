@@ -11,6 +11,13 @@ character n-grams separately. Two checks flag what a reviewer should look at:
                         label then depends on which device is asked about (a bias)
   out_of_scope_top      what pushes a question to the medical refusal
 
+Router B (MiniLM + TF-IDF, embed.py) has 384 embedding numbers before the TF-IDF features. The
+TF-IDF words are listed as above (their weights are now effects given the embedding), and
+embedding_share says, per label, how much of the decision comes from the embedding block: its
+share of the mean absolute log-odds contribution on the validation questions. Raw weights are not
+compared across the blocks (different scales). The embedding part has no words, so it is not
+explainable word by word.
+
 Output (--out-dir, default reports/importance): router_features.json, and the same added
 to the model's MLflow training run (artifacts under importance/).
 
@@ -29,6 +36,7 @@ from query_router import labels
 
 TOP_N = 15
 SLOTS = pathlib.Path(__file__).resolve().parent / 'slots.json'
+VAL = pathlib.Path('data/generated/val.jsonl')
 
 
 def device_name_words(slots_path: pathlib.Path = SLOTS) -> set[str]:
@@ -56,12 +64,13 @@ def top_features(pipe, top_n: int = TOP_N) -> dict:
         OneVsRestClassifier of LogisticRegression).
       top_n: Features listed per list.
     """
-    names = pipe.named_steps['features'].get_feature_names_out()
+    tfidf, offset = tfidf_block(pipe)
+    names = tfidf.get_feature_names_out()
     kind = np.array([n.split('__', 1)[0] for n in names])
     text = np.array([n.split('__', 1)[1] for n in names])
     out = {}
     for label, est in zip(labels.LABELS, pipe.named_steps['clf'].estimators_):
-        coef = est.coef_[0]
+        coef = est.coef_[0][offset:]
         entry = {}
         for k in ('word', 'char'):
             idx = np.where(kind == k)[0]
@@ -71,6 +80,35 @@ def top_features(pipe, top_n: int = TOP_N) -> dict:
             entry[f'{k}_negative'] = [[str(text[i]), round(float(coef[i]), 3)]
                                       for i in order[:top_n]]
         out[label] = entry
+    return out
+
+
+def tfidf_block(pipe) -> tuple:
+    """(the TF-IDF FeatureUnion, index of its first column in the classifier's weights). The
+    baseline's features are the TF-IDF union itself (offset 0); router B's are
+    FeatureUnion([embedding, tfidf]), the embedding's columns first."""
+    features = pipe.named_steps['features']
+    parts = dict(getattr(features, 'transformer_list', []))
+    if 'tfidf' not in parts:
+        return features, 0
+    n_tfidf = len(parts['tfidf'].get_feature_names_out())
+    return parts['tfidf'], pipe.named_steps['clf'].estimators_[0].coef_.shape[1] - n_tfidf
+
+
+def embedding_share(pipe, questions: list[str]) -> dict[str, float] | None:
+    """Per label, the embedding block's share of the mean absolute log-odds contribution
+    (embedding vs TF-IDF) over the questions; None for a model without embeddings."""
+    tfidf, offset = tfidf_block(pipe)
+    if offset == 0 or not questions:
+        return None
+    x = pipe.named_steps['features'].transform(questions)
+    x = x.toarray() if hasattr(x, 'toarray') else np.asarray(x)
+    out = {}
+    for label, est in zip(labels.LABELS, pipe.named_steps['clf'].estimators_):
+        coef = est.coef_[0]
+        emb = np.abs(x[:, :offset] @ coef[:offset]).mean()
+        tf = np.abs(x[:, offset:] @ coef[offset:]).mean()
+        out[label] = round(float(emb / (emb + tf)), 3) if emb + tf else None
     return out
 
 
@@ -86,12 +124,21 @@ def name_features(features: dict, names: set[str]) -> dict[str, list[str]]:
     return out
 
 
-def run(model_dir: pathlib.Path, out_dir: pathlib.Path, top_n: int = TOP_N) -> dict:
+def run(model_dir: pathlib.Path, out_dir: pathlib.Path, top_n: int = TOP_N,
+        val: pathlib.Path = VAL) -> dict:
     """Computes the report and writes router_features.json."""
     import joblib  # pylint: disable=import-outside-toplevel
+    from query_router.predict import _steps  # pylint: disable=import-outside-toplevel
     meta = json.loads((model_dir / 'meta.json').read_text())
     pipe = joblib.load(model_dir / 'model.joblib')
+    if meta.get('encoder'):                   # router B: its saved encoder, no download
+        from query_router.embed import SentenceEmbedder  # pylint: disable=import-outside-toplevel
+        for step in _steps(pipe):
+            if isinstance(step, SentenceEmbedder):
+                step.use_saved_encoder(model_dir)
     features = top_features(pipe, top_n)
+    questions = ([json.loads(l)['text'] for l in val.read_text().splitlines() if l.strip()]
+                 if val.exists() else [])
     report = {
         'model_version': meta.get('model_version'),
         'rules_fingerprint': meta.get('rules_fingerprint'),
@@ -99,6 +146,8 @@ def run(model_dir: pathlib.Path, out_dir: pathlib.Path, top_n: int = TOP_N) -> d
         'top_n': top_n,
         'features': features,
         'device_name_features': name_features(features, device_name_words()),
+        'embedding_share': embedding_share(pipe, questions),
+        'embedding_share_data': str(val) if questions else None,
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / 'router_features.json').write_text(json.dumps(report, indent=2))
@@ -135,6 +184,9 @@ def main(argv: list[str] | None = None) -> int:
     names = report['device_name_features']
     print('device or company names among top features: '
           + ('; '.join(f'{k}: {", ".join(v)}' for k, v in names.items()) or 'none'))
+    if report['embedding_share']:
+        print('share of each decision from the MiniLM embedding (rest: TF-IDF words): '
+              + ', '.join(f'{k} {v}' for k, v in report['embedding_share'].items()))
     print(f'written to {args.out_dir}/router_features.json')
     if not args.no_log:
         run_id = log_to_run(args.model_dir, args.out_dir)

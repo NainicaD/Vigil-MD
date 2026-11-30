@@ -3,17 +3,23 @@
   GET  /api/health                       service, dataset and fingerprints (no BigQuery)
   GET  /api/search?q=<text>&limit=10     search box hits (local index, no BigQuery)
   GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity
-  POST /api/answer                       {"question": "...", "entity": null | {...}} -> an answer
+  POST /api/answer                       {"question": "...", "entity": null | {...},
+                                          "context": null | {...}} -> an answer
   POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
   GET  /api/history?limit=20             the logged-in user's questions, device pages, searches
   POST /api/history/searches             {"query": "..."}: a search the user opened a result of
 
 Contract: the front-end handover (draft API, section 2). Responses never carry SQL or query
 parameters: "sources" are trimmed to the query name and tables. Errors are JSON with a status
-(budget, error, bad request), never a traceback. Questions are not written to the logs. For a
-logged-in user only, each question with its answer, each device page and each search they
-opened a result of is saved to their own history (api/history.py); nothing is kept for
-visitors who are not logged in.
+(budget, error, bad request), never a traceback. Questions are not written to the logs: each answer
+writes one monitoring event with numbers and labels only (api/events.py). For a logged-in user
+only, each question with its answer, each device page and each search they opened a result of is
+saved to their own history (api/history.py); nothing is kept for visitors who are not logged in.
+
+Startup: the server loads the chatbot (router, search index, BigQuery client) and runs one
+search and one routing before it accepts requests, so no visitor waits for that; Cloud Run's
+default startup check waits for it. VIGIL_WARM_UP=0 skips it. BigQuery results are cached
+until their tables change (VIGIL_RESULT_CACHE entries, default 2000; 0 turns it off).
 
 When VIGIL_WEB_DIST names the front end's build folder (dist/), the site is served from "/"
 too, so one container serves both. VIGIL_CORS_ORIGINS (comma-separated) allows a dev server
@@ -25,6 +31,7 @@ Run (from Model-Development/chatbot/):
 from __future__ import annotations
 
 import collections
+import contextlib
 import json
 import logging
 import os
@@ -38,7 +45,10 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from answer import pipeline
+from api import events
 from answer import templates
+from api import export
+from export import data as export_data
 from api import auth
 from api import history as hist
 from query_layer import backend as ql_backend
@@ -49,9 +59,32 @@ from query_router import guardrails
 MAX_QUESTION_CHARS = 1000
 MAX_QUERY_CHARS = 200
 HIT_FIELDS = ("id", "kind", "entity_id", "title", "subtitle", "reports", "deaths", "injuries",
-              "product_codes")
-# Per client: questions and device pages read BigQuery, so they are limited; search is local.
+              "product_codes", "recalls", "enforcement")
+# Per client: questions and device pages read BigQuery, so they are limited; search is local
+# but still costs CPU against a small instance cap, so it has its own, looser limit.
 RATE_LIMIT = int(os.environ.get("VIGIL_RATE_LIMIT_PER_MINUTE", "30"))
+SEARCH_RATE_LIMIT = int(os.environ.get("VIGIL_SEARCH_RATE_LIMIT_PER_MINUTE", "60"))
+RESULT_CACHE = int(os.environ.get("VIGIL_RESULT_CACHE", "2000"))
+WARM_UP = os.environ.get("VIGIL_WARM_UP", "1") != "0"
+# The docs page lists the export routes, so it stays off unless a deployment asks for it.
+DOCS = os.environ.get("VIGIL_ENABLE_DOCS", "0") == "1"
+
+
+def warm_up(open_bot, sink=events.stdout_sink) -> dict:
+    """Loads the chatbot and touches each part once; returns (and logs) the step times in s.
+    No BigQuery query runs (a search and a routing are local)."""
+    times, t = {}, time.perf_counter()
+    bot = open_bot()
+    times["open"] = time.perf_counter() - t
+    t = time.perf_counter()
+    bot.index.search("dreamstation")
+    times["search"] = time.perf_counter() - t
+    t = time.perf_counter()
+    bot.router.classify("How many deaths has the DreamStation had?")
+    times["route"] = time.perf_counter() - t
+    times = {k: round(v, 2) for k, v in times.items()}
+    sink({"event": "startup", "seconds": times})
+    return times
 
 
 def public(obj):
@@ -70,9 +103,18 @@ class EntityKey(BaseModel):
     entity_id: str = Field(min_length=1, max_length=200)
 
 
+class AnswerContext(BaseModel):
+    """The previous turn, sent by the browser (short-term memory, one turn back). Never logged
+    or stored: only answer() reads it, and the event records only which rule used it."""
+    previous_question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
+    previous_status: str = Field(min_length=1, max_length=40)
+    entity: EntityKey | None = None
+
+
 class AnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     entity: EntityKey | None = None
+    context: AnswerContext | None = None        # optional: omitted = answered on its own
     # The entity's title as the site showed it; only kept in the user's history.
     about: str | None = Field(default=None, max_length=300)
 
@@ -112,28 +154,40 @@ class RateLimiter:
 
 def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                web_dist: str | None = None, rate_limit: int = RATE_LIMIT,
+               event_sink=events.stdout_sink,
+               search_rate_limit: int = SEARCH_RATE_LIMIT,
                user_db: str | None = None, jwt_secret: str | None = None,
                auth_rounds: int = auth.BCRYPT_ROUNDS) -> FastAPI:
-    """Builds the app. Tests pass a Chatbot with fakes; the server opens the real one.
-    Accounts: VIGIL_USER_BUCKET (Cloud Storage, online) unless user_db is given, else
-    user_db or VIGIL_USER_DB (SQLite, default in memory); jwt_secret or VIGIL_JWT_SECRET."""
+    """Builds the app. Tests pass a Chatbot with fakes (and a list's append as event_sink);
+    the server opens the real one. Accounts: VIGIL_USER_BUCKET (Cloud Storage, online) unless
+    user_db is given, else user_db or VIGIL_USER_DB (SQLite, default in memory); jwt_secret or
+    VIGIL_JWT_SECRET."""
     dataset = dataset or config.DATASET
     state = {"bot": bot}
     limiter = RateLimiter(rate_limit)
+    search_limiter = RateLimiter(search_rate_limit)
     model_version = published_version()
-    app = FastAPI(title="Vigil MD API", docs_url="/api/docs", redoc_url=None,
-                  openapi_url="/api/openapi.json")
+
+    def chatbot() -> pipeline.Chatbot:
+        if state["bot"] is None:
+            state["bot"] = pipeline.Chatbot.open(dataset, cache_size=RESULT_CACHE)
+        return state["bot"]
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app):
+        if state["bot"] is None and WARM_UP:   # the server; tests pass their own bot
+            warm_up(chatbot, event_sink)
+        yield
+
+    app = FastAPI(title="Vigil MD API", redoc_url=None, lifespan=lifespan,
+                  docs_url="/api/docs" if DOCS else None,
+                  openapi_url="/api/openapi.json" if DOCS else None)
 
     origins = [o.strip() for o in os.environ.get("VIGIL_CORS_ORIGINS", "").split(",") if o.strip()]
     if origins:
         from fastapi.middleware.cors import CORSMiddleware  # pylint: disable=import-outside-toplevel
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
                            allow_headers=["Content-Type", "Authorization"])
-
-    def chatbot() -> pipeline.Chatbot:
-        if state["bot"] is None:
-            state["bot"] = pipeline.Chatbot.open(dataset)
-        return state["bot"]
 
     def limited(request: Request) -> None:
         # Behind Cloud Run's proxy this is the visitor's address only because uvicorn trusts
@@ -144,6 +198,15 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         if not limiter.allow(client):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many questions in a minute. Please wait "
+                                                  "a moment and try again."})
+
+    def limited_search(request: Request) -> None:
+        # Separate budget from limited(): a search box fires many requests while the visitor
+        # types, and those must not use up the allowance for questions and device pages.
+        client = request.client.host if request.client else "unknown"
+        if not search_limiter.allow(client):
+            raise HTTPException(status_code=429, detail={
+                "status": "rate_limited", "text": "Too many searches in a minute. Please wait "
                                                   "a moment and try again."})
 
     @app.exception_handler(HTTPException)
@@ -193,10 +256,23 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                 "model_version": model_version}
 
     @app.get("/api/search")
-    def search(q: str = Query(min_length=2, max_length=MAX_QUERY_CHARS),
+    def search(request: Request,
+               q: str = Query(min_length=2, max_length=MAX_QUERY_CHARS),
                limit: int = Query(10, ge=1, le=25)):
-        hits = chatbot().index.search(q, limit=limit)
-        return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits]}
+        limited_search(request)
+        index = chatbot().index
+        hits = index.search(q, limit=limit)
+        return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits],
+                "summary": index.source_summary(hits)}      # per FDA source, each record once
+
+    def source_summary(bot_, page, kind, entity_id):
+        """The page's count per FDA source; None if the index cannot say (a test fake)."""
+        if not hasattr(getattr(bot_.index, "con", None), "execute"):
+            return None
+        shown = page.get("recalls") or {}
+        numbers = ([r.get("recall_number") for r in shown.get("shown", [])]
+                   if shown.get("total", 0) <= len(shown.get("shown", [])) else None)
+        return export_data.page_source_summary(page, bot_.index, kind, entity_id, numbers)
 
     @app.get("/api/entity/{kind}/{entity_id:path}")
     def entity(kind: str, entity_id: str, request: Request, background: BackgroundTasks,
@@ -217,6 +293,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             logging.exception("device page failed")
             raise HTTPException(status_code=503, detail={"status": "error",
                                                          "text": templates.SERVICE_DOWN}) from None
+        page["source_summary"] = source_summary(bot_, page, kind, entity_id)
         page = public(page)
         info = page.get("entity") or {}
         if info.get("found", True):
@@ -225,18 +302,37 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                 "subtitle": info.get("subtitle")})
         return page
 
+    def entity_key(key: EntityKey | None) -> tuple[str, str] | None:
+        if key is None:
+            return None
+        if key.entity_type not in config.ENTITY_TYPES:
+            raise HTTPException(status_code=422, detail={
+                "status": "bad_request", "text": "Unknown entity_type."})
+        return (key.entity_type, key.entity_id)
+
     @app.post("/api/answer")
     def answer(body: AnswerRequest, request: Request, background: BackgroundTasks,
                username: str | None = Depends(who)):
         limited(request)
-        entity = None
-        if body.entity:
-            if body.entity.entity_type not in config.ENTITY_TYPES:
-                raise HTTPException(status_code=422, detail={
-                    "status": "bad_request", "text": "Unknown entity_type."})
-            entity = (body.entity.entity_type, body.entity.entity_id)
-        out = chatbot().answer(body.question, entity=entity)
+        entity = entity_key(body.entity)
+        context = None
+        if body.context:
+            context = {"previous_question": body.context.previous_question,
+                       "previous_status": body.context.previous_status,
+                       "entity": entity_key(body.context.entity)}
+        bot_ = chatbot()
+        started, out = time.perf_counter(), None
+        try:
+            out = bot_.answer(body.question, entity=entity, context=context)
+        finally:                             # also when answer() raised: status "exception"
+            events.emit(event_sink, out=out, question=body.question,
+                        latency_ms=(time.perf_counter() - started) * 1000,
+                        model_version=model_version, dataset=dataset,
+                        entity_given=entity is not None,
+                        trace=events.trace_id(request.headers),
+                        status=None if out is not None else "exception")
         out.pop("question", None)            # the client sent it; nothing personal echoed back
+        out.pop(pipeline.ROUTER_SIGNALS, None)   # monitoring only (in the event above)
         out = public(out)
         remember(background, username, "chat", {
             "question": body.question,
@@ -261,6 +357,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                       user: auth.UserPublic = Depends(current_user)):
         remember(background, user.username, "searches", {"query": body.query.strip()})
         return Response(status_code=204)
+
+    app.include_router(export.make_router(chatbot, RateLimiter))   # recall finder + exports
 
     dist = web_dist or os.environ.get("VIGIL_WEB_DIST")
     if dist and Path(dist).is_dir():
