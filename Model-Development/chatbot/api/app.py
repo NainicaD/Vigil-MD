@@ -254,6 +254,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                         latency_ms=(time.perf_counter() - started) * 1000,
                         model_version=model_version, dataset=dataset,
                         entity_given=entity is not None,
+                        trace=events.trace_id(request.headers),
                         status=None if out is not None else "exception")
         out.pop("question", None)            # the client sent it; nothing personal echoed back
         out.pop(pipeline.ROUTER_SIGNALS, None)   # monitoring only (in the event above)

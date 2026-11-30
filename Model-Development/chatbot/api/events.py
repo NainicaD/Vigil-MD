@@ -6,7 +6,9 @@ filtered there and copied to BigQuery by a log sink. A monitoring job compares t
 router's test-set baseline (label mix, out_of_scope share, top score, unknown-word share).
 
 What an event never holds: the question text, the search phrase, entity ids, the answer text,
-the client's address or any header. Only numbers, labels and versions. The question text is
+the client's address or any header that identifies the visitor. Only numbers, labels and
+versions. The one header value an event does carry is the Cloud Trace id, which Cloud Run
+generates for each request: it identifies a request, never a person. The question text is
 Tier 2 (a separate, protected store with notice to users), not part of this module.
 
 Fields (SCHEMA_VERSION 1):
@@ -25,6 +27,9 @@ Fields (SCHEMA_VERSION 1):
   entity_types_found, n_entities                   e.g. ["device"], 1 (types only, no ids)
   budget_gb_spent                                  BigQuery GB this answer used (None if no query)
   latency_ms                                       time inside answer(), in milliseconds
+  trace                                            Cloud Trace id of the request, so the event
+                                                   nests under its trace in Cloud Logging
+                                                   (None off Cloud Run: local runs, tests)
 """
 from __future__ import annotations
 
@@ -41,9 +46,24 @@ SCHEMA_VERSION = 1
 log = logging.getLogger(__name__)
 
 
+def trace_id(headers) -> str | None:
+    """The request's Cloud Trace id, or None when the request did not come through Cloud Run.
+
+    Cloud Run sets the W3C `traceparent` (00-<32 hex trace>-<16 hex span>-<flags>) and the older
+    `X-Cloud-Trace-Context` (<trace>/<span>;o=1). Takes a mapping so this module needs no web
+    framework. Never raises: a missing or malformed header only means no link to the trace.
+    """
+    parts = (headers.get("traceparent") or "").split("-")
+    if len(parts) >= 3 and len(parts[1]) == 32:
+        return parts[1]
+    legacy = (headers.get("x-cloud-trace-context") or "").split("/")[0].strip()
+    return legacy or None
+
+
 def build_event(out: dict | None, question: str, *, latency_ms: float, model_version: str | None,
                 dataset: str, entity_given: bool, status: str | None = None,
-                request_id: str | None = None, now: datetime | None = None) -> dict:
+                request_id: str | None = None, now: datetime | None = None,
+                trace: str | None = None) -> dict:
     """The event for one answer. Pure function.
 
     Args:
@@ -80,12 +100,20 @@ def build_event(out: dict | None, question: str, *, latency_ms: float, model_ver
         "n_entities": len(found),
         "budget_gb_spent": budget.get("spent"),
         "latency_ms": round(latency_ms, 1),
+        "trace": trace,
     }
 
 
 def stdout_sink(event: dict) -> None:
-    """One JSON line on stdout; "severity" and "message" are Cloud Logging's own fields."""
-    sys.stdout.write(json.dumps({"severity": "INFO", "message": EVENT, **event}) + "\n")
+    """One JSON line on stdout; "severity" and "message" are Cloud Logging's own fields.
+
+    "logging.googleapis.com/trace" is one too: Cloud Logging lifts it onto the log entry, which
+    nests this event under its request in Cloud Trace. The bare id is the documented form.
+    """
+    line = {"severity": "INFO", "message": EVENT, **event}
+    if event.get("trace"):
+        line["logging.googleapis.com/trace"] = event["trace"]
+    sys.stdout.write(json.dumps(line) + "\n")
     sys.stdout.flush()
 
 

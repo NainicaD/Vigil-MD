@@ -90,6 +90,67 @@ Expect `200` with no auth token. Then watch BigQuery bytes scanned for the first
 
 Removes `allUsers` from the invoker role. Takes effect in seconds. Also idempotent.
 
+## Uptime check
+
+```bash
+./public_access.sh uptime              # list what exists
+./public_access.sh uptime --create     # create it (needs VIGIL_ALERT_EMAIL in .env)
+```
+
+`--create` does five things: makes sure the Cloud Monitoring service agent exists, grants it
+`roles/run.invoker`, creates the check, creates an e-mail notification channel, and creates the
+alert policy from `uptime-alert-policy.json`.
+
+The first step matters in a project that has never used Monitoring. Google creates a service
+agent only on first use, so the grant fails with `Service account ... does not exist` until
+something asks for it. `gcloud beta services identity create` asks, is safe to repeat, and reports
+the agent's real address. If you see that error, it is **not** an IAM condition problem — ignore
+gcloud's suggestion to run `lint-condition`, which it prints after any failed binding.
+
+It checks `https://<service>/api/health` every 5 minutes from several regions, with a 60-second
+timeout and a content match on `"status": "ok"`. The matcher matters: it catches a process that
+answers 200 while the index or the router is broken.
+
+**Three things to know.**
+
+1. **It works while the service is private.** `--service-agent-auth=oidc-token` makes Cloud
+   Monitoring send an identity token. That is why the service agent needs the invoker role, and
+   why `status` lists it as an invoker. Seeing it there does **not** mean the service is public —
+   only `allUsers` means that.
+2. **It costs nothing from the BigQuery quota.** `/api/health` runs no query. It is also the one
+   route with no rate limit, so repeated checks will not trip a 429.
+3. **The service will rarely scale to zero.** Checks every 5 minutes keep a container warm. Under
+   request-based billing idle instances are not charged and each check is a few milliseconds of
+   CPU, so the cost is negligible — and the 25-40 second cold start mostly stops affecting real
+   visitors. That is a benefit, but it is a change in behaviour.
+
+The alert fires when the check fails from **more than one region** for 5 minutes. A single region
+failing is usually the checker, not the service, so it does not alert. `REDUCE_COUNT_FALSE` counts
+the failing regions and the threshold is "greater than 1".
+
+### Confirm it actually works
+
+Creating a check is not the same as having monitoring. Check both halves:
+
+```bash
+gcloud monitoring uptime list-configs --project vigil-md-1792696816
+```
+
+Then open Cloud Monitoring and confirm the check reports **green from every region** within two
+periods (10 minutes). A first run against a cold instance is the real test of the 60-second
+timeout.
+
+To prove the alert path, remove the invoker grant from the monitoring service agent, wait for the
+check to fail, and confirm the mail arrives. Then restore the grant. An alert policy that never
+fires looks exactly like a healthy service, so this step is worth the trouble once.
+
+### Remove it
+
+```bash
+gcloud monitoring uptime delete CHECK_ID --project vigil-md-1792696816
+gcloud alpha monitoring policies delete POLICY_ID --project vigil-md-1792696816
+```
+
 ## Rolling back a bad deploy safely
 
 **A traffic rollback on its own does not survive.** `chatbot-publish.yml` promotes every successful
