@@ -662,3 +662,40 @@ def test_the_font_is_the_subset_and_licensed():
     assert pdf.FONT_FILE.stat().st_size < 3_000_000
     assert (pdf.FONT_FILE.parent / "OFL.txt").exists()
 
+
+
+# ── many visitors at once (load test 2026-11-30) ──────────────────────────────
+
+def test_the_index_gives_right_answers_to_many_threads_at_once(index):
+    """The API answers requests in worker threads that share one DeviceIndex. Banu's load test
+    (Load-Testing/README.md, 2026-11-30) got HTTP 500s and an almost empty Excel file served as a
+    success when they shared one SQLite connection. Every thread must get the same answers as
+    one thread alone, with no error."""
+    import threading
+    every, some = parse(""), parse("class=I")
+    want = (data.count_recalls(index.con, every), data.find_recalls(index.con, every, limit=1000),
+            data.count_recalls(index.con, some), [h.entity_id for h in index.search("dreamstation")])
+    errors, wrong = [], []
+    start = threading.Barrier(16)
+
+    def visitor():
+        start.wait()
+        for _ in range(150):
+            try:
+                got = (data.count_recalls(index.con, every),
+                       data.find_recalls(index.con, every, limit=1000),
+                       data.count_recalls(index.con, some),
+                       [h.entity_id for h in index.search("dreamstation")])
+            except Exception as e:  # pylint: disable=broad-except
+                errors.append(repr(e))
+                continue
+            if got != want:
+                wrong.append(1)
+
+    threads = [threading.Thread(target=visitor) for _ in range(16)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, f"{len(errors)} errors, e.g. {errors[:3]}"
+    assert not wrong, f"{len(wrong)} wrong answers"

@@ -149,12 +149,28 @@ def _matched_only_in_suffix(hit: "Hit", typed: set[str]) -> bool:
 class DeviceIndex:
     SEARCH_CACHE = 2000     # recent searches kept (the index is read-only, so they stay valid)
 
-    def __init__(self, con: sqlite3.Connection):
-        self.con = con
-        self.con.row_factory = sqlite3.Row
+    def __init__(self, path: str | Path):
+        """The index file (read-only); open() checks it exists. Each thread reads through its own
+        connection (con)."""
+        self._path = str(path)
+        self._local = threading.local()
         self.meta = dict(self.con.execute("SELECT key, value FROM meta").fetchall())
         self._searches: collections.OrderedDict = collections.OrderedDict()
         self._searches_lock = threading.Lock()
+
+    @property
+    def con(self) -> sqlite3.Connection:
+        """This thread's connection to the index. The API answers requests in worker threads,
+        and Python's sqlite3 connection is not safe for queries from several threads at once:
+        the load test of 2026-11-30 (Load-Testing/README.md) got HTTP 500s and an almost empty
+        Excel file served as a success while all threads shared one. The index is read-only, so
+        one connection per thread reads the same data; each costs a few MB."""
+        con = getattr(self._local, "con", None)
+        if con is None:
+            con = sqlite3.connect(f"file:{self._path}?mode=ro", uri=True)
+            con.row_factory = sqlite3.Row
+            self._local.con = con
+        return con
 
     @classmethod
     def open(cls, dataset_or_path: str | Path) -> "DeviceIndex":
@@ -162,9 +178,7 @@ class DeviceIndex:
         path = p if p.suffix == ".sqlite" else index_path(str(dataset_or_path))
         if not path.exists():
             raise FileNotFoundError(f"{path} not found: run python -m device_search.build_index")
-        # Read-only, and SQLite serializes access (sqlite3.threadsafety 3), so the API's worker
-        # threads can share one connection.
-        return cls(sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False))
+        return cls(path)
 
     def _hit(self, row: sqlite3.Row, score: float) -> Hit:
         return Hit(row["id"], row["kind"], row["entity_id"], row["title"], row["subtitle"] or "",

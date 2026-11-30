@@ -291,13 +291,19 @@ none.
 
 ## Open points
 
-This folder is committed as it ran on the test day. Still to do, each in its own PR:
+The results above are from the test day (code of 29 Nov). Since then (2026-11-30):
 
-1. **Run D's CSV:** `ColdStart` should wait a few seconds before it stops Locust, so Locust
-   writes its CSV first.
-2. **The file check:** `_file` only tests the file type and that the file is not empty, so the
-   6.7 KB file in run C passed. It should also reject a file that is far too small for the
-   export it asked for.
-3. **The SQLite connection bug** (app code, not this folder): one connection per thread, or a
-   lock around each query, with a run A or C before and after the fix.
-4. When router B (MiniLM) ships, repeat runs B and D only.
+1. **Run D's CSV:** done. `ColdStart` waits 5 s before it stops Locust, so the CSV is written.
+2. **The file check:** done. A recall Excel file must hold exactly as many recall rows as
+   `/api/recalls` reports for the same filters (its last sheet, read with the standard library);
+   one count request per filter set, made after the file so a cold start still falls on the file.
+   File sizes are no measure (they compress well when recalls share their texts). PDFs keep the
+   type and not-empty checks.
+3. **The SQLite connection bug:** fixed in `Model-Development/chatbot/device_search/search.py`:
+   each API thread reads the index through its own read-only connection. Checked locally on the
+   PROD index (v4, 59,705 recalls) with the limits lifted, 40 `VisitorA` for 2 minutes: before the
+   fix 3 failures (500s and dropped connections), after it 0 of 1,237 requests; a 24-thread script
+   (1,200 requests) gave 8 errors and one class III Excel file with about half its rows before,
+   none after. A unit test reproduces the bug with 16 threads (`tests/test_export.py`).
+   Not yet repeated on Cloud Run.
+4. Repeat runs B and D on the live router B, and run A or C after the fix is deployed.
