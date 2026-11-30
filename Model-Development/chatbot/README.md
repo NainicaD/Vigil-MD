@@ -516,9 +516,18 @@ under 3 letters ("go", "g6") are pre-selected by SQLite. Equal scores rank by re
    confidently; a word with a digit is never dropped, and the retry counts only if it resolves to
    a device (an unknown model name never turns into its company).
 
-**Report counts for devices are exact UDI links.** Reports without a UDI count under the product
-code and manufacturer; predicted links from the matching model will add to device counts through
-the summary tables.
+**Report counts for devices are exact UDI links plus matching-model links.** A report with a UDI
+counts for its device by UDI. A report without a usable UDI counts for a device when the matching
+model linked it (`entity_reports.link_method = 'model'`, `entity_counts.model_reports`). The
+answer then shows the split in plain words, without the word "model": "1,240 reports in FDA MAUDE
+(1,050 with this device's UDI, 190 matched by device details)", or "…, matched by device details,
+not by UDI" when no report has a UDI. Each event type shows its matched share ("4,502 deaths
+(1,020 matched)"). The footer says that reports without a UDI were matched by manufacturer, model
+and catalog number and product code, and that a match can be wrong; `counts_note` (shown on the
+website next to the total) says the same. Without model links the text is unchanged ("linked by
+UDI"). Reports without a UDI also count under the product code and manufacturer. The `counts`
+query selects `* EXCEPT (bucket, entity_type, entity_id)`, so it also works on summary tables
+built before `model_reports` existed.
 
 ```bash
 python -m device_search.build_index                                         # vigil_md_dev

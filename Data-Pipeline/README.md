@@ -308,8 +308,8 @@ MAUDE rows with one of its UDIs, i.e. exact UDI links only), a **product_code**,
 | Table | One row per | Contents |
 |---|---|---|
 | `device_catalog` | device | `device_id` (`'dev:'` + 12 hex of SHA-1 of `company_norm|brand_key`, the same id as the chatbot's search index), name, company, product codes, UDIs, top model numbers |
-| `entity_reports` | entity × report | event type and date: which reports belong to each entity |
-| `entity_counts` | entity × year × event type | reports |
+| `entity_reports` | entity × report | event type and date: which reports belong to each entity; `link_method` for devices: `udi` (exact UDI link) or `model` (matching model, `link_maude_gudid_model`; a report linked both ways counts once, as `udi`) |
+| `entity_counts` | entity × year × event type | reports; `model_reports`: of these, the reports linked by the matching model |
 | `entity_problems` | entity × problem term | top 25 device and patient terms by reports (no-information terms left out), plus one `no_harm` row; term lists in [`summary_config.py`](scripts/warehouse/summary_config.py) |
 | `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
 | `entity_catalog` | entity | title, company, product codes, top brand names, total reports, deaths, injuries, malfunctions (what a search index needs) |
@@ -344,12 +344,45 @@ list: `schemas.LINK_COLUMNS`. This is the warehouse version of the DVC sample st
 | Table or view | One row per | How |
 |---|---|---|
 | `link_enforcement_recall` | enforcement action × recall product | enforcement `recall_number` = recall `product_res_number` (the `link_key` of both). `event_id` and `res_event_number` are compared as a second check (`same_event`) |
-| `links` (view) | link | every link table, in one shape: `link_type`, `left_source`/`left_id`, `right_source`/`right_id`, `link_key`, `event_id`, `same_event`, `method` (`exact_id`), `score` and `match_kind` (null for exact links), `built_at` |
+| `link_maude_gudid_model` | MAUDE row × GUDID device the matching model calls MATCH | [`scripts/warehouse/load_model_links.py`](scripts/warehouse/load_model_links.py), run by the `vigil_md_matching` DAG: `method = 'model'`, `score`, `match_kind`; `link_key`, `event_id` and `same_event` are null |
+| `links` (view) | link | every link table, in one shape: `link_type`, `left_source`/`left_id`, `right_source`/`right_id`, `link_key`, `event_id`, `same_event`, `method` (`exact_id` or `model`), `score` and `match_kind` (null for exact links), `built_at` |
 
 - **One table per kind of link, each written only by its producer:** a rebuild replaces only its
-  own table, never another producer's rows. The matching model's MAUDE ↔ GUDID links are planned
-  as their own table in the same shape (`method = 'model'` with a score); the view then adds it.
-  The table and the view may be written only to `vigil_md_prod` or a `vigil_md_dev*` dataset.
+  own table, never another producer's rows. `build_links.py` keeps `link_maude_gudid_model` in
+  the view once that table exists.
+  The tables and the view may be written only to `vigil_md_prod` or a `vigil_md_dev*` dataset.
+- **Model links (`vigil_md_matching`, started by `vigil_md_load.trigger_matching` after each
+  load, default dataset `vigil_md_prod`; runbook: [`docs/MATCHING_RUNBOOK.md`](docs/MATCHING_RUNBOOK.md)):**
+  `candidates` (Model-Development/matching `s13`, MAUDE rows with no usable UDI link changed since
+  the last load, streamed to parquet) → `score` (`s12`, the released bundle in
+  `Model-Development/matching/models/` with the IE gate in the `ie_gate` param; memory one chunk
+  per worker) → `load_links` (one transaction: delete the links of re-scored MAUDE rows, insert,
+  roll back on a duplicate pair; one link per reported device, `left_id` = report|device_seq: the
+  strongest match kind, then the highest score, so a report that lists several devices keeps one
+  link per device; then the table label `model_version`) → `build_summaries`
+  (`--if-changed`: `entity_reports.link_method = 'model'`, `entity_counts.model_reports`, so the
+  chatbot and the website count them). **Switch:** summaries include model links only for the
+  datasets in `dags/vigil_checks.py` `MODEL_LINK_SUMMARY_DATASETS` (`build_summaries.py
+  --model-links`). It holds `vigil_md_dev` only; `vigil_md_prod` is added after the chatbot that
+  labels model links is deployed, because older chatbot code would call them "linked by UDI".
+  Until then prod links are loaded but not shown. No candidates: the run skips. `full=true` re-scores every
+  row (backfill); a link table made by another bundle or gate also makes the next run re-score
+  every row. Each run sends one ELK record, `matching_run_metrics`: decision rates, score
+  quantiles and histogram, `score_psi` against a baseline report, link counts. These are signals
+  without labels, not precision or recall. Retraining is a separate task.
+- **Monitoring (ELK, Kibana dashboard "Vigil MD matching"):**
+  - `matching_chunk_scored`: one record per scored chunk (pairs, seconds, pairs/s, decisions,
+    peak memory, resumed). `score` saves each chunk, so its 2 retries continue from the last one.
+  - `matching_run_metrics` also has storage: link and candidate table bytes (table metadata, free)
+    and the run folder's bytes.
+  - `matching_task_failed` / `matching_task_retry`: sent by the task callbacks (`vigil_helpers.py`).
+  - `matching_udi_agreement`: the weekly `vigil_md_matching_check` DAG (Monday 07:00 UTC on vigil_md_prod, starts unpaused)
+    scores a 1% sample of MAUDE rows that have an exact UDI link and compares the links with the
+    row's own UDI (precision, recall, candidate recall). A trend: UDI rows are easier than the pool.
+  - Container CPU, memory and disk I/O: Metricbeat (`docker-compose.elk.yml`, `metricbeat-*`).
+  - `python3 elk/kibana/setup_kibana.py` creates the data views, the dashboard and 5 alert rules
+    (no run in 8 days, `score_psi > 0.2`, a failed task, UDI precision: a warning from 0.90 to 0.95 and an alert below 0.90, a chunk above
+    3000 MB). Alerts go to the index `vigil-md-alerts`. Kibana needs `KIBANA_ENCRYPTION_KEY` in `.env`.
 - **PROD (2026-11-10):** 40,447 links; 2 of 40,449 enforcement records and 19,256 of 59,703
   recall products have no partner (recall products not, or not yet, in the enforcement
   reports); every link's events agree. Building it read about 2 MB (billed 0.021 GB).
@@ -477,6 +510,8 @@ python scripts/analysis/bias_mitigation.py --project vigil-md-1792696816        
 - **Outputs:** `data/interim/bias/` (git-ignored: `udi_availability.csv`, `primary_di_match.csv`, `link_coverage.csv`, `field_completeness.csv`, `unmatched_udi_shape.csv`, `summary.json`) and `reports/bias/` (committed: `mitigation_summary.json`, `mitigation_shares.csv`, `mitigation_weights.csv`).
 
 `docs/BIAS_REPORT.md` is written by hand from these files. After a re-run, compare `summary.json` with the report and update its numbers.
+
+**Model metrics by slice** (both models, file in and file out, no BigQuery): `scripts/analysis/model_metrics_report.py` writes `reports/models/MODEL_METRICS.md` from the matching model's weekly UDI check (`check_report.json`, with the slices of `s14_udi_agreement.py`) and the query router's test-set evaluation (`query_router.evaluate --out`, with the slices of `query_router/bias.py`). The matching numbers come from prod rows whose device is known from their UDI; the router has no labelled live traffic, so its numbers come from the hand-written test set. Usage is in the script's docstring.
 
 ---
 
@@ -662,7 +697,7 @@ $W scripts/warehouse/check_staging.py   --project vigil-md-1792696816 --source m
 ## Known limitations and issues
 
 - **MAUDE scope is 2016–2026 by design** (`START_YEAR` / `END_YEAR` in the DAGs). To extend it, change `END_YEAR` in `vigil_md_acquisition.py` and `vigil_md_full_load.py`.
-- **Only exact links run in Airflow** (`build_links`, enforcement ↔ recall). The ML matching model is trained and published by CI (`Model-Development/matching/`), not by a DAG.
+- **Exact links and model links run daily.** `build_links` (enforcement ↔ recall) runs in the warehouse DAGs. The ML matching model is trained and published by CI (`Model-Development/matching/`); `vigil_md_load` starts `vigil_md_matching`, which applies it to the MAUDE rows that changed (`docs/MATCHING_RUNBOOK.md`; the first prod run is a backfill by hand).
 - **The daily DAG runs only while the machine and Docker are running.** A missed run happens when Airflow next runs (`catchup=False` runs the most recent interval).
 - **Sleep stops running tasks.** Closing the laptop pauses Docker, and Airflow then stops the running task. A retry continues with the files not yet loaded (`load_log`). For long loads, keep the charger connected and the lid open.
 - Open issues are tracked in [`docs/issue.md`](docs/issue.md). Example: the parallel fetch tasks can overwrite `manifest_state.json` keys (#5).
