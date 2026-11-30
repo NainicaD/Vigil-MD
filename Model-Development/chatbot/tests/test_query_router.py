@@ -99,7 +99,9 @@ def test_refusal_gives_no_advice_and_points_to_clinician():
 
 # ── fixed replies: emergency line, scope, help ────────────────────────────────
 
-FROZEN_RULES = "5d1584bb53b3"      # revision 4 (2026-11-11): "lump" added to the symptom words
+# revision 5 (2026-11-24): "ranking" and "bare_judgement" (guardrails.py); adopted with router B
+# (MiniLM + TF-IDF), promoted 2026-11-29. Revision 4 (2026-11-11, 5d1584bb53b3): "lump".
+FROZEN_RULES = "55c5e4e448f5"
 
 
 def test_symptom_rule_catches_a_lump_but_not_a_report_about_one():
