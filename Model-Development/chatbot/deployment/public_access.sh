@@ -4,6 +4,7 @@
 #   ./public_access.sh status                  what is live now (read-only)
 #   ./public_access.sh quota [--set MB]        BigQuery daily query ceiling
 #   ./public_access.sh budget [--amount USD]   billing budget alert
+#   ./public_access.sh uptime [--create]       health check every 5 min, alerting by e-mail
 #   ./public_access.sh publish [--yes]         make the URL reachable by anyone
 #   ./public_access.sh rollback                take it private again
 #
@@ -35,6 +36,8 @@ SERVICE="${VIGIL_SERVICE:-vigil-md}"
 BILLING_ACCOUNT="${VIGIL_BILLING_ACCOUNT:-}"
 QUOTA_MB="${VIGIL_QUOTA_MB:-52429}"            # ~51 GiB/day; see README for what that buys
 BUDGET_USD="${VIGIL_BUDGET_USD:-25}"
+ALERT_EMAIL="${VIGIL_ALERT_EMAIL:-}"           # no default: an alert nobody reads is not an alert
+UPTIME_NAME="${VIGIL_UPTIME_NAME:-vigil-md health}"
 
 QUOTA_METRIC="bigquery.googleapis.com/quota/query/usage"
 QUOTA_UNIT="1/d/{project}"
@@ -60,7 +63,7 @@ run() {
 }
 
 usage() {
-  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -113,6 +116,10 @@ cmd_status() {
     --flatten="bindings[].members" \
     --filter="bindings.role:$INVOKER_ROLE" \
     --format="value(bindings.members)" 2>/dev/null | sed 's/^/  /' || say "  (none readable)"
+  say ""
+  say "uptime checks:"
+  gcloud monitoring uptime list-configs --project="$PROJECT" \
+    --format="value(displayName)" 2>/dev/null | sed 's/^/  /' || say "  (not readable)"
   say ""
   say "BigQuery daily query quota (MB):"
   gcloud alpha services quota list --service=bigquery.googleapis.com \
@@ -186,6 +193,112 @@ cmd_budget() {
     --threshold-rule=percent=0.5 \
     --threshold-rule=percent=0.9 \
     --filter-projects="projects/$PROJECT"
+}
+
+cmd_uptime() {
+  local create=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --create) create=1; shift ;;
+      *) die "unknown option for uptime: $1" ;;
+    esac
+  done
+
+  if [ "$create" -eq 0 ]; then
+    say "Uptime checks in $PROJECT:"
+    run gcloud monitoring uptime list-configs --project="$PROJECT" \
+      --format="table(displayName, httpCheck.path, period, timeout)"
+    return 0
+  fi
+
+  if [ -z "$ALERT_EMAIL" ]; then
+    die "no alert address set. Copy .env.example to .env and set VIGIL_ALERT_EMAIL,
+       or export it for this command. An uptime check nobody is told about is not monitoring."
+  fi
+
+  local number host agent channel check_id policy
+  if [ "$PRINT_ONLY" -eq 1 ]; then       # keep --print-only free of any API call
+    number="PROJECT_NUMBER"; host="SERVICE_HOST"
+    channel="CHANNEL_ID"; check_id="CHECK_ID"
+  else
+    number=$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')
+    host=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" \
+             --format='value(status.url)' | sed 's|^https://||')
+    [ -n "$host" ] || die "could not read the service URL for $SERVICE in $REGION."
+  fi
+
+  # 0. Google creates the monitoring service agent only on first use, so in a project that has
+  #    never used Monitoring it does not exist yet and the grant below fails with
+  #    "Service account ... does not exist". This call is idempotent, and it reports the agent's
+  #    real address, which beats assuming the naming convention.
+  if [ "$PRINT_ONLY" -eq 1 ]; then
+    agent="service-${number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+    run gcloud beta services identity create --service=monitoring.googleapis.com \
+      --project="$PROJECT"
+  else
+    agent=$(gcloud beta services identity create --service=monitoring.googleapis.com \
+              --project="$PROJECT" --format='value(email)' 2>/dev/null | tr -d '[:space:]')
+    [ -n "$agent" ] || agent="service-${number}@gcp-sa-monitoring-notification.iam.gserviceaccount.com"
+    say "monitoring service agent: $agent"
+  fi
+
+  say "Creating an uptime check on https://${host}/api/health every 5 minutes."
+  say "Failures will alert $ALERT_EMAIL."
+  say ""
+  say "/api/health runs no BigQuery query, so the check uses none of the daily quota."
+  say "The check keeps a container warm, so the service will rarely scale to zero."
+  say ""
+
+  # 1. The monitoring service agent must be able to call the service while it is private.
+  run gcloud run services add-iam-policy-binding "$SERVICE" \
+    --region "$REGION" --project "$PROJECT" \
+    --member="serviceAccount:${agent}" --role="$INVOKER_ROLE"
+
+  # 2. The check. It targets the Cloud Run service, not a raw URL: service agent authentication
+  #    is refused for "arbitrary URLs", and only cloud-run-revision accepts oidc-token. The
+  #    labels name the service, not a revision, so the check follows deploys. The matcher
+  #    catches a 200 from a process that is up but broken.
+  run gcloud monitoring uptime create "$UPTIME_NAME" --project="$PROJECT" \
+    --resource-type=cloud-run-revision \
+    --resource-labels=project_id="$PROJECT",location="$REGION",service_name="$SERVICE" \
+    --protocol=https --path=/api/health \
+    --service-agent-auth=oidc-token \
+    --period=5 --timeout=60 \
+    --matcher-content='"status": "ok"' --matcher-type=contains-string
+
+  if [ "$PRINT_ONLY" -eq 0 ]; then
+    check_id=$(gcloud monitoring uptime list-configs --project="$PROJECT" \
+      --filter="displayName='$UPTIME_NAME'" --format='value(name)' | head -1 | sed 's|.*/||')
+    [ -n "$check_id" ] || die "the check was created but its id could not be read."
+  fi
+
+  # 3. Where a failure goes.
+  if [ "$PRINT_ONLY" -eq 1 ]; then
+    run gcloud beta monitoring channels create --project="$PROJECT" \
+      --display-name="Vigil MD alerts" --type=email \
+      --channel-labels=email_address="$ALERT_EMAIL"
+  else
+    channel=$(gcloud beta monitoring channels create --project="$PROJECT" \
+      --display-name="Vigil MD alerts" --type=email \
+      --channel-labels=email_address="$ALERT_EMAIL" --format='value(name)')
+    [ -n "$channel" ] || die "the notification channel was not created."
+  fi
+
+  # 4. The policy, from the committed template with the two ids filled in.
+  policy="$(mktemp)"
+  sed -e "s|__CHECK_ID__|${check_id}|" -e "s|__CHANNEL__|${channel}|" \
+    "$HERE/uptime-alert-policy.json" > "$policy"
+  if [ "$PRINT_ONLY" -eq 1 ]; then
+    say "  # built from uptime-alert-policy.json, with the check and channel ids filled in"
+  fi
+  run gcloud alpha monitoring policies create --project="$PROJECT" --policy-from-file="$policy"
+  rm -f "$policy"
+
+  if [ "$PRINT_ONLY" -eq 0 ]; then
+    say ""
+    say "Done. The check needs about 10 minutes to report from every region."
+    say "Confirm it passes, and test the alert, with the steps in README.md."
+  fi
 }
 
 cmd_publish() {
@@ -262,6 +375,7 @@ main() {
     status)   cmd_status   "${args[@]+"${args[@]}"}" ;;
     quota)    cmd_quota    "${args[@]+"${args[@]}"}" ;;
     budget)   cmd_budget   "${args[@]+"${args[@]}"}" ;;
+    uptime)   cmd_uptime   "${args[@]+"${args[@]}"}" ;;
     publish)  cmd_publish  "${args[@]+"${args[@]}"}" ;;
     rollback) cmd_rollback "${args[@]+"${args[@]}"}" ;;
     *)        warn "unknown command: $command"; usage 1 ;;
