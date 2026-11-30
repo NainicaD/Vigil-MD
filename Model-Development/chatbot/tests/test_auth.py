@@ -12,13 +12,14 @@ from api import history
 
 SECRET = "test-secret-that-is-at-least-32-bytes-long"
 ALICE = {"username": "alice", "password": "correct horse", "full_name": "Alice Example"}
+OPEN = auth.AuthLimits(login_per_minute=1000, failed_logins=1000, register_per_hour=1000)       # no limits: most tests are not about them
 
 
 @pytest.fixture
 def client():
     # bot=None: the auth routes never open the chatbot. rounds=4 keeps bcrypt fast in tests.
     app = api.create_app(dataset="vigil_md_test", user_db=":memory:", jwt_secret=SECRET,
-                         auth_rounds=4, rate_limit=1000)
+                         auth_rounds=4, rate_limit=1000, auth_limits=OPEN)
     return TestClient(app)
 
 
@@ -116,11 +117,93 @@ def test_login_rejects_a_password_that_only_matches_in_its_first_72_bytes(client
     assert login(client, password=pw + "extra").status_code == 401
 
 
-def test_login_is_rate_limited():
-    c = TestClient(api.create_app(dataset="vigil_md_test", jwt_secret=SECRET, auth_rounds=4,
-                                  rate_limit=3))
-    codes = [login(c).status_code for _ in range(4)]
-    assert codes == [401, 401, 401, 429]
+def limited_client(**limits):
+    """An app with the given auth limits (the rest open) and the question limit wide open."""
+    base = dict(login_per_minute=1000, failed_logins=1000, register_per_hour=1000)
+    return TestClient(api.create_app(dataset="vigil_md_test", user_db=":memory:",
+                                     jwt_secret=SECRET, auth_rounds=4, rate_limit=1000,
+                                     auth_limits=auth.AuthLimits(**{**base, **limits})))
+
+
+def test_log_ins_are_limited_per_address_separately_from_questions():
+    c = limited_client(login_per_minute=5)
+    register(c)
+    codes = [login(c).status_code for _ in range(6)]
+    assert codes == [200] * 5 + [429]
+    assert "log-in attempts" in login(c).json()["text"]
+
+
+def test_failed_log_ins_slow_down_that_username_only():
+    c = limited_client(failed_logins=5)
+    register(c)
+    register(c, username="bob")
+    assert [login(c, password="wrong").status_code for _ in range(5)] == [401] * 5
+    r = login(c)                                   # even the right password now waits
+    assert r.status_code == 429 and "this username" in r.json()["text"]
+    assert login(c, username="ALICE").status_code == 429    # any case
+    assert login(c, username="bob").status_code == 200      # other accounts unaffected
+
+
+def test_unknown_usernames_get_the_same_slowdown():
+    # Otherwise the 429 would tell which usernames exist.
+    c = limited_client(failed_logins=3)
+    assert [login(c, username="nobody").status_code for _ in range(4)] == [401, 401, 401, 429]
+
+
+def test_successful_log_ins_do_not_count_as_failures():
+    c = limited_client(failed_logins=2)
+    register(c)
+    assert [login(c).status_code for _ in range(5)] == [200] * 5
+
+
+def test_sign_ups_are_limited_per_address():
+    c = limited_client(register_per_hour=5)
+    codes = [register(c, username=f"user{i}").status_code for i in range(6)]
+    assert codes == [201] * 5 + [429]
+    assert "new accounts" in register(c, username="user9").json()["text"]
+
+
+def test_the_window_counter_forgets_old_events():
+    now = [0.0]
+    w = auth.WindowCounter(2, 60, clock=lambda: now[0])
+    assert w.hit("a") and w.hit("a") and not w.hit("a") and w.full("a")
+    assert w.hit("b")                              # keys are separate
+    now[0] = 60.0
+    assert not w.full("a") and w.hit("a")          # the window has passed
+    now[0] = 500.0
+    w.full("b")
+    assert "b" not in w.events                     # idle keys are dropped (bounded memory)
+
+
+def test_default_limits():
+    d = auth.AuthLimits()
+    assert (d.login_per_minute, d.failed_logins, d.failed_window_s, d.register_per_hour) == \
+        (5, 5, 900, 5)
+
+
+# --- accounts switched off when they cannot work safely ------------------------------------
+
+def test_online_without_a_secret_switches_accounts_off_and_the_site_keeps_working(monkeypatch, caplog):
+    monkeypatch.setattr(auth, "GcsUserStore", lambda bucket: pytest.fail("bucket used"))
+    monkeypatch.setattr(history, "GcsHistory", lambda bucket: pytest.fail("bucket used"))
+    monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
+    monkeypatch.delenv("VIGIL_JWT_SECRET", raising=False)
+    c = TestClient(api.create_app(dataset="vigil_md_test", auth_rounds=4))
+    assert any("switched off" in r.message for r in caplog.records if r.levelname == "ERROR")
+    for r in (register(c), login(c), c.get("/api/auth/me"), c.get("/api/history")):
+        assert r.status_code == 503 and r.json()["text"] == auth.ACCOUNTS_OFF
+    forged = jwt.encode({"sub": "alice", "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
+                        "any-key", algorithm="HS256")
+    r = c.get("/api/history", headers={"Authorization": f"Bearer {forged}"})
+    assert r.status_code == 503
+
+
+def test_a_laptop_without_a_secret_still_has_accounts(monkeypatch):
+    monkeypatch.delenv("VIGIL_USER_BUCKET", raising=False)
+    monkeypatch.delenv("VIGIL_JWT_SECRET", raising=False)
+    c = TestClient(api.create_app(dataset="vigil_md_test", user_db=":memory:", auth_rounds=4,
+                                  auth_limits=OPEN))
+    assert register(c).status_code == 201 and login(c).status_code == 200
 
 
 # --- /me and tokens -------------------------------------------------------------------------

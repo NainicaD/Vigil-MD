@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import app as api
+from api import auth
 from api import history
 from device_search import search
 from tests import test_answer
@@ -19,7 +20,9 @@ def make_client():
     bot, _, _ = test_answer.make_bot(["counts"])
     bot.index = FakeSearchIndex(search.Resolution("resolved", [test_answer.hit()], "dreamstation"))
     app = api.create_app(bot=bot, dataset="vigil_md_test", user_db=":memory:", jwt_secret=SECRET,
-                         auth_rounds=4, rate_limit=1000)
+                         auth_rounds=4, rate_limit=1000,
+                         auth_limits=auth.AuthLimits(login_per_minute=1000, failed_logins=1000,
+                                                     register_per_hour=1000))
     return TestClient(app)
 
 

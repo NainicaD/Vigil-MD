@@ -157,11 +157,13 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                event_sink=events.stdout_sink,
                search_rate_limit: int = SEARCH_RATE_LIMIT,
                user_db: str | None = None, jwt_secret: str | None = None,
-               auth_rounds: int = auth.BCRYPT_ROUNDS) -> FastAPI:
+               auth_rounds: int = auth.BCRYPT_ROUNDS,
+               auth_limits: auth.AuthLimits | None = None) -> FastAPI:
     """Builds the app. Tests pass a Chatbot with fakes (and a list's append as event_sink);
     the server opens the real one. Accounts: VIGIL_USER_BUCKET (Cloud Storage, online) unless
     user_db is given, else user_db or VIGIL_USER_DB (SQLite, default in memory); jwt_secret or
-    VIGIL_JWT_SECRET."""
+    VIGIL_JWT_SECRET; auth_limits or the VIGIL_AUTH_* settings (api/auth.py). Online without a
+    secret, accounts are switched off (503) and the rest of the site works as usual."""
     dataset = dataset or config.DATASET
     state = {"bot": bot}
     limiter = RateLimiter(rate_limit)
@@ -217,26 +219,42 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
     secret = jwt_secret or os.environ.get("VIGIL_JWT_SECRET")
-    if not secret:
-        # Tokens then stop working at every restart and differ between instances.
+    bucket = os.environ.get("VIGIL_USER_BUCKET", "").strip()
+    online = user_db is None and bool(bucket)
+    accounts = True
+    if not secret and online:
+        # Each instance would sign with its own random key, and every restart would make a new
+        # one: users would be logged out at random. Switch accounts off and say so.
+        logging.error("VIGIL_JWT_SECRET is not set although VIGIL_USER_BUCKET is: user accounts "
+                      "are switched off (set the secret, e.g. --set-secrets "
+                      "VIGIL_JWT_SECRET=vigil-jwt-secret:latest)")
+        accounts = False
+    elif not secret:
+        # A laptop or a test: tokens stop working at every restart, which is fine there.
         logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
         secret = secrets.token_urlsafe(32)
-    bucket = os.environ.get("VIGIL_USER_BUCKET", "").strip()
-    if user_db is None and bucket:
-        store, history = auth.GcsUserStore(bucket), hist.GcsHistory(bucket)
+    history = None
+    if accounts:
+        if online:
+            store, history = auth.GcsUserStore(bucket), hist.GcsHistory(bucket)
+        else:
+            path = user_db or os.environ.get("VIGIL_USER_DB", ":memory:")
+            store, history = auth.UserStore(path), hist.SqliteHistory(path)
+        auth_router, current_user = auth.create_router(store, secret, rounds=auth_rounds,
+                                                       limits=auth_limits)
+        who = auth.optional_username(secret)
     else:
-        path = user_db or os.environ.get("VIGIL_USER_DB", ":memory:")
-        store, history = auth.UserStore(path), hist.SqliteHistory(path)
-    auth_router, current_user = auth.create_router(store, secret, rounds=auth_rounds,
-                                                   limited=limited)
+        auth_router, current_user = auth.disabled_router()
+
+        def who() -> str | None:          # nobody is logged in while accounts are off
+            return None
     app.include_router(auth_router)
-    who = auth.optional_username(secret)
 
     def remember(background: BackgroundTasks, username: str | None, kind: str,
                  record: dict) -> None:
         """Adds a history entry after the reply is sent. A failure is logged, never shown:
         history must not break the page or the answer."""
-        if not username:
+        if not username or history is None:
             return
 
         def write():
@@ -253,7 +271,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                 "rules_fingerprint": guardrails.rules_fingerprint(),
                 "template_fingerprint": templates.templates_fingerprint(),
                 "index_built": getattr(bot_.index, "meta", {}).get("built_at"),
-                "model_version": model_version}
+                "model_version": model_version, "accounts": accounts}
 
     @app.get("/api/search")
     def search(request: Request,

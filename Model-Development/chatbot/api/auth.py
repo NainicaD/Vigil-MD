@@ -9,7 +9,18 @@ changes:
 - PyJWT and bcrypt instead of python-jose and passlib, which are no longer maintained.
 - The signing key comes from VIGIL_JWT_SECRET, never from the source code.
 - An unknown username and a wrong password get the same reply and take the same time.
-- Login and registration use the API's rate limiter.
+- Stricter limits than the rest of the API, because each attempt costs CPU (bcrypt) and a public
+  site invites password guessing (AuthLimits; settings VIGIL_AUTH_*):
+    log-ins       5 a minute per visitor address
+    failed log-ins 5 per username in 15 minutes, then that username waits (an unknown username is
+                  treated the same, so the reply says nothing about which accounts exist)
+    sign-ups      5 an hour per visitor address
+  The counters are kept in memory by each server instance: with 2 instances an address can get up
+  to twice the limit, and a restart resets them. Good enough to slow guessing and protect the CPU;
+  exact shared counters would need a shared store. On a shared network (an expo's Wi-Fi) everyone
+  may share one address: raise the settings for such a day.
+- Accounts are switched off (503) when they cannot work safely: online (accounts bucket set)
+  without VIGIL_JWT_SECRET, see disabled_router().
 
 Where accounts are kept:
 - VIGIL_USER_BUCKET set (online): one private JSON file per user in that Cloud Storage bucket,
@@ -20,10 +31,13 @@ Where accounts are kept:
 """
 from __future__ import annotations
 
+import collections
 import json
 import os
 import sqlite3
 import threading
+import time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
@@ -37,6 +51,62 @@ ALGORITHM = "HS256"
 TOKEN_MINUTES = int(os.environ.get("VIGIL_TOKEN_MINUTES", "60"))
 MAX_PASSWORD_BYTES = 72          # bcrypt only reads the first 72 bytes of a password
 BCRYPT_ROUNDS = 12
+
+
+@dataclass(frozen=True)
+class AuthLimits:
+    """How many log-ins, failed log-ins and sign-ups are allowed (see the module docstring)."""
+    login_per_minute: int = int(os.environ.get("VIGIL_AUTH_LOGIN_PER_MINUTE", "5"))
+    failed_logins: int = int(os.environ.get("VIGIL_AUTH_FAILED_LOGINS", "5"))
+    failed_window_s: int = int(os.environ.get("VIGIL_AUTH_FAILED_WINDOW_MINUTES", "15")) * 60
+    register_per_hour: int = int(os.environ.get("VIGIL_AUTH_REGISTER_PER_HOUR", "5"))
+
+
+class WindowCounter:
+    """At most `limit` events per key in any `window_s` seconds (in memory, per process).
+    hit() counts an event and says whether it was allowed; full() only asks."""
+
+    def __init__(self, limit: int, window_s: float, clock: Callable[[], float] = time.monotonic):
+        self.limit, self.window_s, self.clock = limit, window_s, clock
+        self.events: dict[str, collections.deque] = {}
+        self.lock = threading.Lock()
+
+    def _live(self, key: str, now: float) -> collections.deque | None:
+        """The key's events inside the window; None (and the key forgotten) when there are none,
+        so idle visitors do not stay in memory."""
+        q = self.events.get(key)
+        if q is None:
+            return None
+        while q and now - q[0] >= self.window_s:
+            q.popleft()
+        if not q:
+            del self.events[key]
+            return None
+        return q
+
+    def full(self, key: str) -> bool:
+        with self.lock:
+            q = self._live(key, self.clock())
+            return q is not None and len(q) >= self.limit
+
+    def hit(self, key: str) -> bool:
+        now = self.clock()
+        with self.lock:
+            q = self._live(key, now)
+            if q is None:
+                if self.limit < 1:
+                    return False
+                self.events[key] = collections.deque([now])
+                return True
+            if len(q) >= self.limit:
+                return False
+            q.append(now)
+            return True
+
+
+def client_address(request: Request) -> str:
+    """The visitor's address, as the rest of the API uses it (see api.app.limited)."""
+    return request.client.host if request.client else "unknown"
 
 
 class UserCreate(BaseModel):
@@ -142,29 +212,36 @@ class GcsUserStore:
                 "full_name": record.get("full_name")}
 
 
+def _too_many(text: str) -> HTTPException:
+    return HTTPException(status_code=429, detail={"status": "rate_limited", "text": text})
+
+
 def _unauthorized(text: str) -> HTTPException:
     return HTTPException(status_code=401, detail={"status": "unauthorized", "text": text},
                          headers={"WWW-Authenticate": "Bearer"})
 
 
 def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES,
-                  rounds: int = BCRYPT_ROUNDS,
-                  limited: Callable[[Request], None] | None = None,
+                  rounds: int = BCRYPT_ROUNDS, limits: AuthLimits | None = None,
+                  clock: Callable[[], float] = time.monotonic,
                   ) -> tuple[APIRouter, Callable[..., UserPublic]]:
     """The /api/auth routes, and the dependency that protects other routes:
     `def route(user: UserPublic = Depends(current_user))`."""
+    limits = limits or AuthLimits()
     router = APIRouter(prefix="/api/auth", tags=["auth"])
     oauth2 = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
     # Checked against when the username is unknown, so that case takes as long as a wrong password.
     dummy_hash = bcrypt.hashpw(b"no such user", bcrypt.gensalt(rounds))
-
-    def check_rate(request: Request) -> None:
-        if limited is not None:
-            limited(request)
+    logins = WindowCounter(limits.login_per_minute, 60, clock)
+    failures = WindowCounter(limits.failed_logins, limits.failed_window_s, clock)
+    signups = WindowCounter(limits.register_per_hour, 3600, clock)
+    wait_minutes = max(1, limits.failed_window_s // 60)
 
     @router.post("/register", status_code=201, response_model=UserPublic)
     def register(body: UserCreate, request: Request):
-        check_rate(request)
+        if not signups.hit(client_address(request)):
+            raise _too_many("Too many new accounts from this network in the last hour. "
+                            "Please try again later.")
         hashed = bcrypt.hashpw(body.password.encode(), bcrypt.gensalt(rounds)).decode()
         if not store.add(body.username, hashed, body.full_name):
             raise HTTPException(status_code=409, detail={"status": "conflict",
@@ -173,7 +250,15 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
 
     @router.post("/login", response_model=Token)
     def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
-        check_rate(request)
+        if not logins.hit(client_address(request)):
+            raise _too_many("Too many log-in attempts in a minute. Please wait a moment and try "
+                            "again.")
+        name = form.username.lower()
+        # Checked before the password, and the same for unknown usernames: the reply never
+        # says whether an account exists.
+        if failures.full(name):
+            raise _too_many(f"Too many failed log-ins for this username. Please try again in "
+                            f"{wait_minutes} minutes.")
         user = store.get(form.username)
         password = form.password.encode()
         hashed = user["hashed_password"].encode() if user else dummy_hash
@@ -181,6 +266,7 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         # the reply takes the usual time.
         ok = bcrypt.checkpw(password[:MAX_PASSWORD_BYTES], hashed)
         if user is None or not ok or len(password) > MAX_PASSWORD_BYTES:
+            failures.hit(name)
             raise _unauthorized("Wrong username or password.")
         now = datetime.now(timezone.utc)
         token = jwt.encode({"sub": user["username"], "iat": now,
@@ -225,3 +311,33 @@ def optional_username(secret: str) -> Callable[..., str | None]:
         return sub if isinstance(sub, str) and sub else None
 
     return username
+
+
+ACCOUNTS_OFF = "Accounts are not available right now. The rest of the site works as usual."
+
+
+def disabled_router() -> tuple[APIRouter, Callable[..., UserPublic]]:
+    """The same /api/auth paths, answering 503: used when accounts cannot work safely (online
+    without VIGIL_JWT_SECRET, where each instance would sign with its own random key and users
+    would be logged out at random). Search, device pages and questions are not affected."""
+    router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+    def off() -> HTTPException:
+        return HTTPException(status_code=503, detail={"status": "error", "text": ACCOUNTS_OFF})
+
+    @router.post("/register")
+    def register():
+        raise off()
+
+    @router.post("/login")
+    def login():
+        raise off()
+
+    @router.get("/me")
+    def me():
+        raise off()
+
+    def current_user() -> UserPublic:
+        raise off()
+
+    return router, current_user
