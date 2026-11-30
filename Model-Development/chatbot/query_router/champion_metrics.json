@@ -15,7 +15,7 @@
   },
   "rules_fingerprint": "55c5e4e448f5",
   "data": "data/test/handwritten_test_v2.jsonl",
-  "model": "14",
+  "model": "15",
   "params": {
     "model": "minilm_tfidf",
     "C": 4.0
