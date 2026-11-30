@@ -5,10 +5,15 @@
   GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity
   POST /api/answer                       {"question": "...", "entity": null | {...}} -> an answer
   POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
+  GET  /api/history?limit=20             the logged-in user's questions, device pages, searches
+  POST /api/history/searches             {"query": "..."}: a search the user opened a result of
 
 Contract: the front-end handover (draft API, section 2). Responses never carry SQL or query
 parameters: "sources" are trimmed to the query name and tables. Errors are JSON with a status
-(budget, error, bad request), never a traceback. Questions are not logged.
+(budget, error, bad request), never a traceback. Questions are not written to the logs. For a
+logged-in user only, each question with its answer, each device page and each search they
+opened a result of is saved to their own history (api/history.py); nothing is kept for
+visitors who are not logged in.
 
 When VIGIL_WEB_DIST names the front end's build folder (dist/), the site is served from "/"
 too, so one container serves both. VIGIL_CORS_ORIGINS (comma-separated) allows a dev server
@@ -28,13 +33,14 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from answer import pipeline
 from answer import templates
 from api import auth
+from api import history as hist
 from query_layer import backend as ql_backend
 from query_layer import config
 from query_layer import summary
@@ -67,6 +73,12 @@ class EntityKey(BaseModel):
 class AnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     entity: EntityKey | None = None
+    # The entity's title as the site showed it; only kept in the user's history.
+    about: str | None = Field(default=None, max_length=300)
+
+
+class SearchRecord(BaseModel):
+    query: str = Field(min_length=2, max_length=MAX_QUERY_CHARS)
 
 
 def published_version(model_dir: Path = pipeline.DEFAULT_MODEL_DIR) -> str | None:
@@ -116,7 +128,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     if origins:
         from fastapi.middleware.cors import CORSMiddleware  # pylint: disable=import-outside-toplevel
         app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
-                           allow_headers=["Content-Type"])
+                           allow_headers=["Content-Type", "Authorization"])
 
     def chatbot() -> pipeline.Chatbot:
         if state["bot"] is None:
@@ -141,6 +153,36 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                                                                 "text": str(exc.detail)}
         return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
 
+    secret = jwt_secret or os.environ.get("VIGIL_JWT_SECRET")
+    if not secret:
+        # Tokens then stop working at every restart and differ between instances.
+        logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
+        secret = secrets.token_urlsafe(32)
+    bucket = os.environ.get("VIGIL_USER_BUCKET", "").strip()
+    if user_db is None and bucket:
+        store, history = auth.GcsUserStore(bucket), hist.GcsHistory(bucket)
+    else:
+        path = user_db or os.environ.get("VIGIL_USER_DB", ":memory:")
+        store, history = auth.UserStore(path), hist.SqliteHistory(path)
+    auth_router, current_user = auth.create_router(store, secret, rounds=auth_rounds,
+                                                   limited=limited)
+    app.include_router(auth_router)
+    who = auth.optional_username(secret)
+
+    def remember(background: BackgroundTasks, username: str | None, kind: str,
+                 record: dict) -> None:
+        """Adds a history entry after the reply is sent. A failure is logged, never shown:
+        history must not break the page or the answer."""
+        if not username:
+            return
+
+        def write():
+            try:
+                history.add(username, kind, {**record, "created_at": hist.now_iso()})
+            except Exception:  # pylint: disable=broad-except
+                logging.warning("could not save %s history", kind, exc_info=True)
+        background.add_task(write)
+
     @app.get("/api/health")
     def health():
         bot_ = chatbot()
@@ -157,7 +199,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits]}
 
     @app.get("/api/entity/{kind}/{entity_id:path}")
-    def entity(kind: str, entity_id: str, request: Request):
+    def entity(kind: str, entity_id: str, request: Request, background: BackgroundTasks,
+               username: str | None = Depends(who)):
         if kind not in config.ENTITY_TYPES:
             raise HTTPException(status_code=404, detail={
                 "status": "not_found", "text": f"Unknown kind {kind!r}."})
@@ -174,10 +217,17 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             logging.exception("device page failed")
             raise HTTPException(status_code=503, detail={"status": "error",
                                                          "text": templates.SERVICE_DOWN}) from None
-        return public(page)
+        page = public(page)
+        info = page.get("entity") or {}
+        if info.get("found", True):
+            remember(background, username, "views", {
+                "kind": kind, "entity_id": entity_id, "title": info.get("title"),
+                "subtitle": info.get("subtitle")})
+        return page
 
     @app.post("/api/answer")
-    def answer(body: AnswerRequest, request: Request):
+    def answer(body: AnswerRequest, request: Request, background: BackgroundTasks,
+               username: str | None = Depends(who)):
         limited(request)
         entity = None
         if body.entity:
@@ -187,20 +237,30 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             entity = (body.entity.entity_type, body.entity.entity_id)
         out = chatbot().answer(body.question, entity=entity)
         out.pop("question", None)            # the client sent it; nothing personal echoed back
-        return public(out)
+        out = public(out)
+        remember(background, username, "chat", {
+            "question": body.question,
+            "entity": body.entity.model_dump() if body.entity else None,
+            "about": body.about, "answer": out})
+        return out
 
-    secret = jwt_secret or os.environ.get("VIGIL_JWT_SECRET")
-    if not secret:
-        # Tokens then stop working at every restart and differ between instances.
-        logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
-        secret = secrets.token_urlsafe(32)
-    bucket = os.environ.get("VIGIL_USER_BUCKET", "").strip()
-    if user_db is None and bucket:
-        store = auth.GcsUserStore(bucket)
-    else:
-        store = auth.UserStore(user_db or os.environ.get("VIGIL_USER_DB", ":memory:"))
-    auth_router, _ = auth.create_router(store, secret, rounds=auth_rounds, limited=limited)
-    app.include_router(auth_router)
+    @app.get("/api/history")
+    def my_history(request: Request, limit: int = Query(20, ge=1, le=hist.MAX_ITEMS),
+                   user: auth.UserPublic = Depends(current_user)):
+        limited(request)
+        try:
+            return {kind: history.recent(user.username, kind, limit) for kind in hist.KINDS}
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("history read failed")
+            raise HTTPException(status_code=503, detail={
+                "status": "error", "text": "Your history can't be loaded right now. "
+                                           "Please try again."}) from None
+
+    @app.post("/api/history/searches", status_code=204)
+    def record_search(body: SearchRecord, background: BackgroundTasks,
+                      user: auth.UserPublic = Depends(current_user)):
+        remember(background, user.username, "searches", {"query": body.query.strip()})
+        return Response(status_code=204)
 
     dist = web_dist or os.environ.get("VIGIL_WEB_DIST")
     if dist and Path(dist).is_dir():

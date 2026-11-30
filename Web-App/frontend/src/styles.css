@@ -741,3 +741,51 @@ a.btn {
 .user-name {
   color: var(--muted);
 }
+
+/* ---- history ---- */
+.history-section {
+  margin-top: 2rem;
+}
+.history-section h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.75rem;
+}
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.history-item {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.history-meta {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.history-question {
+  margin: 0;
+  font-weight: 600;
+}
+.history-item details {
+  width: 100%;
+}
+.history-item summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.history-searches {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.history-searches li + li {
+  margin-top: 0.35rem;
+}

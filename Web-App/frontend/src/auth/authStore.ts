@@ -4,6 +4,7 @@
  * the session ends by itself when the token expires.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { setAuthToken } from "../api/authToken";
 import { api } from "../api/client";
 import type { RegisterRequest, User } from "../api/types";
 
@@ -18,6 +19,11 @@ export interface AuthController {
 }
 
 export const AuthContext = createContext<AuthController | null>(null);
+
+/** The auth controller, or null outside <AuthProvider> (for parts that work either way). */
+export function useMaybeAuth(): AuthController | null {
+  return useContext(AuthContext);
+}
 
 export function useAuth(): AuthController {
   const ctx = useContext(AuthContext);
@@ -43,6 +49,12 @@ export function useAuthController(): AuthController {
   const [session, setSession] = useState<{ user: User; token: string } | null>(null);
 
   const logout = useCallback(() => setSession(null), []);
+
+  // Every API call carries the token while logged in, so the API can keep the user's history.
+  useEffect(() => {
+    setAuthToken(session?.token ?? null);
+    return () => setAuthToken(null);
+  }, [session]);
 
   // End the session when the token expires.
   useEffect(() => {

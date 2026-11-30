@@ -16,6 +16,9 @@ function AccountArea() {
         <span className="user-name">
           Signed in as <b>{user.full_name || user.username}</b>
         </span>
+        <Link to={paths.history()} className="btn small secondary">
+          History
+        </Link>
         <button type="button" className="btn small secondary" onClick={logout}>
           Log out
         </button>

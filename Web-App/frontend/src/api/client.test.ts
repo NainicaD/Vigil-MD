@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LOGIN_INVALID_MESSAGE, REGISTER_INVALID_MESSAGE, createHttpApi, entityPath } from "./client";
+import { LOGIN_INVALID_MESSAGE, REGISTER_INVALID_MESSAGE, createHttpApi, entityPath, setAuthToken } from "./client";
 import {
   ApiMessageError,
   NotFoundError,
@@ -172,5 +172,50 @@ describe("accounts (/api/auth, api/auth.py)", () => {
   it("other calls still treat a 422 without text as the service being down", async () => {
     const api = createHttpApi(cfg, vi.fn(async () => jsonResponse({ detail: [] }, 422)));
     await expect(api.answer("x", null)).rejects.toBeInstanceOf(ServiceUnavailableError);
+  });
+});
+
+describe("history and the login token (/api/history)", () => {
+  afterEach(() => setAuthToken(null));
+  const init = (fetchFn: ReturnType<typeof vi.fn>, n = 0) => fetchFn.mock.calls[n] as unknown as [string, RequestInit];
+
+  it("sends no token while logged out", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ status: "help", text: "", sections: [] }));
+    await createHttpApi(cfg, fetchFn).answer("hi", null);
+    expect((init(fetchFn)[1].headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
+  it("sends the token with every call while logged in", async () => {
+    setAuthToken("abc.def.ghi");
+    const fetchFn = vi.fn(async () => jsonResponse({ status: "help", text: "", sections: [] }));
+    const api = createHttpApi(cfg, fetchFn);
+    await api.answer("hi", null);
+    await api.search("acme");
+    for (const n of [0, 1]) {
+      expect((init(fetchFn, n)[1].headers as Record<string, string>).Authorization).toBe("Bearer abc.def.ghi");
+    }
+  });
+
+  it("answer sends the page title as about, only when there is one", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ status: "help", text: "", sections: [] }));
+    const api = createHttpApi(cfg, fetchFn);
+    await api.answer("hi", { entity_type: "device", entity_id: "dev:1" }, { about: "AcmeAir" });
+    await api.answer("hi", null);
+    expect(JSON.parse(init(fetchFn, 0)[1].body as string).about).toBe("AcmeAir");
+    expect(JSON.parse(init(fetchFn, 1)[1].body as string)).not.toHaveProperty("about");
+  });
+
+  it("history: GET /api/history?limit=20", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ chat: [], views: [], searches: [] }));
+    await createHttpApi(cfg, fetchFn).history();
+    expect(init(fetchFn)[0]).toBe("/api/history?limit=20");
+  });
+
+  it("recordSearch: POST /api/history/searches and accepts 204 with no body", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 204 }));
+    await expect(createHttpApi(cfg, fetchFn).recordSearch("acme")).resolves.toBeUndefined();
+    const [url, req] = init(fetchFn);
+    expect(url).toBe("/api/history/searches");
+    expect(JSON.parse(req.body as string)).toEqual({ query: "acme" });
   });
 });

@@ -7,14 +7,22 @@
  *   entities/*.json     GET /api/entity/<kind>/<id>, matched on entity.type + entity.id inside
  *                       each file, so file names do not matter
  *   answers/*.json      POST /api/answer, picked by keywords (MOCK_QUESTIONS below)
- *   (in memory)         /api/auth/*: accounts last until the page is reloaded. One example
- *                       account exists: MOCK_USER below.
+ *   (in memory)         /api/auth/* and /api/history: accounts and history last until the
+ *                       page is reloaded. One example account exists: MOCK_USER below.
  *
  * Small delays imitate the real API so the loading states can be seen.
  */
+import { getAuthToken } from "../api/authToken";
 import type { Api, CallOptions } from "../api/client";
 import { ApiMessageError, NotFoundError, ServiceUnavailableError } from "../api/errors";
-import type { AnswerEntity, AnswerResponse, EntityResponse, SearchResponse, User } from "../api/types";
+import type {
+  AnswerEntity,
+  AnswerResponse,
+  EntityResponse,
+  HistoryResponse,
+  SearchResponse,
+  User,
+} from "../api/types";
 
 /** The example account in mock mode. */
 export const MOCK_USER = { username: "demo", password: "password123", full_name: "Demo User" };
@@ -122,8 +130,24 @@ function tokenSubject(token: string): string | null {
   }
 }
 
-export function createMockApi(delays: MockDelays = { search: 200, entity: 300, answer: 1200, auth: 400 }): Api {
+export function createMockApi(
+  delays: MockDelays = { search: 200, entity: 300, answer: 1200, auth: 400 },
+  /** The logged-in user's token, as the real API gets it in the Authorization header. */
+  currentToken: () => string | null = getAuthToken,
+): Api {
   const authDelay = delays.auth ?? 0;
+  // History per lower-case username, newest first, as the API returns it.
+  const histories = new Map<string, HistoryResponse>();
+  const now = () => new Date().toISOString().replace(/\.\d+Z$/, "+00:00");
+  /** The history of the logged-in user, or null when nobody is logged in. */
+  const mine = (): HistoryResponse | null => {
+    const token = currentToken();
+    const sub = token ? tokenSubject(token) : null;
+    if (!sub || !users.has(sub.toLowerCase())) return null;
+    const key = sub.toLowerCase();
+    if (!histories.has(key)) histories.set(key, { chat: [], views: [], searches: [] });
+    return histories.get(key) ?? null;
+  };
   // Keyed by lower-case username: names are unique regardless of case, as in the API.
   const users = new Map<string, { user: User; password: string }>([
     [MOCK_USER.username, { user: { username: MOCK_USER.username, full_name: MOCK_USER.full_name }, password: MOCK_USER.password }],
@@ -171,16 +195,37 @@ export function createMockApi(delays: MockDelays = { search: 200, entity: 300, a
       await sleep(delays.entity, signal);
       const found = ENTITIES.get(`${kind}|${entityId}`);
       if (!found) throw new NotFoundError();
+      if (found.entity.found !== false) {
+        mine()?.views.unshift({
+          kind, entity_id: entityId, title: found.entity.title ?? null,
+          subtitle: found.entity.subtitle ?? null, created_at: now(),
+        });
+      }
       return copy(found);
     },
 
-    async answer(question, entity, { signal } = {}) {
+    async answer(question, entity, { signal, about } = {}) {
       await sleep(delays.answer, signal);
       const name = pickMockAnswer(question, entity);
       if (name === "network failure") throw new ServiceUnavailableError("network");
       const found = ANSWERS.get(name) ?? ANSWERS.get("unclear");
       if (!found) throw new ServiceUnavailableError("server");
+      mine()?.chat.unshift({ question, entity, about: about ?? null, answer: copy(found), created_at: now() });
       return copy(found);
+    },
+
+    async history({ signal, limit = 20 } = {}) {
+      await sleep(authDelay, signal);
+      const h = mine();
+      if (!h) throw loggedOut();
+      return copy({ chat: h.chat.slice(0, limit), views: h.views.slice(0, limit), searches: h.searches.slice(0, limit) });
+    },
+
+    async recordSearch(query, { signal } = {}) {
+      await sleep(0, signal);
+      const h = mine();
+      if (!h) throw loggedOut();
+      h.searches.unshift({ query: query.trim(), created_at: now() });
     },
   };
 }

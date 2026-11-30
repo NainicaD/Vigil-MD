@@ -3,6 +3,7 @@ import { AuthProvider } from "./auth/AuthProvider";
 import { ChatProvider } from "./chat/ChatProvider";
 import { Layout } from "./components/Layout";
 import { DevicePage } from "./pages/DevicePage";
+import { HistoryPage } from "./pages/HistoryPage";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SearchPage } from "./pages/SearchPage";
@@ -18,6 +19,7 @@ export function App() {
             <Route path="/device/:kind/:entityId" element={<DevicePage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/history" element={<HistoryPage />} />
             <Route path="*" element={<SearchPage />} />
           </Routes>
         </Layout>

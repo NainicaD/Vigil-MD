@@ -204,3 +204,24 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         return user
 
     return router, current_user
+
+
+def optional_username(secret: str) -> Callable[..., str | None]:
+    """A dependency for routes anyone may use: the logged-in user's name when the request
+    carries a valid token, else None. It never refuses a request (a missing, expired or
+    forged token just means "not logged in") and reads no storage: a token signed with our
+    key is enough, and accounts are never deleted."""
+    oauth2 = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
+
+    def username(token: str | None = Depends(oauth2)) -> str | None:
+        if not token:
+            return None
+        try:
+            claims = jwt.decode(token, secret, algorithms=[ALGORITHM],
+                                options={"require": ["sub", "exp"]})
+        except jwt.InvalidTokenError:
+            return None
+        sub = claims.get("sub")
+        return sub if isinstance(sub, str) and sub else None
+
+    return username

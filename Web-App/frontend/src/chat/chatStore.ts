@@ -67,7 +67,7 @@ export function useChatController(): ChatController {
     setTurns((t) => [...t, { id, question: q, entity, about, state: "pending" }]);
     const settle = (update: Turn) => setTurns((t) => t.map((x) => (x.id === id ? update : x)));
     api
-      .answer(q, entity)
+      .answer(q, entity, about ? { about } : undefined)
       .then((response) => settle({ id, question: q, entity, about, state: "done", response }))
       // The API's own error text (rate limit, budget…), else the handover's short message.
       .catch((error: unknown) => settle({ id, question: q, entity, about, state: "failed", message: failureMessage(error) }))

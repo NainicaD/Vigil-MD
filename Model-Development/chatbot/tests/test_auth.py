@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from api import app as api
 from api import auth
+from api import history
 
 SECRET = "test-secret-that-is-at-least-32-bytes-long"
 ALICE = {"username": "alice", "password": "correct horse", "full_name": "Alice Example"}
@@ -257,6 +258,7 @@ def test_app_uses_the_bucket_when_vigil_user_bucket_is_set(monkeypatch):
             made.append(bucket)
             super().__init__()
     monkeypatch.setattr(auth, "GcsUserStore", Recorder)
+    monkeypatch.setattr(history, "GcsHistory", lambda bucket: history.SqliteHistory())
     monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
     api.create_app(dataset="vigil_md_test", jwt_secret=SECRET, auth_rounds=4)
     assert made == ["vigil-md-1792696816-users"]
@@ -264,6 +266,7 @@ def test_app_uses_the_bucket_when_vigil_user_bucket_is_set(monkeypatch):
 
 def test_tests_and_laptops_keep_sqlite_even_with_a_bucket_set(monkeypatch):
     monkeypatch.setattr(auth, "GcsUserStore", lambda bucket: pytest.fail("bucket used"))
+    monkeypatch.setattr(history, "GcsHistory", lambda bucket: pytest.fail("bucket used"))
     monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
     c = TestClient(api.create_app(dataset="vigil_md_test", user_db=":memory:", jwt_secret=SECRET,
                                   auth_rounds=4))

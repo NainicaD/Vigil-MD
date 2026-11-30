@@ -32,6 +32,38 @@ export interface TokenResponse {
   token_type: "bearer";
 }
 
+// ---------------------------------------------------------------- /api/history (logged in)
+
+export interface ChatHistoryItem {
+  question: string;
+  entity: AnswerEntity | null;
+  about: string | null;
+  /** The answer exactly as it was shown. */
+  answer: AnswerResponse;
+  /** ISO 8601, UTC. */
+  created_at: string;
+}
+
+export interface ViewHistoryItem {
+  kind: EntityKind;
+  entity_id: string;
+  title: string | null;
+  subtitle: string | null;
+  created_at: string;
+}
+
+export interface SearchHistoryItem {
+  query: string;
+  created_at: string;
+}
+
+/** GET /api/history: each list newest first. */
+export interface HistoryResponse {
+  chat: ChatHistoryItem[];
+  views: ViewHistoryItem[];
+  searches: SearchHistoryItem[];
+}
+
 // ---------------------------------------------------------------- GET /api/search
 
 export interface SearchHit {
@@ -133,6 +165,8 @@ export const MAX_QUESTION_LENGTH = 1000;
 export interface AnswerRequest {
   question: string;
   entity: AnswerEntity | null;
+  /** The entity's title as shown; only kept in a logged-in user's history. */
+  about?: string | null;
 }
 
 export type AnswerStatus =

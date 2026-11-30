@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { api } from "../api/client";
+import { useMaybeAuth } from "../auth/authStore";
 import { SearchResults } from "../components/SearchResults";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { MIN_QUERY_LENGTH, useSearch } from "../hooks/useSearch";
@@ -12,6 +14,13 @@ export function SearchPage() {
   const [text, setText] = useState(() => params.get("q") ?? "");
   const query = useDebouncedValue(text, SEARCH_DEBOUNCE_MS);
   const state = useSearch(query);
+  const auth = useMaybeAuth();
+
+  /** A logged-in user opened a result: save the search to their history (best effort). */
+  const rememberSearch = () => {
+    const q = query.trim();
+    if (auth?.user && q.length >= MIN_QUERY_LENGTH) api.recordSearch(q).catch(() => undefined);
+  };
 
   // Keep the search in the address, so "back" from a device page shows the same results.
   useEffect(() => {
@@ -49,7 +58,7 @@ export function SearchPage() {
         {state.status === "loading" && <p className="hint">Searching…</p>}
         {state.status === "error" && <p className="notice">{state.message}</p>}
       </div>
-      {state.status === "done" && <SearchResults hits={state.hits} />}
+      {state.status === "done" && <SearchResults hits={state.hits} onOpen={rememberSearch} />}
     </div>
   );
 }

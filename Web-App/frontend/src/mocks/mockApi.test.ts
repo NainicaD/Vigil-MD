@@ -81,3 +81,21 @@ describe("mock accounts", () => {
     await expect(mock.me("not-a-token")).rejects.toMatchObject({ httpStatus: 401 });
   });
 });
+
+describe("mock history", () => {
+  it("keeps history only for the logged-in user, newest first", async () => {
+    let token: string | null = null;
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 }, () => token);
+    await mock.answer("not saved", null);                    // nobody logged in
+    await expect(mock.history()).rejects.toMatchObject({ httpStatus: 401 });
+
+    token = (await mock.login(MOCK_USER.username, MOCK_USER.password)).access_token;
+    await mock.answer("first", null);
+    await mock.answer("second", null, { about: "AcmeAir" });
+    await mock.recordSearch("acme");
+    const h = await mock.history();
+    expect(h.chat.map((c) => c.question)).toEqual(["second", "first"]);
+    expect(h.chat[0]?.about).toBe("AcmeAir");
+    expect(h.searches.map((s) => s.query)).toEqual(["acme"]);
+  });
+});
