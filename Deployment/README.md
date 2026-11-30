@@ -1,0 +1,347 @@
+# Deployment
+
+How Vigil MD's two models are deployed, kept up to date, monitored and retrained, and how to
+replicate it. The code stays where it runs (workflows in `.github/workflows/`, the app in
+`Model-Development/chatbot/`, the DAGs in `Data-Pipeline/dags/`); this page is the guide to it and
+links to the detailed documents. Section numbers in brackets refer to the course's Model
+Deployment Submission Guidelines.
+
+## 1. What is deployed, and where [§1, §2]
+
+**Cloud deployment on Google Cloud Platform** (project `vigil-md-1792696816`, region
+`us-central1`). No edge deployment.
+
+| Model | What it does | How it is deployed | Service |
+|---|---|---|---|
+| **Query router** (chatbot) | Reads a visitor's question and picks the fixed queries to run, or refuses medical advice | Online: inside the website's API container | **Cloud Run** service `vigil-md` |
+| **Matching model** | Links MAUDE adverse-event reports to GUDID devices when the UDI is missing | Batch: scores every MAUDE row of PROD, results in BigQuery | **Airflow** DAGs (Docker Compose), model from Artifact Registry |
+
+```
+GitHub (main) ── GitHub Actions ──► train + gate ──► Artifact Registry (models, images)
+                                                         │                    │
+                                              Cloud Run vigil-md     Airflow sync_bundle
+                                            (website, API, router)   (matching on PROD)
+                                                         │                    │
+                                     Cloud Logging ──► BigQuery ◄──── results, checks
+                                               monitoring ──► retraining triggers
+```
+
+## 2. Architecture [§3.1]
+
+### 2.1 Chatbot router on Cloud Run
+
+| Setting | Value |
+|---|---|
+| Service | `vigil-md`, **public** since 29 Nov 2026 (`allUsers` holds `roles/run.invoker`): https://vigil-md-292904548224.us-central1.run.app |
+| Container | one image: FastAPI API, the website (React build) and the router; `Model-Development/chatbot/Dockerfile` |
+| Resources | 1 vCPU, 2 GiB, 0 to 2 instances, 20 requests per instance, 60 s timeout, startup CPU boost |
+| Runtime account | `vigil-md-chatbot@…`: runs BigQuery jobs, reads `vigil_md_prod` only |
+| Limits per visitor | 0.25 GB of BigQuery per question; questions and device pages 30 a minute, files 3, all-records downloads 1, searches 60 |
+| Router | MiniLM + TF-IDF, served with ONNX Runtime (no torch in the image); version in `/api/health` (`model_version`, e.g. `55c5e4e448f5-6dd2578`: rules fingerprint and the commit that published it) |
+
+Details: [chatbot README, "Deployment (Cloud Run)"](../Model-Development/chatbot/README.md#deployment-cloud-run)
+and [`deployment/README.md`](../Model-Development/chatbot/deployment/README.md) (public access,
+quota, budget, rollback).
+
+### 2.2 Matching model in Airflow
+
+- The DAGs `vigil_md_matching` (daily, after each load) and `vigil_md_matching_check` (weekly)
+  run in the Airflow stack of `docker-compose.yaml`.
+- Their first task, `sync_bundle`, takes the newest published model (when newer versions decide
+  exactly like the one in use, it keeps the one in use), checks every file's SHA-256 against its
+  manifest, and e-mails when a new model is taken into use.
+- The Airflow Variable `vigil_md_matching_bundle` pins a bundle folder for all runs (rollback).
+
+Details: [matching runbook](../Data-Pipeline/docs/MATCHING_RUNBOOK.md) (sections 3 to 8b).
+
+### 2.3 Model registry and versions
+
+Artifact Registry repository `vigil-md-models` (generic):
+
+| Package | Version name | Holds |
+|---|---|---|
+| `chatbot-query-router` | `<rules fingerprint>-<commit>`, e.g. `55c5e4e448f5-6dd2578` | `model.joblib`, `meta.json`, `model.onnx`, `tokenizer.json`, `manifest.json` |
+| `matching-same-device` | `vMAJOR.MINOR.PATCH`, e.g. `v1.1.3` | `model.json`, `tfidf.pkl`, `meta.json`, `manifest.json`, `README.txt` |
+
+Every version stays, so a rollback deploys an older one. A matching model that decides like the
+newest one is not published again. The router is published once for each commit that changes the
+chatbot or the website: a retrain of the same recipe gives the same model under a new version name
+(the publish step accepts it only if its test numbers equal `champion_metrics.json`). Website
+images go to the Docker repository `vigil-md`, tagged by commit.
+
+## 3. Deployment automation [§3.2, §6.1]
+
+### 3.1 Chatbot: `chatbot-publish.yml`
+
+On every push to `main` that changes the chatbot or the website:
+
+1. Unit tests; retrain the router from the commit (`query_router/recipe.json`).
+2. **Gate**: compare with the champion's numbers in git (`query_router/champion_metrics.json`);
+   worse safety or accuracy stops the run.
+3. ONNX check: the served encoder must decide like the trained one.
+4. **Publish** the approved router to Artifact Registry (skipped if that version exists).
+5. **Pull the latest model from the registry** (`publish.py --download`, checksums verified),
+   rebuild the search index when needed, build and push the image.
+6. **Deploy** a new revision with no traffic, run `api/deploy_check.py` on it (health, router
+   version, index, a search), then move all traffic to it. A failed check leaves the previous
+   revision serving. A file `Model-Development/chatbot/deployment/HOLD` keeps traffic where it
+   is (a rollback that survives the next merge; [`DEPLOY_HOLD.md`](../Model-Development/chatbot/deployment/DEPLOY_HOLD.md)).
+
+### 3.2 Matching: `model-training.yml`
+
+On a push to `main` that changes the matching code, or when a retraining trigger starts it:
+
+1. Offline tests and a smoke training on synthetic data (also on pull requests that change the
+   matching code).
+2. Train on BigQuery data (logistic regression and XGBoost, logged to MLflow), score on the
+   hand labels.
+3. **Gate** (`ci/gate.py`): metric floors, no worse than the champion, bias gaps.
+4. **Publish** to Artifact Registry only if the gate passed and a training input changed
+   (`ci/training_changed.py`) or a trigger asked for it; the real package only from `main`.
+5. Result e-mail (published, champion kept, no change, failed).
+
+Airflow's `sync_bundle` then takes the new version on the next run (section 2.2), which is the
+matching model's redeploy.
+
+### 3.3 Deployment status and logs
+
+- Each workflow run writes a summary (published version, gate checks, deployed revision) on its
+  GitHub run page, and keeps the MLflow record as an artifact.
+- Cloud Run logs each revision's start-up (`startup` event with the warm-up times) and every
+  request; `/api/health` reports the router version, dataset and index date.
+
+## 4. Connection to the repository (CI/CD) [§3.3, §6.2, §8.4]
+
+| Workflow | Trigger | What it does | Deploys |
+|---|---|---|---|
+| [`tests.yml`](../.github/workflows/tests.yml) | every pull request; push to `main` | data pipeline, chatbot and website tests; router retrain and regression gate; ONNX check | nothing |
+| [`chatbot-publish.yml`](../.github/workflows/chatbot-publish.yml) | push to `main` (chatbot, website); by hand | section 3.1 | router + website to Cloud Run |
+| [`model-training.yml`](../.github/workflows/model-training.yml) | push to `main` (matching); pull request (tests only); by hand or by a trigger | section 3.2 | matching model to Artifact Registry |
+| [`router-monitoring.yml`](../.github/workflows/router-monitoring.yml) | daily 07:30 UTC | router drift check (section 6.1) | nothing |
+| [`matching-monitoring.yml`](../.github/workflows/matching-monitoring.yml) | Mondays 08:00 UTC | matching data-drift check; starts retraining on drift (section 7) | through `model-training` |
+
+**No stored keys.** GitHub signs in to Google Cloud through Workload Identity Federation (pool
+`github`, provider `vigil-md-repo`, accepting only the repository `NainicaD/Vigil-MD`). Each job
+acts as its own service account with only the permissions it needs:
+
+| Service account | Used by | Can |
+|---|---|---|
+| `vigil-md-ci-publisher` | `chatbot-publish` (publish) | write to `vigil-md-models` |
+| `github-ci-deployer` | `chatbot-publish` (deploy) | push images to `vigil-md`, deploy and call `vigil-md`, read `vigil_md_prod` |
+| `github-ci-trainer` | `model-training` | run BigQuery jobs, read the label data, publish matching versions |
+| `vigil-md-monitor` | `router-monitoring` | read `vigil_md_monitoring`, run queries |
+| `vigil-md-chatbot` | Cloud Run at run time | run BigQuery jobs, read `vigil_md_prod` |
+
+## 5. Replication from a fresh environment [§3.4, §7, §8.2]
+
+### 5.1 Prerequisites
+
+- A Google account with access to the project (Owner for the one-time setup; Editor or the
+  roles above to deploy).
+- `gcloud` (Google Cloud CLI), Docker Desktop, Git, Python 3.12, Node 22 (only to build the
+  website outside Docker).
+- `gcloud auth login` and `gcloud auth application-default login`.
+
+### 5.2 One-time Google Cloud setup (already done for this project)
+
+For this project nothing needs to be run. To deploy in another project, replace the project id and
+number, then run these as an Owner. The commands for the accounts below were reconstructed on
+2026-11-30 from this project's current settings (read with `gcloud ... describe` and
+`get-iam-policy`); the deploy and training accounts have their own documented setup.
+
+```bash
+P=vigil-md-1792696816; N=292904548224; REPO=NainicaD/Vigil-MD; R=us-central1
+gcloud services enable run.googleapis.com artifactregistry.googleapis.com bigquery.googleapis.com \
+  iamcredentials.googleapis.com sts.googleapis.com logging.googleapis.com monitoring.googleapis.com --project $P
+
+# registries: website images, and the models
+gcloud artifacts repositories create vigil-md --repository-format=docker --location $R --project $P
+gcloud artifacts repositories create vigil-md-models --repository-format=generic --location $R --project $P
+
+# GitHub sign-in without keys: pool "github", provider "vigil-md-repo", this repository only
+gcloud iam workload-identity-pools create github --location global --project $P
+gcloud iam workload-identity-pools providers create-oidc vigil-md-repo --workload-identity-pool github \
+  --location global --project $P --issuer-uri https://token.actions.githubusercontent.com \
+  --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref" \
+  --attribute-condition "assertion.repository=='$REPO'"
+GH="principalSet://iam.googleapis.com/projects/$N/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+
+# runtime account of the service: run queries, read vigil_md_prod
+gcloud iam service-accounts create vigil-md-chatbot --project $P
+gcloud projects add-iam-policy-binding $P --member serviceAccount:vigil-md-chatbot@$P.iam.gserviceaccount.com \
+  --role roles/bigquery.jobUser --condition=None
+bq query --use_legacy_sql=false "GRANT \`roles/bigquery.dataViewer\` ON SCHEMA \`$P.vigil_md_prod\` TO \"serviceAccount:vigil-md-chatbot@$P.iam.gserviceaccount.com\""
+
+# publish account (chatbot-publish): write models only
+gcloud iam service-accounts create vigil-md-ci-publisher --project $P
+gcloud artifacts repositories add-iam-policy-binding vigil-md-models --location $R --project $P \
+  --member serviceAccount:vigil-md-ci-publisher@$P.iam.gserviceaccount.com --role roles/artifactregistry.writer
+gcloud iam service-accounts add-iam-policy-binding vigil-md-ci-publisher@$P.iam.gserviceaccount.com --project $P \
+  --role roles/iam.workloadIdentityUser --member "$GH"
+
+# monitoring account (router-monitoring): run queries, read vigil_md_monitoring
+gcloud iam service-accounts create vigil-md-monitor --project $P
+gcloud projects add-iam-policy-binding $P --member serviceAccount:vigil-md-monitor@$P.iam.gserviceaccount.com \
+  --role roles/bigquery.jobUser --condition=None
+gcloud iam service-accounts add-iam-policy-binding vigil-md-monitor@$P.iam.gserviceaccount.com --project $P \
+  --role roles/iam.workloadIdentityUser --member "$GH"
+
+# router events from Cloud Run into BigQuery (dataset vigil_md_monitoring, partitioned tables)
+bq mk --dataset --location US $P:vigil_md_monitoring
+gcloud logging sinks create vigil-md-monitoring-events bigquery.googleapis.com/projects/$P/datasets/vigil_md_monitoring \
+  --project $P --use-partitioned-tables \
+  --log-filter 'resource.type="cloud_run_revision" AND resource.labels.service_name="vigil-md" AND jsonPayload.event=("router_decision" OR "startup")'
+```
+
+Then give the sink's writer account (printed by the last command) WRITER on `vigil_md_monitoring`,
+and `vigil-md-monitor` READER on it (console: dataset → Sharing → Permissions, or `bq update`).
+The deploy account `github-ci-deployer`: chatbot README,
+["Deployment (Cloud Run)"](../Model-Development/chatbot/README.md#deployment-cloud-run), "Automatic deploy".
+The training account `github-ci-trainer`:
+[matching CI setup](../Model-Development/matching/docs/CI_CD.md#3-one-time-gcp-setup-done-2026-11-13).
+Public access, the BigQuery quota, a budget and the uptime check:
+[`deployment/public_access.sh`](../Model-Development/chatbot/deployment/README.md).
+
+### 5.3 GitHub repository settings
+
+Settings → Secrets and variables → Actions (names only; values are not stored here):
+
+- **Variables:** `GCP_WIF_PROVIDER`, `GCP_PUBLISH_SA`, `GCP_DEPLOY_SA`, `GCP_MONITOR_SA`,
+  `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `GCP_PROJECT_ID`.
+- **Secrets** (result e-mails): `SMTP_USER`, `SMTP_PASSWORD` (a Gmail app password),
+  `ALERT_EMAIL_TO`.
+
+A workflow whose variables are missing says so on its run page and skips the steps that need
+them.
+
+### 5.4 Deploy
+
+- **Automatic:** merge a pull request into `main`. `chatbot-publish` and, for matching changes,
+  `model-training` run on their own (section 4).
+- **By hand** (the same steps): build, push and `gcloud run deploy` as in the chatbot README,
+  ["Deployment (Cloud Run)"](../Model-Development/chatbot/README.md#deployment-cloud-run).
+  Do not add `--no-allow-unauthenticated` (or `--allow-unauthenticated`) to a deploy of the
+  existing service: those flags change who may call it. Without them a deploy leaves access as
+  it is.
+
+### 5.5 The Airflow stack for matching
+
+From the repository root: copy `.env.example` to `.env` and fill it in, `docker compose up -d`,
+create the pools, unpause the DAGs. Step by step:
+[matching runbook](../Data-Pipeline/docs/MATCHING_RUNBOOK.md), sections 1 to 5.
+
+### 5.6 Verify
+
+```bash
+U=$(gcloud run services describe vigil-md --region us-central1 --project vigil-md-1792696816 --format='value(status.url)')
+curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" $U/api/health
+```
+
+Expected: `"status":"ok"`, `"dataset":"vigil_md_prod"` and the router version just published
+(`model_version`). The service is public, so `curl $U/api/health` works without the token too.
+Then open the site (https://vigil-md-292904548224.us-central1.run.app): a search, a device page,
+a question to the assistant and one download. For matching: the `sync_bundle` log of the next DAG
+run names the bundle in use.
+
+### 5.7 Roll back
+
+- **Chatbot:** move traffic to an earlier revision
+  (`gcloud run services update-traffic vigil-md --to-revisions <revision>=100 …`), and commit
+  `Model-Development/chatbot/deployment/HOLD` so the next merge does not undo it.
+- **Matching:** set the Airflow Variable `vigil_md_matching_bundle` to the earlier bundle's folder
+  (runbook section 3); delete it to follow the newest model again.
+
+## 6. Monitoring [§5.1, §5.2, §6.5, §8.5]
+
+### 6.1 Router
+
+- Each answer writes one event with numbers and labels only, never the question text
+  (`api/events.py`). The log sink copies them to BigQuery.
+- `router-monitoring.yml` compares the last 7 days with the router's baseline
+  (`monitoring/baseline.json`): label mix, refusal and unclear shares, top-score and
+  unknown-word distributions (PSI). Limits in `monitoring/thresholds.json`: PSI 0.1 warns,
+  0.25 is drift; shares 0.10 to 0.15; at least 200 events.
+
+### 6.2 Matching
+
+- **Model decay:** the weekly check measures precision against the UDI links that exist
+  (slices by manufacturer, product code, event type), with Kibana dashboards and alert rules.
+- **Data shift:** `matching-monitoring.yml` compares new MAUDE rows with the training-time
+  baseline (`monitor/thresholds.json`: rates 0.03 warn / 0.05 drift; PSI 0.1 / 0.25; at least
+  5,000 rows), and Airflow checks the score distribution (PSI).
+
+### 6.3 Service
+
+- Cloud Run metrics (requests, latency, instances, CPU, memory) in Cloud Monitoring.
+- Uptime check "vigil-md health" on `/api/health` every 5 minutes, with the alert policy
+  "vigil-md uptime check failing" (e-mail channel "Vigil MD alerts").
+- BigQuery: the project's daily query quota (`deployment/public_access.sh quota`). No budget alert
+  yet: the Cloud Billing Budget API is not enabled (`public_access.sh budget` needs it).
+
+## 7. Retraining [§5.3, §5.4, §8.6]
+
+| Model | Threshold | What happens |
+|---|---|---|
+| Matching | precision below 0.90, or score drift (PSI) above 0.2 (Airflow) | the DAG starts `model-training` with `publish=true`; at most one run per 7 days |
+| Matching | data drift (`matching-monitoring.yml`) | starts `model-training` with fresh features and `publish=true` |
+| Router | drift (`router-monitoring.yml`) | the run fails and opens one issue "Router drift detected" with the report and a retraining checklist |
+
+A started matching run pulls the current data, retrains, validates on the hand labels and the
+gate, and publishes only a model that passes; otherwise the champion stays. Airflow then takes a
+published model into use. The router is retrained by a person on purpose: its training data are
+generated questions and its test set is hand-written, so new traffic needs review before it
+becomes training data.
+
+## 8. Notifications [§5.5]
+
+| When | Who is told, how |
+|---|---|
+| Matching retraining started | e-mail from Airflow (`VIGIL_ALERT_EMAIL_TO`); a run skipped by the cooldown is logged to ELK only |
+| Matching training result (published, champion kept, no change, failed) | e-mail from `model-training` (`ci/notify.py`) |
+| A new matching model taken into use, or the registry unreachable (the bundle in use is kept) | e-mail from `sync_bundle` |
+| Router drift | GitHub issue and the failed-run e-mail |
+| A failed task or workflow run | Airflow failure e-mail; GitHub e-mails the person who pushed |
+| The site's health check fails | Cloud Monitoring alert e-mail |
+
+## 9. Environment configuration [§6.4]
+
+| File | For |
+|---|---|
+| [`docker-compose.yaml`](../docker-compose.yaml) | the Airflow stack (Postgres, Redis, scheduler, worker, …) |
+| [`docker-compose.elk.yml`](../docker-compose.elk.yml) | ELK (Elasticsearch, Logstash, Kibana, Filebeat, Metricbeat) |
+| [`.env.example`](../.env.example) | settings and alert e-mail for the Airflow stack (copy to `.env`, never commit it) |
+| [`Model-Development/chatbot/Dockerfile`](../Model-Development/chatbot/Dockerfile), [`.dockerignore`](../.dockerignore) | the website and API image |
+| `Model-Development/chatbot/requirements-serve.txt`, `requirements.txt`, `requirements-tf.txt` | the image, CI and router training (pinned versions) |
+| [`Model-Development/chatbot/deployment/.env.example`](../Model-Development/chatbot/deployment/.env.example) | settings for `public_access.sh` |
+
+## 10. Load testing
+
+[`Load-Testing/`](Load-Testing/README.md): a Locust test of the website and API, run on
+30 Nov 2026 on a temporary copy of the service. About 60 visitors at once were carried (CPU on
+2 instances is the limit); the largest Excel file takes 18 s alone and up to 53 s with 3 at once;
+cold start plus that file 43.6 s. It found a bug, since fixed: all API threads shared one
+connection to the search index.
+
+## 11. Costs and limits
+
+- Cloud Run scales to zero, so idle time costs nothing; the first visitor after a quiet period
+  waits for a cold start (warm-up about 16 to 20 s on 30 Nov). The uptime check calls the service
+  every 5 minutes, which often keeps an instance warm. `--min-instances 1` removes the cold start
+  for about $0.65 a day.
+- BigQuery: 0.25 GB per question, a daily project quota, and the 2-instance maximum bound what
+  visitors can spend. A matching retrain reads about 0.6 GB; re-scoring PROD with a new
+  matching model up to about 18 GB.
+
+## 12. Known limitations
+
+- The matching retraining loop has not run end to end live. Training, the gate and publishing ran
+  in CI on the push of 30 Nov (v1.1.3 published); the Airflow trigger, its cooldown and e-mails,
+  the drift trigger of `matching-monitoring.yml` and `sync_bundle` taking a new version are covered
+  by tests but have not yet run live.
+- `matching-monitoring.yml` has no 7-day cooldown yet (the Airflow trigger has one).
+- The router is not retrained automatically (section 7).
+- `router-monitoring.yml` checks only when the repository variable `GCP_MONITOR_SA` is set;
+  without it the daily run passes and says so on its run page.
+- The deployment has not yet been replicated on a fresh machine (the guidelines' video, §7).
+- No budget alert (section 6.3); visitors' spending is bounded by the per-question cap, the rate
+  limits, 2 instances and the daily quota.

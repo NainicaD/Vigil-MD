@@ -62,10 +62,10 @@ Python 3.11 or newer. Keep the environment and the results outside the repositor
 ```powershell
 py -3.12 -m venv $env:USERPROFILE\venv-locust
 & $env:USERPROFILE\venv-locust\Scripts\Activate.ps1
-pip install -r D:\Vigil-MD\Load-Testing\requirements.txt
+pip install -r D:\Vigil-MD\Deployment\Load-Testing\requirements.txt
 New-Item -ItemType Directory -Force D:\Vigil-MD-load-results | Out-Null
 $R = "D:\Vigil-MD-load-results"
-cd D:\Vigil-MD\Load-Testing
+cd D:\Vigil-MD\Deployment\Load-Testing
 ```
 
 ## 1. Local checks (before the cloud runs)
