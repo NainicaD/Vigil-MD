@@ -6,6 +6,7 @@ import type { ChatHistoryItem, HistoryResponse, SearchHistoryItem, ViewHistoryIt
 import { useAuth } from "../auth/authStore";
 import { ACCOUNT_DELETED, HISTORY_DELETED, HISTORY_PRIVACY } from "../auth/privacy";
 import { useChat } from "../chat/chatStore";
+import { forgetRecentSearches } from "../hooks/useRecentSearches";
 import { BotReply } from "../components/chat/BotReply";
 import { KIND_LABEL } from "../lib/format";
 import { paths, type ReturnState } from "../routes";
@@ -124,6 +125,7 @@ function DeleteControls({ onHistoryDeleted, onAccountDeleted }: { onHistoryDelet
     setMessage(null);
     try {
       await api.deleteHistory();
+      forgetRecentSearches();
       setConfirming(false);
       setMessage(HISTORY_DELETED);
       onHistoryDeleted();
@@ -144,6 +146,7 @@ function DeleteControls({ onHistoryDeleted, onAccountDeleted }: { onHistoryDelet
     setAccountError(null);
     try {
       await deleteAccount(password);
+      forgetRecentSearches();
       onAccountDeleted();
     } catch (error) {
       setAccountError(failureMessage(error));

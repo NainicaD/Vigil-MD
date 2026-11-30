@@ -8,6 +8,7 @@ import { AuthProvider } from "../auth/AuthProvider";
 import { ChatProvider } from "../chat/ChatProvider";
 import { Layout } from "../components/Layout";
 import answered from "../mocks/answers/answered.json";
+import { forgetRecentSearches } from "../hooks/useRecentSearches";
 import { ACCOUNT_DELETED, HISTORY_DELETED, HISTORY_PRIVACY } from "../auth/privacy";
 import { HISTORY_LOGIN_MESSAGE, HistoryPage } from "./HistoryPage";
 import { LoginPage } from "./LoginPage";
@@ -82,6 +83,7 @@ async function logIn() {
 }
 
 beforeEach(() => {
+  forgetRecentSearches();
   login.mockReset().mockResolvedValue({ access_token: "t", token_type: "bearer" });
   me.mockReset().mockResolvedValue({ username: "emma", full_name: "Emma W" });
   history.mockReset().mockResolvedValue(DATA);
@@ -142,7 +144,8 @@ describe("HistoryPage", () => {
   });
 
   it("shows the API's message and can try again", async () => {
-    history.mockRejectedValueOnce(new ApiMessageError(503, "error", "Your history can't be loaded right now."));
+    // first the search box's recent searches (after logging in on "/"), then the History page
+    history.mockResolvedValueOnce(DATA).mockRejectedValueOnce(new ApiMessageError(503, "error", "Your history can't be loaded right now."));
     renderAt("/");
     await logIn();
     await userEvent.click(screen.getByRole("link", { name: /^history$/i }));
@@ -215,7 +218,8 @@ describe("HistoryPage: privacy and deleting", () => {
     expect(deleteHistory).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(HISTORY_DELETED)).toBeInTheDocument();
     expect(await screen.findByText(/No questions yet/)).toBeInTheDocument();
-    expect(history).toHaveBeenCalledTimes(2);
+    // the History page's own calls (the search box's recent searches ask with limit 10)
+    expect(history.mock.calls.filter((c) => c[0]?.limit !== 10)).toHaveLength(2);
   });
 
   it("deleting the account needs the password, shows a wrong one, then logs out", async () => {
