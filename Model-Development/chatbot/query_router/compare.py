@@ -105,13 +105,15 @@ def save_candidate(kind: str, params: dict, pipe, scores: dict, thresholds: dict
 
 def _save_embedding_candidate(pipe, meta: dict, out_dir: pathlib.Path, scores: dict,
                               params: dict, mlflow=None) -> None:
-    """model.joblib (settings and the regression) + encoder/ (the MiniLM weights). Logged to
+    """model.joblib (settings and the regression) + encoder/ (the MiniLM weights, plus model.onnx
+    for serving without torch: embed.export_onnx). Logged to
     MLflow as files, not registered: the registry's safe format cannot hold the encoder step,
     and a candidate is only registered once it passes the gate."""
-    from query_router.embed import SentenceEmbedder  # pylint: disable=import-outside-toplevel
+    from query_router.embed import SentenceEmbedder, export_onnx  # pylint: disable=import-outside-toplevel
     from query_router.predict import _steps  # pylint: disable=import-outside-toplevel
+    meta["encoder_format"] = "onnx"
     train.save(pipe, meta, out_dir)
-    next(s for s in _steps(pipe) if isinstance(s, SentenceEmbedder)).save_encoder(out_dir)
+    export_onnx(next(s for s in _steps(pipe) if isinstance(s, SentenceEmbedder)).save_encoder(out_dir))
     if mlflow:
         with mlflow.start_run(run_name=f"{meta['model']}-best", nested=True) as run:
             mlflow.log_params({**params, "selected_on": "val", "encoder": meta["encoder"]})

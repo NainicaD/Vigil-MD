@@ -284,6 +284,10 @@ def test_serving_versions_match_training_versions():
     train, serve = pins(CHATBOT / "requirements.txt"), pins(CHATBOT / "requirements-serve.txt")
     for lib in ("scikit-learn", "google-cloud-bigquery", "fastapi", "uvicorn"):
         assert serve[lib] == train[lib], lib
+    # Router B is exported to ONNX where it is trained (requirements-tf.txt) and run by the image
+    tf = pins(CHATBOT / "requirements-tf.txt")
+    for lib in ("onnxruntime", "tokenizers"):
+        assert serve[lib] == tf[lib], lib
 
 
 # ── monitoring events (api/events.py) ────────────────────────────────────────

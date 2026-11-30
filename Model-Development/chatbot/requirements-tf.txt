@@ -4,3 +4,8 @@
 torch==2.15.0
 transformers==5.24.0
 sentence-transformers==6.3.0
+# Export of the MiniLM encoder to ONNX (embed.export_onnx), for serving without torch
+onnx==1.23.2
+onnxscript==0.7.2
+onnxruntime==1.32.0
+tokenizers==0.23.3
