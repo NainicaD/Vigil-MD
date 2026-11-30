@@ -151,6 +151,29 @@ gcloud monitoring uptime delete CHECK_ID --project vigil-md-1792696816
 gcloud alpha monitoring policies delete POLICY_ID --project vigil-md-1792696816
 ```
 
+## Cloud Trace storage
+
+Trace data needs a `_Trace` observability bucket. Google normally creates one the first time trace
+data arrives — but **not for Cloud Run, App Engine or Cloud Run functions**, which are documented
+exceptions. So this project needed it created by hand, once:
+
+```bash
+gcloud services enable observability.googleapis.com --project vigil-md-1792696816
+gcloud observability buckets create _Trace --location=us-central1 --project vigil-md-1792696816
+```
+
+`--location=global` is rejected outright: *"Observability buckets may not be created in the global
+location."* Use the service's region.
+
+**Where to actually look at traces: Logs Explorer, not the Cloud Trace pages.** Cloud Run assigns a
+trace id to every request and writes it to the request log, so you can follow a request there. The
+Cloud Trace span pages stay empty for this service — Cloud Run emits no spans without
+instrumentation in the app, and we deliberately did not add OpenTelemetry, because its gRPC
+exporter pulls `grpcio` into an image that is already 712 MB with a 25-40 second cold start.
+
+This is live project state, not code. Nothing in this repo creates it, and a rebuilt project will
+need these two commands again.
+
 ## Rolling back a bad deploy safely
 
 **A traffic rollback on its own does not survive.** `chatbot-publish.yml` promotes every successful
