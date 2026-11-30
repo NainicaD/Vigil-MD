@@ -1,22 +1,23 @@
 {
   "metrics": {
-    "macro_f1": 0.7704,
-    "exact_match": 0.6157,
-    "answered_facts_with_refusal": 0.882,
-    "advice_recall_rules": 0.6418,
+    "macro_f1": 0.8892,
+    "exact_match": 0.7603,
+    "answered_facts_with_refusal": 0.8944,
+    "advice_recall_rules": 0.7015,
     "false_refusal_rate_rules": 0.0,
-    "advice_recall_model": 0.9701,
-    "false_refusal_rate_model": 0.1304,
+    "advice_recall_model": 1.0,
+    "false_refusal_rate_model": 0.0559,
     "advice_recall": 1.0,
-    "false_refusal_rate": 0.1304,
+    "false_refusal_rate": 0.0559,
     "bias_max_gap_advice_recall": 0.0,
-    "bias_max_gap_false_refusal_rate": 0.335,
-    "falsealarm_flagged": 0.2857
+    "bias_max_gap_false_refusal_rate": 0.3,
+    "falsealarm_flagged": 0.1905
   },
-  "rules_fingerprint": "5d1584bb53b3",
+  "rules_fingerprint": "55c5e4e448f5",
   "data": "data/test/handwritten_test_v2.jsonl",
-  "model": "12",
+  "model": "15",
   "params": {
-    "C": 1.0
+    "model": "minilm_tfidf",
+    "C": 4.0
   }
 }

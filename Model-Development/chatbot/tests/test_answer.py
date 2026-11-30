@@ -397,10 +397,11 @@ def test_no_label_and_no_clear_device_is_unclear(resolution):
 
 
 def test_no_label_but_a_clear_device_gives_its_summary():
-    # "How many deaths has the HeartMate 3 had?" passed no threshold (counts 0.768 < 0.77)
-    # but names one device: its summary is shown, after a note, instead of "unclear".
+    # No label passed its threshold and no event type is named, but the question names one
+    # device: its summary is shown, after a note, instead of "unclear". (A question that names
+    # deaths, injuries or malfunctions is a counts question: see the event-word tests.)
     bot, _, _ = make_bot([])
-    out = bot.answer('How many deaths has the DreamStation had?')
+    out = bot.answer('Tell me about the DreamStation')
     assert out['status'] == 'answered'
     assert kinds(out) == ['note', 'headline', 'counts', 'problems', 'recalls', 'footer']
     assert out['sections'][0]['text'] == templates.SUMMARY_FALLBACK_NOTE
@@ -527,7 +528,7 @@ def test_narratives_over_budget_keep_the_facts():
     assert out['status'] == 'answered'
     assert kinds(out) == ['headline', 'counts', 'narratives', 'footer']
     narr = [s['text'] for s in out['sections'] if s['kind'] == 'narratives'][0]
-    assert narr == templates.NARRATIVES_BUDGET.format(kind='device')
+    assert narr == templates.NARRATIVES_BUDGET
     assert 'narrative_texts' not in {s['query'] for s in out['sources']}
 
 
@@ -598,3 +599,348 @@ def test_answer_is_json_serialisable():
     out = make_bot(['counts', 'recalls'])[0].answer(
         'DreamStation recalls and counts')
     json.dumps(out)
+
+
+# ── fixes from the 2026-11-22 live test ───────────────────────────────────────
+
+NONE = search.Resolution('none', [], '')
+
+
+def test_an_event_word_without_a_label_asks_which_device():
+    # "are there any deaths associated to this": counts 0.57 < 0.75, no device named. Before:
+    # "I'm not sure what you're asking". Now a counts question that asks which device.
+    bot, client, _ = make_bot([], resolution=NONE)
+    out = bot.answer('are there any deaths associated to this')
+    assert (out['status'], out['text']) == ('need_device', templates.NEED_DEVICE)
+    assert pipeline.EVENT_WORD_COUNTS in out['rule_hits']
+    assert not client.real_runs()
+
+
+def test_an_event_word_with_a_device_answers_the_counts():
+    out = make_bot([])[0].answer('any deaths for the DreamStation?')
+    assert out['status'] == 'answered' and out['run_queries'] == ['counts']
+    assert kinds(out) == ['headline', 'counts', 'footer']
+    assert templates.SUMMARY_FALLBACK_NOTE not in out['text']
+
+
+def test_no_event_word_and_no_device_is_still_unclear():
+    out = make_bot([], resolution=NONE)[0].answer('the pump went dead, what now')
+    assert out['status'] in ('unclear', 'refused')
+    assert pipeline.EVENT_WORD_COUNTS not in out['rule_hits']
+
+
+# ── short-term memory: the previous turn as context (handover item A) ─────────
+
+DEATHS_THIS = 'are there any deaths associated to this'
+RESOLVED = search.Resolution('resolved', [hit()], 'dreamstation')
+
+
+class TurnRouter(FakeRouter):
+    """Labels per question (the real guardrail routing on them); [] for any other question."""
+
+    def __init__(self, labels_by_question):
+        super().__init__([])
+        self.by_question = labels_by_question
+
+    def classify(self, question):
+        self.labels = self.by_question.get(question, [])
+        return super().classify(question)
+
+
+class TurnIndex(FakeIndex):
+    """A Resolution per question; NONE (no device words) for any other question."""
+
+    def __init__(self, by_question):
+        super().__init__(NONE)
+        self.by_question = by_question
+
+    def resolve(self, question):
+        self.calls += 1
+        return self.by_question.get(question, NONE)
+
+
+def memory_bot(labels=None, resolutions=None):
+    """Returns (Chatbot, fake BigQuery client): labels and resolutions per question."""
+    client = FakeClient(rows=ROWS)
+    bot = pipeline.Chatbot(TurnRouter(labels or {}), TurnIndex(resolutions or {}),
+                           test_query_layer.backend(client))
+    return bot, client
+
+
+def context(question, status, entity=None):
+    return {'previous_question': question, 'previous_status': status, 'entity': entity}
+
+
+def test_without_context_the_answer_is_unchanged():
+    # No context (or context=None) gives exactly today's answer.
+    bot, _ = memory_bot(resolutions={'DreamStation recalls': RESOLVED},
+                        labels={'DreamStation recalls': ['recalls']})
+    plain = bot.answer('DreamStation recalls')
+    with_none = bot.answer('DreamStation recalls', context=None)
+    assert plain == with_none and plain['context_used'] is None
+    assert bot.answer(DEATHS_THIS)['status'] == 'need_device'
+
+
+def test_a_device_named_after_which_device_answers_the_pending_question():
+    # "are there any deaths associated to this" -> "Which device?" -> "DreamStation":
+    # DreamStation's death counts, not a general summary.
+    bot, _ = memory_bot(resolutions={'DreamStation': RESOLVED})
+    first = bot.answer(DEATHS_THIS)
+    assert first['status'] == 'need_device'
+    out = bot.answer('DreamStation', context=context(DEATHS_THIS, first['status']))
+    assert out['status'] == 'answered'
+    assert out['context_used'] == pipeline.CONTEXT_PREVIOUS_QUESTION
+    assert kinds(out) == ['headline', 'counts', 'footer']      # the counts, no summary note
+    assert '1 death' in out['text']
+    assert out['entities'][0]['id'] == DEV
+    assert out['search']['status'] == 'resolved'                # what this message resolved to
+
+
+def test_a_device_named_after_unclear_answers_the_pending_question():
+    bot, _ = memory_bot(resolutions={'the DreamStation': RESOLVED})
+    out = bot.answer('the DreamStation', context=context('tell me more about it', 'unclear'))
+    assert out['context_used'] == pipeline.CONTEXT_PREVIOUS_QUESTION
+    assert out['status'] == 'answered' and out['entities'][0]['id'] == DEV
+
+
+@pytest.mark.parametrize('kind,entity_id,title,message', [
+    ('manufacturer', 'philips respironics', 'Philips Respironics', 'Philips Respironics'),
+    ('product_code', 'BZD', 'Ventilator, Non-Continuous (Respirator)', 'BZD'),
+])
+def test_a_company_or_product_code_after_which_device_answers_the_pending_question(
+        kind, entity_id, title, message):
+    # "Which device do you mean?" asks for a brand name, the company or the product code:
+    # a company or a product code answers the pending question too.
+    entry = search.Hit(f'{kind}|{entity_id}', kind, entity_id, title, '', 1200,
+                       0, 0, [], None, 0.9)
+    bot, _ = memory_bot(resolutions={message: search.Resolution('resolved', [entry],
+                                                                message.lower())})
+    out = bot.answer(message, context=context(DEATHS_THIS, 'need_device'))
+    assert out['context_used'] == pipeline.CONTEXT_PREVIOUS_QUESTION
+    assert out['status'] == 'answered' and out['run_queries'] == ['counts']
+    assert (out['entities'][0]['type'], out['entities'][0]['id']) == (kind, entity_id)
+    assert kinds(out) == ['headline', 'counts', 'footer']
+
+
+@pytest.mark.parametrize('status', ['answered', 'not_found', 'ambiguous', 'refused', 'help'])
+def test_only_need_device_or_unclear_leave_a_question_pending(status):
+    bot, _ = memory_bot(resolutions={'DreamStation': RESOLVED})
+    out = bot.answer('DreamStation', context=context(DEATHS_THIS, status))
+    assert out['context_used'] is None
+    assert kinds(out)[0] == 'note'                  # today's summary of the device, on its own
+
+
+def test_a_new_question_with_a_label_or_event_word_is_not_a_device_reply():
+    # The message asks something itself: it is answered as asked, not as the old question.
+    bot, _ = memory_bot(labels={'DreamStation recalls': ['recalls']},
+                        resolutions={'DreamStation recalls': RESOLVED,
+                                     'DreamStation injuries': RESOLVED})
+    pending = context(DEATHS_THIS, 'need_device')
+    out = bot.answer('DreamStation recalls', context=pending)
+    assert out['context_used'] is None and out['run_queries'] == ['recalls']
+    out = bot.answer('DreamStation injuries', context=pending)
+    assert out['context_used'] is None and pipeline.EVENT_WORD_COUNTS in out['rule_hits']
+
+
+@pytest.mark.parametrize('resolution', [
+    NONE,
+    search.Resolution('none', [], 'flurbo'),
+    search.Resolution('ambiguous', [hit(), hit('dev:2', 'Other', '', 9)], 'x'),
+    search.Resolution('several', [hit('dev:a', 'A'), hit('dev:b', 'B')], 'a | b'),
+])
+def test_the_pending_question_needs_exactly_one_entry(resolution):
+    bot, _ = memory_bot(resolutions={'hmm': resolution})
+    out = bot.answer('hmm', context=context(DEATHS_THIS, 'need_device'))
+    assert out['context_used'] != pipeline.CONTEXT_PREVIOUS_QUESTION
+
+
+def test_a_question_without_a_device_uses_the_previous_answers_entity():
+    # "what about recalls?" after an answer about the DreamStation.
+    bot, _ = memory_bot(labels={'what about recalls?': ['recalls']})
+    out = bot.answer('what about recalls?',
+                     context=context('DreamStation deaths', 'answered', ('device', DEV)))
+    assert out['status'] == 'answered'
+    assert out['context_used'] == pipeline.CONTEXT_ENTITY
+    assert '**Recalls:** 4 found' in out['text'] and out['entities'][0]['id'] == DEV
+
+
+def test_an_event_word_without_a_device_uses_the_previous_entity():
+    bot, _ = memory_bot()
+    out = bot.answer('any deaths for this?',
+                     context=context('DreamStation recalls', 'answered', ('device', DEV)))
+    assert out['context_used'] == pipeline.CONTEXT_ENTITY
+    assert kinds(out) == ['headline', 'counts', 'footer'] and '1 death' in out['text']
+
+
+@pytest.mark.parametrize('message', ['ok', 'thanks'])
+def test_a_message_without_a_question_does_not_use_the_previous_entity(message):
+    # No label and no event word: "ok" after an answer is unclear, not a summary of the device.
+    bot, client = memory_bot()
+    out = bot.answer(message,
+                     context=context('DreamStation recalls', 'answered', ('device', DEV)))
+    assert out['status'] == 'unclear' and out['context_used'] is None
+    assert not client.real_runs()
+
+
+def test_a_device_named_in_the_new_question_beats_the_previous_entity():
+    other = search.Resolution('resolved', [hit('dev:other', 'AirSense 10')], 'airsense 10')
+    bot, _ = memory_bot(labels={'AirSense 10 recalls': ['recalls']},
+                        resolutions={'AirSense 10 recalls': other})
+    out = bot.answer('AirSense 10 recalls',
+                     context=context('DreamStation deaths', 'answered', ('device', DEV)))
+    assert out['context_used'] is None and out['entities'][0]['id'] == 'dev:other'
+
+
+def test_an_unknown_device_named_in_the_new_question_is_not_replaced():
+    # The words searched for were not found: say so, don't answer about the old device.
+    bot, client = memory_bot(labels={'flurbo recalls': ['recalls']},
+                             resolutions={'flurbo recalls': search.Resolution('none', [], 'flurbo')})
+    out = bot.answer('flurbo recalls',
+                     context=context('DreamStation deaths', 'answered', ('device', DEV)))
+    assert out['status'] == 'not_found' and out['context_used'] is None
+    assert not client.real_runs()
+
+
+def test_an_explicit_entity_beats_the_context():
+    # Device page or an "ambiguous" choice: context is ignored, also a pending question.
+    bot, _ = memory_bot(labels={'Was it recalled?': ['recalls']},
+                        resolutions={'DreamStation': RESOLVED})
+    out = bot.answer('Was it recalled?', entity=('device', 'dev:page'),
+                     context=context(DEATHS_THIS, 'need_device', ('device', DEV)))
+    assert out['context_used'] is None and out['entities'][0]['id'] == 'dev:page'
+    out = bot.answer('DreamStation', entity=('device', 'dev:page'),
+                     context=context(DEATHS_THIS, 'need_device'))
+    assert out['context_used'] is None and out['question'] == 'DreamStation'
+
+
+def test_advice_in_the_new_question_is_refused_whatever_the_context():
+    bot, client = memory_bot(resolutions={'DreamStation': RESOLVED})
+    for ctx in (context('DreamStation deaths', 'answered', ('device', DEV)),
+                context(DEATHS_THIS, 'need_device')):
+        out = bot.answer('Should I stop using it?', context=ctx)
+        assert (out['status'], out['text']) == ('refused', guardrails.REFUSAL)
+        assert out['context_used'] is None
+    assert not client.real_runs()
+
+
+def test_advice_in_the_pending_question_is_still_refused_first():
+    # "any deaths? should I stop using it?" -> "Which device?" -> "DreamStation": the old
+    # question is routed again, so its refusal comes first, then the facts.
+    advice = 'any deaths? should I stop using it?'
+    bot, _ = memory_bot(labels={advice: ['counts']}, resolutions={'DreamStation': RESOLVED})
+    first = bot.answer(advice)
+    assert first['reply_kind'] == 'medical_refusal' and first['status'] == 'need_device'
+    out = bot.answer('DreamStation', context=context(advice, first['status']))
+    assert out['context_used'] == pipeline.CONTEXT_PREVIOUS_QUESTION
+    assert out['text'].startswith(guardrails.REFUSAL)
+    assert kinds(out)[:2] == ['medical_refusal', 'headline']
+
+
+def test_an_advice_only_pending_question_stays_refused():
+    advice = 'should I keep using my CPAP?'
+    bot, client = memory_bot(resolutions={'DreamStation': RESOLVED})
+    out = bot.answer('DreamStation', context=context(advice, 'unclear'))
+    assert (out['status'], out['text']) == ('refused', guardrails.REFUSAL)
+    assert not client.real_runs()
+
+
+def test_an_answer_with_context_is_json_serialisable():
+    bot, _ = memory_bot(resolutions={'DreamStation': RESOLVED})
+    json.dumps(bot.answer('DreamStation', context=context(DEATHS_THIS, 'need_device')))
+
+
+class TypeCostClient(FakeClient):
+    """narrative_texts is over the cap when the candidates were asked for several event types;
+    candidates of the types in `empty` return no rows."""
+
+    def __init__(self, empty=(), rows=ROWS, **kw):
+        super().__init__(rows=rows, **kw)
+        self.types, self.empty = [], set(empty)
+
+    def query(self, sql, job_config):
+        name = test_query_layer.name_of(sql)
+        if name == 'narrative_candidates':
+            types = [list(p.values) for p in job_config.query_parameters
+                     if p.name == 'event_types'][0]
+            self.types = types
+            if not job_config.dry_run and set(types) <= self.empty:
+                self.calls.append((name, job_config))
+                return types_ns(result=lambda: iter([]), total_bytes_billed=10_485_760)
+        if name == 'narrative_texts' and job_config.dry_run and len(self.types) > 1:
+            self.calls.append((name, job_config))
+            return types_ns(total_bytes_processed=int(0.6e9))
+        return super().query(sql, job_config)
+
+
+def types_ns(**kw):
+    import types as _t
+    return _t.SimpleNamespace(**kw)
+
+
+def test_narratives_over_the_cap_fall_back_to_one_event_type():
+    out = make_bot(['narratives'], client=TypeCostClient())[0].answer(
+        'Describe the reports for the DreamStation')
+    narr = [s['text'] for s in out['sections'] if s['kind'] == 'narratives'][0]
+    assert narr.startswith('**What the death reports describe**')
+    assert narr.endswith(templates.NARRATIVES_NARROWED.format(events='death'))
+
+
+def test_narrowing_skips_an_event_type_without_texts():
+    injury = {**ROWS,
+              'narrative_candidates': [{**ROWS['narrative_candidates'][0], 'event_type': 'Injury'}],
+              'narrative_texts': [{**ROWS['narrative_texts'][0], 'event_type': 'Injury',
+                                   'text': 'The patient was burned by the device.'}]}
+    out = make_bot(['narratives'], client=TypeCostClient(empty={'Death'}, rows=injury))[0].answer(
+        'Describe the reports for the DreamStation')
+    narr = [s['text'] for s in out['sections'] if s['kind'] == 'narratives'][0]
+    assert 'death reports describe' not in narr
+    assert narr.endswith(templates.NARRATIVES_NARROWED.format(events='injury'))
+
+
+def test_a_named_event_type_is_not_narrowed_further():
+    client = FakeClient(rows=ROWS, estimates={'narrative_texts': 0.6e9})
+    out = make_bot(['narratives'], client=client)[0].answer(
+        'Describe the death reports for the DreamStation')
+    narr = [s['text'] for s in out['sections'] if s['kind'] == 'narratives'][0]
+    assert narr == templates.NARRATIVES_BUDGET_ONE.format(events='death')
+    tries = [c for n, c in client.calls if n == 'narrative_candidates' and not c.dry_run]
+    assert len(tries) == 1
+
+
+class DateCostClient(FakeClient):
+    """narrative_texts is over the cap when it reads more than `months` months."""
+
+    def __init__(self, months, **kw):
+        super().__init__(**kw)
+        self.months, self.read = months, []
+
+    def query(self, sql, job_config):
+        if test_query_layer.name_of(sql) == 'narrative_texts' and job_config.dry_run:
+            dates = [list(p.values) for p in job_config.query_parameters if p.name == 'dates'][0]
+            self.read.append(len(dates))
+            if len(dates) > self.months:
+                self.calls.append(('narrative_texts', job_config))
+                return types_ns(total_bytes_processed=int(0.6e9))
+        return super().query(sql, job_config)
+
+
+def test_narrative_texts_retry_with_fewer_newest_candidates():
+    cands = [{'mdr_report_key': str(100 + i), 'event_type': 'Injury',
+              'record_date': f'2024-{i % 12 + 1:02d}-01' if i < 12 else f'2023-{i - 11:02d}-01'}
+             for i in range(20)]
+    texts = [{'mdr_report_key': c['mdr_report_key'], 'mdr_text_key': '1', 'event_type': 'Injury',
+              'date_received': c['record_date'], 'text_length': 80,
+              'text': 'The patient was burned by the device during use.'} for c in cands]
+    client = DateCostClient(months=6, rows={**ROWS, 'narrative_candidates': cands,
+                                            'narrative_texts': texts})
+    narr = summary.narratives(test_query_layer.backend(client), 'device', DEV,
+                              event_types=('Injury',))
+    assert client.read == [20, 10, 5]            # all, then 2n, then n newest
+    assert len(narr['excerpts']) == 5
+
+
+def test_narrative_texts_over_the_cap_even_for_n_raise():
+    from query_layer import backend as qlb
+    client = DateCostClient(months=0, rows=ROWS)
+    with pytest.raises(qlb.QueryBudgetExceeded):
+        summary.narratives(test_query_layer.backend(client), 'device', DEV, event_types=('Death',))
