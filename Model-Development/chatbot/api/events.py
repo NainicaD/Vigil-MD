@@ -8,8 +8,9 @@ router's test-set baseline (label mix, out_of_scope share, top score, unknown-wo
 What an event never holds: the question text, the search phrase, entity ids, the answer text,
 the client's address or any header that identifies the visitor. Only numbers, labels and
 versions. The one header value an event does carry is the Cloud Trace id, which Cloud Run
-generates for each request: it identifies a request, never a person. The question text is
-Tier 2 (a separate, protected store with notice to users), not part of this module.
+generates for each request: it identifies a request, never a person. The question text is kept
+only in a logged-in user's own history (api/history.py: a private bucket, deleted after 15 days,
+deletable by the user, with a notice on the sign-up and History pages), never in an event.
 
 Fields (SCHEMA_VERSION 1):
   event, schema_version, request_id, ts            "router_decision", 1, uuid4 hex, UTC ISO time

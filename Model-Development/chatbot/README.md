@@ -634,7 +634,9 @@ FastAPI around the device search, the query layer and the chatbot.
 | `GET /api/health` | status, dataset, rules and template fingerprints, index build time, `model_version` (the published router version) | none |
 | `GET /api/search?q=<2-200 chars>&limit=<1-25>` | `{query, hits}`; each hit has `id, kind, entity_id, title, subtitle, reports, deaths, injuries, product_codes` | none |
 | `GET /api/entity/<kind>/<entity_id>` | `device_summary()` of one entity (device page) | about 40–50 MB billed |
-| `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB |
+| `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}, "about": optional title}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB (0.25 GB on Cloud Run) |
+| `POST /api/auth/register` `{"username", "password", "full_name"?}` · `POST /api/auth/login` (form fields) · `GET /api/auth/me` · `DELETE /api/auth/me` `{"password"}` | an account; a token; who am I; delete the account and its history (see [Accounts and history](#accounts-and-history)) | none |
+| `GET /api/history?limit=20` · `POST /api/history/searches` `{"query"}` · `DELETE /api/history` | the logged-in user's questions with answers, device pages and searches; save a search; delete it all | none |
 
 - **No SQL leaves the API:** every `sources` list is trimmed to `{query, tables}`.
 - **Errors are JSON with a status:** 404 `not_found`, 413 `budget`, 503 `error` (BigQuery
@@ -643,7 +645,8 @@ FastAPI around the device search, the query layer and the chatbot.
   (`VIGIL_RATE_LIMIT_PER_MINUTE`); search is not limited. Behind Cloud Run, uvicorn trusts the
   proxy's `X-Forwarded-For` (`--forwarded-allow-ips`), so the limit applies per visitor.
 - **Questions are not logged.** Each answer writes one monitoring event with numbers and labels
-  only; see [Monitoring events](#monitoring-events-apieventspy).
+  only; see [Monitoring events](#monitoring-events-apieventspy). Only for a logged-in user, the
+  question and its answer go into that user's own history ([Accounts and history](#accounts-and-history)).
 - **Website:** `VIGIL_WEB_DIST=<dist/>` serves the front end from `/`; any non-API path returns
   `index.html`, so device links work when opened directly; unknown `/api/...` paths stay JSON 404s,
   and nothing outside `dist/` is read. `VIGIL_CORS_ORIGINS=http://localhost:5173` allows the
@@ -666,9 +669,44 @@ FastAPI around the device search, the query layer and the chatbot.
   1.3–1.8 s, a narratives answer about 4 s.
 
 ```bash
-VIGIL_BQ_DATASET=vigil_md_dev uvicorn api.app:app --port 8000
+VIGIL_BQ_DATASET=vigil_md_dev VIGIL_ENABLE_DOCS=1 uvicorn api.app:app --port 8000
 curl 'localhost:8000/api/search?q=dreamstation'
-open http://localhost:8000/api/docs
+open http://localhost:8000/api/docs          # the docs page is off unless VIGIL_ENABLE_DOCS=1
+```
+
+### Accounts and history
+
+Optional accounts ([`api/auth.py`](api/auth.py), [`api/history.py`](api/history.py)): everything
+on the site works without one; an account adds a History page.
+
+- **What is kept:** for a logged-in user only, each question with its answer, each device page
+  opened and each search a result was opened from. Nothing for visitors who are not logged in.
+  Entries are deleted after **15 days** (a bucket lifecycle rule), and the user can delete them
+  (`DELETE /api/history`) or the whole account (`DELETE /api/auth/me`, with the password) at any
+  time. The sign-up and History pages say so.
+- **Passwords** are stored only as bcrypt hashes (12 rounds; one check takes about 0.18 s on a
+  laptop). An unknown username and a wrong password get the same reply.
+- **Tokens:** JWTs signed with `VIGIL_JWT_SECRET`, valid 60 minutes (`VIGIL_TOKEN_MINUTES`), kept
+  in the browser's memory only. Each account has a random id the token carries: tokens of a
+  deleted account stop working, also when the name is registered again.
+- **Limits** (separate from questions): log-ins 5 a minute per address, 5 failed log-ins per
+  username in 15 minutes, sign-ups 5 an hour per address (`VIGIL_AUTH_LOGIN_PER_MINUTE`,
+  `VIGIL_AUTH_FAILED_LOGINS`, `VIGIL_AUTH_FAILED_WINDOW_MINUTES`, `VIGIL_AUTH_REGISTER_PER_HOUR`).
+  Counters are per instance (up to twice the limit with 2 instances; reset on restart). On a
+  shared network, such as an expo's Wi-Fi, everyone may share one address: raise them for the day.
+- **Where:** online (`VIGIL_USER_BUCKET`) in the private bucket `vigil-md-1792696816-users`:
+  `users/<name>.json` and `history/<name>/<kind>/…json`; the runtime account needs Storage Object
+  User on it (creating, reading and deleting objects). On a laptop or in tests, SQLite
+  (`VIGIL_USER_DB`, default in memory).
+- **Online without `VIGIL_JWT_SECRET`** accounts are switched off (503 "Accounts are not available
+  right now"), an error is logged, `/api/health` reports `"accounts": false`, and the deploy check
+  fails that revision. The rest of the site keeps working. On a laptop a random key is used.
+- **Not done:** password reset, e-mail confirmation, staying logged in after a reload (would need
+  a cookie, left out on purpose).
+
+```bash
+VIGIL_BQ_DATASET=vigil_md_dev VIGIL_USER_DB=/tmp/vigil-users.db VIGIL_JWT_SECRET=local-test-secret \
+  uvicorn api.app:app --port 8000
 ```
 
 ### Monitoring events ([`api/events.py`](api/events.py))
@@ -935,8 +973,11 @@ gcloud run deploy vigil-md --image $IMG --region us-central1 --project vigil-md-
   --service-account vigil-md-chatbot@vigil-md-1792696816.iam.gserviceaccount.com \
   --min-instances 0 --max-instances 2 \
   --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
-  --set-env-vars VIGIL_BQ_DATASET=vigil_md_prod
+  --set-env-vars VIGIL_BQ_DATASET=vigil_md_prod,VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3,VIGIL_USER_BUCKET=vigil-md-1792696816-users \
+  --set-secrets VIGIL_JWT_SECRET=vigil-jwt-secret:latest
 ```
+
+The same settings as CI's deploy: without `--set-secrets`, accounts are switched off.
 
 **Check it:**
 
