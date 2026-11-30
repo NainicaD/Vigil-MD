@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiMessageError } from "../api/errors";
 import { AuthProvider } from "../auth/AuthProvider";
+import { HISTORY_PRIVACY } from "../auth/privacy";
 import { ChatProvider } from "../chat/ChatProvider";
 import { Layout } from "../components/Layout";
 import { LOGIN_EMPTY_MESSAGE, LoginPage } from "./LoginPage";
@@ -168,6 +169,11 @@ describe("RegisterPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("That username is taken.");
     expect(login).not.toHaveBeenCalled();
+  });
+
+  it("says before sign-up what an account keeps", () => {
+    renderAt("/register");
+    expect(screen.getByText(HISTORY_PRIVACY)).toBeInTheDocument();
   });
 
   it("links to the login page", async () => {

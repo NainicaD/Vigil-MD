@@ -15,6 +15,8 @@ export interface AuthController {
   login: (username: string, password: string) => Promise<void>;
   /** Creates the account, then logs in with it. */
   register: (request: RegisterRequest) => Promise<void>;
+  /** Deletes the account and its history (the password again), then logs out. */
+  deleteAccount: (password: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -78,8 +80,13 @@ export function useAuthController(): AuthController {
     [login],
   );
 
+  const deleteAccount = useCallback(async (password: string) => {
+    await api.deleteAccount(password);
+    setSession(null);
+  }, []);
+
   return useMemo(
-    () => ({ user: session?.user ?? null, token: session?.token ?? null, login, register, logout }),
-    [session, login, register, logout],
+    () => ({ user: session?.user ?? null, token: session?.token ?? null, login, register, deleteAccount, logout }),
+    [session, login, register, deleteAccount, logout],
   );
 }

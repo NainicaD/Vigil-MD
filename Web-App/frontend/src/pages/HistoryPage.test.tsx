@@ -8,6 +8,7 @@ import { AuthProvider } from "../auth/AuthProvider";
 import { ChatProvider } from "../chat/ChatProvider";
 import { Layout } from "../components/Layout";
 import answered from "../mocks/answers/answered.json";
+import { ACCOUNT_DELETED, HISTORY_DELETED, HISTORY_PRIVACY } from "../auth/privacy";
 import { HISTORY_LOGIN_MESSAGE, HistoryPage } from "./HistoryPage";
 import { LoginPage } from "./LoginPage";
 import { SearchPage } from "./SearchPage";
@@ -18,6 +19,8 @@ const history = vi.fn();
 const recordSearch = vi.fn();
 const answer = vi.fn();
 const search = vi.fn();
+const deleteHistory = vi.fn();
+const deleteAccount = vi.fn();
 vi.mock("../api/client", () => ({
   api: {
     login: (...a: unknown[]) => login(...a),
@@ -26,6 +29,8 @@ vi.mock("../api/client", () => ({
     recordSearch: (...a: unknown[]) => recordSearch(...a),
     answer: (...a: unknown[]) => answer(...a),
     search: (...a: unknown[]) => search(...a),
+    deleteHistory: (...a: unknown[]) => deleteHistory(...a),
+    deleteAccount: (...a: unknown[]) => deleteAccount(...a),
   },
 }));
 
@@ -83,6 +88,8 @@ beforeEach(() => {
   recordSearch.mockReset().mockResolvedValue(undefined);
   answer.mockReset().mockResolvedValue(answered);
   search.mockReset();
+  deleteHistory.mockReset().mockResolvedValue(undefined);
+  deleteAccount.mockReset().mockResolvedValue(undefined);
 });
 
 describe("HistoryPage", () => {
@@ -177,5 +184,57 @@ describe("saving searches", () => {
     await userEvent.type(screen.getByLabelText(/device, company or product code/i), "acme");
     await userEvent.click(await screen.findByRole("link", { name: /acmeair cpap/i }));
     expect(recordSearch).not.toHaveBeenCalled();
+  });
+});
+
+describe("HistoryPage: privacy and deleting", () => {
+  async function openHistory() {
+    renderAt("/");
+    await logIn();
+    await userEvent.click(screen.getByRole("link", { name: /^history$/i }));
+    await screen.findByRole("heading", { name: "Questions you asked" });
+  }
+
+  it("says what is saved, for how long, and that only the user sees it", async () => {
+    await openHistory();
+    expect(screen.getByText(HISTORY_PRIVACY)).toBeInTheDocument();
+    expect(HISTORY_PRIVACY).toMatch(/Only you can see them/);
+    expect(HISTORY_PRIVACY).toMatch(/15 days/);   // the bucket's lifecycle rule (Deployment/README.md)
+  });
+
+  it("deletes the history only after a confirmation, then reloads it", async () => {
+    await openHistory();
+    await userEvent.click(screen.getByRole("button", { name: "Delete my history…" }));
+    expect(deleteHistory).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(deleteHistory).not.toHaveBeenCalled();
+
+    history.mockResolvedValue({ chat: [], views: [], searches: [] });
+    await userEvent.click(screen.getByRole("button", { name: "Delete my history…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete my history" }));
+    expect(deleteHistory).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(HISTORY_DELETED)).toBeInTheDocument();
+    expect(await screen.findByText(/No questions yet/)).toBeInTheDocument();
+    expect(history).toHaveBeenCalledTimes(2);
+  });
+
+  it("deleting the account needs the password, shows a wrong one, then logs out", async () => {
+    await openHistory();
+    const form = screen.getByRole("form", { name: "Delete my account" });
+    await userEvent.click(within(form).getByRole("button", { name: "Delete my account" }));
+    expect(deleteAccount).not.toHaveBeenCalled();
+    expect(within(form).getByRole("alert")).toHaveTextContent(/Enter your password/);
+
+    deleteAccount.mockRejectedValueOnce(new ApiMessageError(401, "unauthorized", "Wrong password."));
+    await userEvent.type(within(form).getByLabelText("Password"), "nope");
+    await userEvent.click(within(form).getByRole("button", { name: "Delete my account" }));
+    expect(await within(form).findByText("Wrong password.")).toBeInTheDocument();
+
+    await userEvent.clear(within(form).getByLabelText("Password"));
+    await userEvent.type(within(form).getByLabelText("Password"), "s3cret pass");
+    await userEvent.click(within(form).getByRole("button", { name: "Delete my account" }));
+    expect(deleteAccount).toHaveBeenLastCalledWith("s3cret pass");
+    expect(await screen.findByText(ACCOUNT_DELETED)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /^log in$/i })).toBeInTheDocument(); // logged out
   });
 });

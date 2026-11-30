@@ -151,3 +151,42 @@ def test_gcs_history_files_are_per_user_create_only_and_read_newest_first(monkey
     assert [i["question"] for i in store.recent("ALICE", "chat", 2)] == ["q2", "q1"]
     assert store.recent("bob", "chat", 10) == []
     assert store.recent("alice", "views", 10) == []
+
+
+# --- deleting history -----------------------------------------------------------------------
+
+def test_deleting_history_removes_everything_of_that_user_only():
+    c = make_client()
+    alice, bob = log_in(c), log_in(c, "bob")
+    ask(c, alice)
+    ask(c, bob)
+    c.get(f"/api/entity/device/{DEV}", headers=alice)
+    c.post("/api/history/searches", json={"query": "dreamstation"}, headers=alice)
+    assert c.request("DELETE", "/api/history", headers=alice).status_code == 204
+    assert c.get("/api/history", headers=alice).json() == {"chat": [], "views": [], "searches": []}
+    assert len(c.get("/api/history", headers=bob).json()["chat"]) == 1
+    assert c.request("DELETE", "/api/history").status_code == 401
+
+
+def test_deleting_the_account_deletes_its_history_and_saves_nothing_later():
+    c = make_client()
+    alice = log_in(c)
+    ask(c, alice)
+    old_token = alice["Authorization"].split()[1]
+    r = c.request("DELETE", "/api/auth/me", json={"password": "correct horse"}, headers=alice)
+    assert r.status_code == 204
+    ask(c, alice)                                  # the old token on a route anyone may use
+    again = log_in(c)                              # the same name, a new account
+    assert c.get("/api/history", headers=again).json()["chat"] == []
+    assert again["Authorization"].split()[1] != old_token
+
+
+def test_gcs_history_delete_all_removes_only_that_users_files(monkeypatch):
+    fake = ListingGcsClient()
+    store = history.GcsHistory("vigil-md-test-users", client=fake)
+    store.add("Alice", "chat", {"question": "q"})
+    store.add("alice", "views", {"title": "t"})
+    store.add("alicia", "chat", {"question": "other user"})   # a name that starts the same
+    assert store.delete_all("ALICE") == 2
+    assert sorted(n.split("/")[1] for n in fake.objects) == ["alicia"]
+    assert store.delete_all("alice") == 0

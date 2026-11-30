@@ -49,6 +49,10 @@ export interface Api {
   history(options?: CallOptions & { limit?: number }): Promise<HistoryResponse>;
   /** Save a search the logged-in user opened a result of. */
   recordSearch(query: string, options?: CallOptions): Promise<void>;
+  /** Delete all of the logged-in user's history. */
+  deleteHistory(options?: CallOptions): Promise<void>;
+  /** Delete the logged-in user's account and history; needs the password again. */
+  deleteAccount(password: string, options?: CallOptions): Promise<void>;
 }
 
 /** Shown when the API rejects a form without a message of its own (422). */
@@ -185,6 +189,12 @@ export function createHttpApi(
     recordSearch(query, { signal } = {}) {
       return request<void>("/history/searches", { method: "POST", body: JSON.stringify({ query }), signal });
     },
+    deleteHistory({ signal } = {}) {
+      return request<void>("/history", { method: "DELETE", signal });
+    },
+    deleteAccount(password, { signal } = {}) {
+      return request<void>("/auth/me", { method: "DELETE", body: JSON.stringify({ password }), signal });
+    },
   };
 }
 
@@ -213,4 +223,6 @@ export const api: Api = {
   me: async (...args) => (await apiPromise).me(...args),
   history: async (...args) => (await apiPromise).history(...args),
   recordSearch: async (...args) => (await apiPromise).recordSearch(...args),
+  deleteHistory: async (...args) => (await apiPromise).deleteHistory(...args),
+  deleteAccount: async (...args) => (await apiPromise).deleteAccount(...args),
 };

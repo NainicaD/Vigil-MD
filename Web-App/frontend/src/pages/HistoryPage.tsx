@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { api } from "../api/client";
 import { failureMessage, isAbortError } from "../api/errors";
 import type { ChatHistoryItem, HistoryResponse, SearchHistoryItem, ViewHistoryItem } from "../api/types";
 import { useAuth } from "../auth/authStore";
+import { ACCOUNT_DELETED, HISTORY_DELETED, HISTORY_PRIVACY } from "../auth/privacy";
 import { useChat } from "../chat/chatStore";
 import { BotReply } from "../components/chat/BotReply";
 import { KIND_LABEL } from "../lib/format";
@@ -35,6 +36,7 @@ export function HistoryPage() {
   const location = useLocation();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Result | null>(null);
+  const [accountDeleted, setAccountDeleted] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -48,6 +50,17 @@ export function HistoryPage() {
       });
     return () => ctrl.abort();
   }, [user, attempt]);
+
+  if (!user && accountDeleted) {
+    return (
+      <div className="page">
+        <h1>Your history</h1>
+        <p className="notice" role="status">
+          {ACCOUNT_DELETED}
+        </p>
+      </div>
+    );
+  }
 
   if (!user) {
     const state: ReturnState = { from: location.pathname };
@@ -69,10 +82,7 @@ export function HistoryPage() {
   return (
     <div className="page history-page">
       <h1>Your history</h1>
-      <p className="lead">
-        What you did while logged in: your questions with the answers you got, the device pages you opened and the
-        searches you used. Only you can see it.
-      </p>
+      <p className="lead">{HISTORY_PRIVACY}</p>
 
       {!current && (
         <p className="hint" role="status">
@@ -94,7 +104,102 @@ export function HistoryPage() {
           <SearchesSection items={current.data.searches} />
         </>
       )}
+
+      <DeleteControls onHistoryDeleted={() => setAttempt((n) => n + 1)} onAccountDeleted={() => setAccountDeleted(true)} />
     </div>
+  );
+}
+
+/** "Delete my history" (with a confirmation step) and "Delete my account" (asks for the password). */
+function DeleteControls({ onHistoryDeleted, onAccountDeleted }: { onHistoryDeleted: () => void; onAccountDeleted: () => void }) {
+  const { deleteAccount } = useAuth();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [password, setPassword] = useState("");
+  const [accountError, setAccountError] = useState<string | null>(null);
+
+  const removeHistory = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.deleteHistory();
+      setConfirming(false);
+      setMessage(HISTORY_DELETED);
+      onHistoryDeleted();
+    } catch (error) {
+      setMessage(failureMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!password) {
+      setAccountError("Enter your password to delete your account.");
+      return;
+    }
+    setBusy(true);
+    setAccountError(null);
+    try {
+      await deleteAccount(password);
+      onAccountDeleted();
+    } catch (error) {
+      setAccountError(failureMessage(error));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-labelledby="history-delete" className="history-section history-delete">
+      <h2 id="history-delete">Delete</h2>
+      {message && (
+        <p className="notice" role="status">
+          {message}
+        </p>
+      )}
+      {confirming ? (
+        <div className="delete-confirm">
+          <p>Delete everything in your history? This can't be undone.</p>
+          <button type="button" className="btn" disabled={busy} onClick={removeHistory}>
+            {busy ? "Deleting…" : "Delete my history"}
+          </button>{" "}
+          <button type="button" className="btn secondary" disabled={busy} onClick={() => setConfirming(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button type="button" className="btn secondary" disabled={busy} onClick={() => setConfirming(true)}>
+          Delete my history…
+        </button>
+      )}
+
+      <form className="auth-form delete-account" onSubmit={removeAccount} aria-label="Delete my account" noValidate>
+        <p>Delete your account and its history. This can't be undone. Enter your password to confirm.</p>
+        <div className="field">
+          <label htmlFor="delete-password" className="label">
+            Password
+          </label>
+          <input
+            id="delete-password"
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+        {accountError && (
+          <p className="notice" role="alert">
+            {accountError}
+          </p>
+        )}
+        <button type="submit" className="btn" disabled={busy}>
+          Delete my account
+        </button>
+      </form>
+    </section>
   );
 }
 

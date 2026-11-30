@@ -832,3 +832,14 @@ a.btn {
 .history-searches li + li {
   margin-top: 0.35rem;
 }
+
+/* ---- deleting history and the account ---- */
+.history-delete .delete-confirm {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.history-delete .delete-account {
+  margin-top: 1.25rem;
+  max-width: 440px;
+}

@@ -111,3 +111,19 @@ describe("mock history", () => {
   });
 });
 
+describe("mock deleting", () => {
+  it("deletes the history, and the account only with the right password", async () => {
+    let token: string | null = null;
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 }, () => token);
+    await mock.register({ username: "zoe", password: "long password" });
+    token = (await mock.login("zoe", "long password")).access_token;
+    await mock.answer("first", null);
+    await mock.deleteHistory();
+    expect((await mock.history()).chat).toEqual([]);
+    await expect(mock.deleteAccount("wrong")).rejects.toMatchObject({ httpStatus: 401, text: "Wrong password." });
+    await mock.deleteAccount("long password");
+    await expect(mock.login("zoe", "long password")).rejects.toMatchObject({ httpStatus: 401 });
+    await expect(mock.history()).rejects.toMatchObject({ httpStatus: 401 });
+  });
+});
+

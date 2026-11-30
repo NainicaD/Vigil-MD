@@ -3,6 +3,11 @@
   POST /api/auth/register   JSON {"username", "password", "full_name"?} -> 201 {"username", "full_name"}
   POST /api/auth/login      form fields username, password -> {"access_token", "token_type": "bearer"}
   GET  /api/auth/me         header Authorization: Bearer <token> -> {"username", "full_name"}
+  DELETE /api/auth/me       JSON {"password"} + token -> 204: deletes the account and its history
+
+Every account gets a random id (uid) when it is made, and the token carries it. A token is only
+accepted while an account with that name and that uid exists, so after an account is deleted its
+old tokens stop working, even if someone later registers the same name.
 
 Follows the GeeksforGeeks "Login Registration System with JWT in FastAPI" pattern, with these
 changes:
@@ -34,6 +39,7 @@ from __future__ import annotations
 import collections
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -43,7 +49,7 @@ from typing import Callable
 
 import bcrypt
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel, Field, field_validator
 
@@ -122,6 +128,16 @@ class UserCreate(BaseModel):
         return value
 
 
+class PasswordCheck(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+
+
+class Identity(BaseModel):
+    """Who sent a request with a valid token: the username and the account's uid."""
+    username: str
+    uid: str = ""
+
+
 class UserPublic(BaseModel):
     username: str
     full_name: str | None = None
@@ -144,15 +160,22 @@ class UserStore:
                 " username TEXT PRIMARY KEY COLLATE NOCASE,"
                 " hashed_password TEXT NOT NULL,"
                 " full_name TEXT,"
-                " created_at TEXT NOT NULL)")
+                " created_at TEXT NOT NULL,"
+                " uid TEXT NOT NULL DEFAULT '')")
+            columns = {r[1] for r in self.db.execute("PRAGMA table_info(users)")}
+            if "uid" not in columns:                # a file made before accounts had a uid
+                self.db.execute("ALTER TABLE users ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
 
-    def add(self, username: str, hashed_password: str, full_name: str | None) -> bool:
+    def add(self, username: str, hashed_password: str, full_name: str | None,
+            uid: str = "") -> bool:
         """False when the username is already taken."""
         try:
             with self.lock, self.db:
-                self.db.execute("INSERT INTO users VALUES (?, ?, ?, ?)",
-                                (username, hashed_password, full_name,
-                                 datetime.now(timezone.utc).isoformat()))
+                self.db.execute(
+                    "INSERT INTO users (username, hashed_password, full_name, created_at, uid) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (username, hashed_password, full_name,
+                     datetime.now(timezone.utc).isoformat(), uid))
             return True
         except sqlite3.IntegrityError:
             return False
@@ -160,11 +183,18 @@ class UserStore:
     def get(self, username: str) -> dict | None:
         with self.lock:
             row = self.db.execute(
-                "SELECT username, hashed_password, full_name FROM users WHERE username = ?",
+                "SELECT username, hashed_password, full_name, uid FROM users WHERE username = ?",
                 (username,)).fetchone()
         if row is None:
             return None
-        return {"username": row[0], "hashed_password": row[1], "full_name": row[2]}
+        return {"username": row[0], "hashed_password": row[1], "full_name": row[2],
+                "uid": row[3] or ""}
+
+    def delete(self, username: str) -> bool:
+        """False when there is no such account."""
+        with self.lock, self.db:
+            return self.db.execute("DELETE FROM users WHERE username = ?",
+                                   (username,)).rowcount > 0
 
 
 class GcsUserStore:
@@ -189,11 +219,12 @@ class GcsUserStore:
     def _blob(self, username: str):
         return self.bucket.blob(f"{self.PREFIX}{username.lower()}.json")
 
-    def add(self, username: str, hashed_password: str, full_name: str | None) -> bool:
+    def add(self, username: str, hashed_password: str, full_name: str | None,
+            uid: str = "") -> bool:
         """False when the username is already taken."""
         from google.api_core.exceptions import PreconditionFailed  # pylint: disable=import-outside-toplevel
         data = json.dumps({"username": username, "hashed_password": hashed_password,
-                           "full_name": full_name,
+                           "full_name": full_name, "uid": uid,
                            "created_at": datetime.now(timezone.utc).isoformat()})
         try:
             self._blob(username).upload_from_string(data, content_type="application/json",
@@ -209,7 +240,17 @@ class GcsUserStore:
         except NotFound:
             return None
         return {"username": record["username"], "hashed_password": record["hashed_password"],
-                "full_name": record.get("full_name")}
+                "full_name": record.get("full_name"), "uid": record.get("uid") or ""}
+
+    def delete(self, username: str) -> bool:
+        """False when there is no such account. Needs Storage Object User (or Admin) on the
+        bucket: Object Creator and Viewer cannot delete."""
+        from google.api_core.exceptions import NotFound  # pylint: disable=import-outside-toplevel
+        try:
+            self._blob(username).delete()
+            return True
+        except NotFound:
+            return False
 
 
 def _too_many(text: str) -> HTTPException:
@@ -224,9 +265,11 @@ def _unauthorized(text: str) -> HTTPException:
 def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES,
                   rounds: int = BCRYPT_ROUNDS, limits: AuthLimits | None = None,
                   clock: Callable[[], float] = time.monotonic,
+                  on_delete: Callable[[str], None] | None = None,
                   ) -> tuple[APIRouter, Callable[..., UserPublic]]:
     """The /api/auth routes, and the dependency that protects other routes:
-    `def route(user: UserPublic = Depends(current_user))`."""
+    `def route(user: UserPublic = Depends(current_user))`. on_delete(username) runs before an
+    account is deleted (the app deletes the user's history there)."""
     limits = limits or AuthLimits()
     router = APIRouter(prefix="/api/auth", tags=["auth"])
     oauth2 = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
@@ -243,7 +286,7 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
             raise _too_many("Too many new accounts from this network in the last hour. "
                             "Please try again later.")
         hashed = bcrypt.hashpw(body.password.encode(), bcrypt.gensalt(rounds)).decode()
-        if not store.add(body.username, hashed, body.full_name):
+        if not store.add(body.username, hashed, body.full_name, uid=secrets.token_hex(8)):
             raise HTTPException(status_code=409, detail={"status": "conflict",
                                                          "text": "That username is taken."})
         return UserPublic(username=body.username, full_name=body.full_name)
@@ -269,7 +312,7 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
             failures.hit(name)
             raise _unauthorized("Wrong username or password.")
         now = datetime.now(timezone.utc)
-        token = jwt.encode({"sub": user["username"], "iat": now,
+        token = jwt.encode({"sub": user["username"], "uid": user.get("uid", ""), "iat": now,
                             "exp": now + timedelta(minutes=minutes)},
                            secret, algorithm=ALGORITHM)
         return Token(access_token=token)
@@ -281,25 +324,47 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         except jwt.InvalidTokenError:
             raise _unauthorized("Please log in again.") from None
         user = store.get(claims["sub"])
-        if user is None:
-            raise _unauthorized("Please log in again.")
+        if user is None or user.get("uid", "") != claims.get("uid", ""):
+            raise _unauthorized("Please log in again.")      # deleted, or a newer account
         return UserPublic(username=user["username"], full_name=user["full_name"])
 
     @router.get("/me", response_model=UserPublic)
     def me(user: UserPublic = Depends(current_user)):
         return user
 
+    @router.delete("/me", status_code=204)
+    def delete_me(body: PasswordCheck, user: UserPublic = Depends(current_user)):
+        """Deletes the account and its history. Asks for the password again, so a token alone
+        (a shared computer, a stolen token) cannot delete an account; wrong passwords count as
+        failed log-ins."""
+        name = user.username.lower()
+        if failures.full(name):
+            raise _too_many(f"Too many failed log-ins for this username. Please try again in "
+                            f"{wait_minutes} minutes.")
+        record = store.get(user.username)
+        if record is None:
+            raise _unauthorized("Please log in again.")
+        password = body.password.encode()
+        if len(password) > MAX_PASSWORD_BYTES or not bcrypt.checkpw(
+                password, record["hashed_password"].encode()):
+            failures.hit(name)
+            raise _unauthorized("Wrong password.")
+        if on_delete is not None:
+            on_delete(record["username"])     # history first: a failure keeps the account
+        store.delete(record["username"])
+        return Response(status_code=204)
+
     return router, current_user
 
 
-def optional_username(secret: str) -> Callable[..., str | None]:
-    """A dependency for routes anyone may use: the logged-in user's name when the request
-    carries a valid token, else None. It never refuses a request (a missing, expired or
-    forged token just means "not logged in") and reads no storage: a token signed with our
-    key is enough, and accounts are never deleted."""
+def optional_identity(secret: str) -> Callable[..., Identity | None]:
+    """A dependency for routes anyone may use: who sent the request when it carries a validly
+    signed token, else None. It never refuses a request (a missing, expired or forged token just
+    means "not logged in") and reads no storage, so answers are not slowed down. Whether the
+    account still exists is checked by account_matches() before anything is saved for it."""
     oauth2 = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
-    def username(token: str | None = Depends(oauth2)) -> str | None:
+    def identity(token: str | None = Depends(oauth2)) -> Identity | None:
         if not token:
             return None
         try:
@@ -307,10 +372,18 @@ def optional_username(secret: str) -> Callable[..., str | None]:
                                 options={"require": ["sub", "exp"]})
         except jwt.InvalidTokenError:
             return None
-        sub = claims.get("sub")
-        return sub if isinstance(sub, str) and sub else None
+        sub, uid = claims.get("sub"), claims.get("uid", "")
+        if not (isinstance(sub, str) and sub and isinstance(uid, str)):
+            return None
+        return Identity(username=sub, uid=uid)
 
-    return username
+    return identity
+
+
+def account_matches(store, who: Identity) -> bool:
+    """True while the account the token was issued for still exists (same name, same uid)."""
+    user = store.get(who.username)
+    return user is not None and user.get("uid", "") == who.uid
 
 
 ACCOUNTS_OFF = "Accounts are not available right now. The rest of the site works as usual."
@@ -335,6 +408,10 @@ def disabled_router() -> tuple[APIRouter, Callable[..., UserPublic]]:
 
     @router.get("/me")
     def me():
+        raise off()
+
+    @router.delete("/me")
+    def delete_me():
         raise off()
 
     def current_user() -> UserPublic:

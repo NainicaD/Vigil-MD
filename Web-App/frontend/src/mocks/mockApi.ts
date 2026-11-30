@@ -235,6 +235,26 @@ export function createMockApi(
       h.searches.unshift({ query: query.trim(), created_at: now() });
     },
 
+    async deleteHistory({ signal } = {}) {
+      await sleep(authDelay, signal);
+      const h = mine();
+      if (!h) throw loggedOut();
+      h.chat = [];
+      h.views = [];
+      h.searches = [];
+    },
+
+    async deleteAccount(password, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const token = currentToken();
+      const key = (token ? tokenSubject(token) : null)?.toLowerCase();
+      const found = key ? users.get(key) : undefined;
+      if (!key || !found) throw loggedOut();
+      if (found.password !== password) throw new ApiMessageError(401, "unauthorized", "Wrong password.");
+      histories.delete(key);
+      users.delete(key);
+    },
+
     // Recall finder and exports (mockRecalls.ts): example rows and a placeholder file.
     async recalls(filters, page, { signal } = {}) {
       await sleep(delays.search, signal);

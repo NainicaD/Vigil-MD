@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { failureMessage } from "../api/errors";
 import { useAuth } from "../auth/authStore";
+import { HISTORY_PRIVACY } from "../auth/privacy";
 import {
   FULL_NAME_MAX_LENGTH,
   PASSWORD_HINT,
@@ -79,6 +80,7 @@ export function RegisterPage() {
     <div className="page auth-page">
       <h1>Create an account</h1>
       <p className="lead">It only takes a username and a password.</p>
+      <p className="hint">{HISTORY_PRIVACY}</p>
 
       <form className="auth-form" onSubmit={onSubmit} noValidate aria-label="Create an account">
         <div className="field">

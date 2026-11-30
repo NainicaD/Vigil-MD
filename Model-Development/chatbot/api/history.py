@@ -2,7 +2,8 @@
 device pages they opened, and the searches that led them somewhere.
 
 Only logged-in users get history. Nothing is kept for visitors who are not logged in, as before.
-Every record is append-only: one new entry per event, never changed afterwards.
+Every record is append-only: one new entry per event, never changed afterwards. A user can
+delete all of it (DELETE /api/history, or with the account).
 
 Where it is kept (the same place as the accounts, see api/auth.py):
 - VIGIL_USER_BUCKET set (online): one private JSON file per event,
@@ -60,6 +61,12 @@ class SqliteHistory:
                 "ORDER BY id DESC LIMIT ?", (username, kind, limit)).fetchall()
         return [json.loads(r[0]) for r in rows]
 
+    def delete_all(self, username: str) -> int:
+        """Deletes every entry of the user; returns how many."""
+        with self.lock, self.db:
+            return self.db.execute("DELETE FROM history WHERE username = ?",
+                                   (username,)).rowcount
+
 
 class GcsHistory:
     """History as private JSON files in the accounts bucket, newest first by name."""
@@ -90,3 +97,11 @@ class GcsHistory:
         with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
             data = list(pool.map(lambda n: self.bucket.blob(n).download_as_bytes(), names))
         return [json.loads(d) for d in data]
+
+    def delete_all(self, username: str) -> int:
+        """Deletes every entry of the user (all kinds); returns how many. Needs Storage Object
+        User (or Admin) on the bucket: Object Creator and Viewer cannot delete."""
+        blobs = list(self.client.list_blobs(self.bucket, prefix=f"{self.PREFIX}{username.lower()}/"))
+        if blobs:
+            self.bucket.delete_blobs(blobs)
+        return len(blobs)

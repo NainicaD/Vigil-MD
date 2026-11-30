@@ -190,7 +190,8 @@ def test_online_without_a_secret_switches_accounts_off_and_the_site_keeps_workin
     monkeypatch.delenv("VIGIL_JWT_SECRET", raising=False)
     c = TestClient(api.create_app(dataset="vigil_md_test", auth_rounds=4))
     assert any("switched off" in r.message for r in caplog.records if r.levelname == "ERROR")
-    for r in (register(c), login(c), c.get("/api/auth/me"), c.get("/api/history")):
+    for r in (register(c), login(c), c.get("/api/auth/me"), c.get("/api/history"),
+              c.request("DELETE", "/api/auth/me", json={"password": "x"})):
         assert r.status_code == 503 and r.json()["text"] == auth.ACCOUNTS_OFF
     forged = jwt.encode({"sub": "alice", "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
                         "any-key", algorithm="HS256")
@@ -274,6 +275,12 @@ class FakeBlob:
             raise NotFound("no such object")
         return self.objects[self.name].encode()
 
+    def delete(self):
+        from google.api_core.exceptions import NotFound
+        if self.name not in self.objects:
+            raise NotFound("no such object")
+        del self.objects[self.name]
+
 
 class FakeGcsClient:
     def __init__(self):
@@ -284,9 +291,13 @@ class FakeGcsClient:
         self.bucket_name = name
         objects = self.objects
 
-        class Bucket:  # pylint: disable=too-few-public-methods
+        class Bucket:
             def blob(self, blob_name):
                 return FakeBlob(objects, blob_name)
+
+            def delete_blobs(self, blobs):
+                for b in blobs:
+                    objects.pop(b.name, None)
         return Bucket()
 
 
@@ -354,3 +365,73 @@ def test_tests_and_laptops_keep_sqlite_even_with_a_bucket_set(monkeypatch):
     c = TestClient(api.create_app(dataset="vigil_md_test", user_db=":memory:", jwt_secret=SECRET,
                                   auth_rounds=4))
     assert register(c).status_code == 201
+
+
+# --- deleting an account --------------------------------------------------------------------
+
+def delete_me(c, token, password="correct horse"):
+    return c.request("DELETE", "/api/auth/me", json={"password": password},
+                     headers={"Authorization": f"Bearer {token}"})
+
+
+def test_deleting_an_account_needs_the_password_and_ends_its_tokens(client):
+    token = token_for(client)
+    r = delete_me(client, token, password="wrong pass")
+    assert r.status_code == 401 and r.json()["text"] == "Wrong password."
+    assert me(client, token).status_code == 200                 # nothing deleted
+    assert delete_me(client, token).status_code == 204
+    assert me(client, token).status_code == 401                 # the old token no longer works
+    assert login(client).status_code == 401
+    assert client.request("DELETE", "/api/auth/me", json={"password": "x"}).status_code == 401
+
+
+def test_an_old_token_does_not_open_a_new_account_with_the_same_name(client):
+    old = token_for(client)
+    assert delete_me(client, old).status_code == 204
+    assert register(client, password="a new password").status_code == 201   # someone else
+    assert me(client, old).status_code == 401                  # different account id
+    new = login(client, password="a new password").json()["access_token"]
+    assert me(client, new).json()["username"] == "alice"
+
+
+def test_wrong_passwords_on_delete_count_as_failed_log_ins():
+    c = limited_client(failed_logins=3)
+    register(c)
+    token = login(c).json()["access_token"]
+    assert [delete_me(c, token, "wrong").status_code for _ in range(3)] == [401] * 3
+    assert delete_me(c, token).status_code == 429               # even with the right one
+    assert login(c).status_code == 429
+
+
+def test_every_account_gets_its_own_id_and_tokens_carry_it(client):
+    register(client)
+    register(client, username="bob")
+    store_ids = set()
+    for name in ("alice", "bob"):
+        claims = jwt.decode(login(client, username=name).json()["access_token"], SECRET,
+                            algorithms=["HS256"])
+        assert len(claims["uid"]) == 16
+        store_ids.add(claims["uid"])
+    assert len(store_ids) == 2
+
+
+def test_gcs_store_deletes_the_users_file():
+    fake = FakeGcsClient()
+    store = auth.GcsUserStore("vigil-md-test-users", client=fake)
+    assert store.add("Alice", "hash", None, uid="u1")
+    assert store.get("alice")["uid"] == "u1"
+    assert store.delete("ALICE") and "users/alice.json" not in fake.objects
+    assert not store.delete("alice")
+
+
+def test_an_sqlite_file_from_before_account_ids_still_opens(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE users (username TEXT PRIMARY KEY COLLATE NOCASE, "
+               "hashed_password TEXT NOT NULL, full_name TEXT, created_at TEXT NOT NULL)")
+    db.execute("INSERT INTO users VALUES ('old', 'h', NULL, '2026-11-29')")
+    db.commit(); db.close()
+    store = auth.UserStore(str(path))
+    assert store.get("old")["uid"] == ""
+    assert store.add("new", "h", None, uid="abc") and store.get("new")["uid"] == "abc"

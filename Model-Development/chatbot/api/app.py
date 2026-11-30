@@ -8,6 +8,8 @@
   POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
   GET  /api/history?limit=20             the logged-in user's questions, device pages, searches
   POST /api/history/searches             {"query": "..."}: a search the user opened a result of
+  DELETE /api/history                    deletes all of the logged-in user's history
+  DELETE /api/auth/me                    {"password"}: deletes the account and its history
 
 Contract: the front-end handover (draft API, section 2). Responses never carry SQL or query
 parameters: "sources" are trimmed to the query name and tables. Errors are JSON with a status
@@ -241,25 +243,31 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             path = user_db or os.environ.get("VIGIL_USER_DB", ":memory:")
             store, history = auth.UserStore(path), hist.SqliteHistory(path)
         auth_router, current_user = auth.create_router(store, secret, rounds=auth_rounds,
-                                                       limits=auth_limits)
-        who = auth.optional_username(secret)
+                                                       limits=auth_limits,
+                                                       on_delete=history.delete_all)
+        who = auth.optional_identity(secret)
     else:
+        store = None
         auth_router, current_user = auth.disabled_router()
 
-        def who() -> str | None:          # nobody is logged in while accounts are off
+        def who() -> auth.Identity | None:   # nobody is logged in while accounts are off
             return None
     app.include_router(auth_router)
 
-    def remember(background: BackgroundTasks, username: str | None, kind: str,
+    def remember(background: BackgroundTasks, user: auth.Identity | str | None, kind: str,
                  record: dict) -> None:
         """Adds a history entry after the reply is sent. A failure is logged, never shown:
-        history must not break the page or the answer."""
-        if not username or history is None:
+        history must not break the page or the answer. An Identity (from a token on a route
+        anyone may use) is checked first: nothing is saved for a deleted account."""
+        if not user or history is None:
             return
 
         def write():
             try:
-                history.add(username, kind, {**record, "created_at": hist.now_iso()})
+                if isinstance(user, auth.Identity) and not auth.account_matches(store, user):
+                    return
+                name = user.username if isinstance(user, auth.Identity) else user
+                history.add(name, kind, {**record, "created_at": hist.now_iso()})
             except Exception:  # pylint: disable=broad-except
                 logging.warning("could not save %s history", kind, exc_info=True)
         background.add_task(write)
@@ -294,7 +302,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
 
     @app.get("/api/entity/{kind}/{entity_id:path}")
     def entity(kind: str, entity_id: str, request: Request, background: BackgroundTasks,
-               username: str | None = Depends(who)):
+               username: auth.Identity | None = Depends(who)):
         if kind not in config.ENTITY_TYPES:
             raise HTTPException(status_code=404, detail={
                 "status": "not_found", "text": f"Unknown kind {kind!r}."})
@@ -330,7 +338,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
 
     @app.post("/api/answer")
     def answer(body: AnswerRequest, request: Request, background: BackgroundTasks,
-               username: str | None = Depends(who)):
+               username: auth.Identity | None = Depends(who)):
         limited(request)
         entity = entity_key(body.entity)
         context = None
@@ -374,6 +382,19 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     def record_search(body: SearchRecord, background: BackgroundTasks,
                       user: auth.UserPublic = Depends(current_user)):
         remember(background, user.username, "searches", {"query": body.query.strip()})
+        return Response(status_code=204)
+
+    @app.delete("/api/history", status_code=204)
+    def delete_history(request: Request, user: auth.UserPublic = Depends(current_user)):
+        """Deletes all of the user's history (questions, device pages, searches)."""
+        limited(request)
+        try:
+            history.delete_all(user.username)
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("history delete failed")
+            raise HTTPException(status_code=503, detail={
+                "status": "error", "text": "Your history can't be deleted right now. "
+                                           "Please try again."}) from None
         return Response(status_code=204)
 
     app.include_router(export.make_router(chatbot, RateLimiter))   # recall finder + exports
