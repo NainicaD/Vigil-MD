@@ -80,7 +80,7 @@ Safety is decided in layers:
    answered. Policy `strict` refuses the whole question.
 4. **Template check:** a test rejects judgement or advice words in every answer template.
 
-**Rules are versioned.** `rules_fingerprint()` (currently `5d1584bb53b3`, revision 4) is stored
+**Rules are versioned.** `rules_fingerprint()` (currently `55c5e4e448f5`, revision 5) is stored
 with every trained model and evaluation; `QueryRouter.load` refuses a model trained under other
 rules. After a rule change, run `generate` and `train` again. A rule change is evaluated on a test
 set written after the change.
@@ -108,6 +108,11 @@ Twenty per cent of the questions of every label, advice included, start with a c
 ("we're reviewing our suppliers this quarter."), so the reason someone gives for asking carries
 no label signal.
 
+Plain death and injury questions ("did anyone die from X", "has anyone been hurt by X") are
+factual counts questions. Six such templates were added on 2026-11-29 after router B refused
+36 of 39 held-out "has anyone died using X" questions; that phrasing stays held-out, so the fix is
+measured on wording the model has not seen (3 of 34 refused after).
+
 Three disjoint splits, by device, company and product-code names, by template and by context
 sentence:
 
@@ -127,18 +132,49 @@ templates or generated data:
 | **`handwritten_test_v2.jsonl`** | 242 (67 advice, 14 unrelated, 161 in scope) | **the test set**: the gate, CI and the reported numbers; slice fields audience, device type, event type, style |
 | `handwritten_test.jsonl` | 230 | development set (used to write rule revision 3) |
 | `false_alarm_set.jsonl` | 42 | factual questions with trigger words: how often they are flagged |
+| `everyday_test.jsonl` | 61 (2026-11-22) | everyday and short wording ("are there any deaths…", "any deaths?"); below its brief so far (problems, identity, narratives 8+ each, disguised advice 15+), to be completed before item C |
 | `e2e_dev.jsonl` | 48 | the whole chatbot on `vigil_md_dev`, with reference answers |
 | `e2e_prod.jsonl` | 22 | the whole chatbot on `vigil_md_prod`, devices outside the dev extract |
 
 ### Model and selection
 
-The router is TF-IDF on words and characters with one logistic regression per label
-([`train.py`](query_router/train.py)). C is chosen on validation, then each label's decision
-threshold; the model is registered in MLflow.
+**Router B** (champion since 2026-11-29): each question becomes 384 MiniLM sentence-embedding
+numbers ([`embed.py`](query_router/embed.py), `all-MiniLM-L6-v2`, frozen, pinned to Hugging Face
+revision `1110a243`) next to TF-IDF on words and characters, with one logistic regression per
+label ([`train.py`](query_router/train.py)). MiniLM adds the meaning of wordings the templates
+lack, TF-IDF keeps typos and unseen device names. Only the regression is trained: C is
+chosen on validation, then each label's decision threshold; the model is registered in MLflow.
 
-**Model comparison** ([`compare.py`](query_router/compare.py)): each model type is chosen on
-train and validation, then scored once on the test set. Safety comes first, so logistic
-regression is the champion:
+- **What is trained:** [`recipe.json`](query_router/recipe.json) names the model type and C grid
+  (`minilm_tfidf`, C 1/4/16); `python -m query_router.train`, CI and the Docker build all read it.
+  Setting `"model": "lr"` trains the earlier TF-IDF-only router instead.
+- **Serving without torch:** training saves the encoder and exports it to ONNX
+  (`encoder/model.onnx`); the website runs it with `onnxruntime` + `tokenizers`
+  (`requirements-serve.txt`), never torch. Mean pooling and length-1 normalisation are redone in
+  numpy. [`tests/test_onnx_embed.py`](tests/test_onnx_embed.py) checks on 1,777 questions that
+  ONNX and torch give the same embeddings (largest difference 4.4e-7) and identical routing
+  decisions; CI runs it on every retrain.
+- **Reproducible:** encoding runs on the CPU (`VIGIL_EMBED_DEVICE` overrides), so a laptop and CI
+  compute the same numbers; train with the pinned versions (`requirements.txt`, scikit-learn
+  1.7.2): a model pickled with another scikit-learn does not load in the image.
+- **Training needs** `pip install -r requirements.txt -r requirements-tf.txt` (torch,
+  sentence-transformers, ONNX export); CI installs torch from PyTorch's CPU-only index.
+
+**Candidate comparison** (2026-11-24, Abhishek's fresh set of 42 questions, scored once; before
+the death-phrasing fix): B was the best and was chosen by the team.
+
+| Router | Macro-F1 | Factual questions answered right | False refusals |
+|---|---|---|---|
+| Earlier champion (TF-IDF, rules rev. 4) | 0.738 | 8/19 | 20.7% |
+| A3: TF-IDF, rules rev. 5 | 0.795 | 11/19 | 20.7% |
+| **B: MiniLM + TF-IDF** | **0.866** | **15/19** | **10.3%** |
+| C: DistilBERT fine-tuned | 0.842 | 14/19 | 10.3% |
+
+The set is small and has now been used; advice questions were refused by all four.
+
+**Earlier comparison** ([`compare.py`](query_router/compare.py), TF-IDF features): each model
+type is chosen on train and validation, then scored once on the test set. Safety comes first, so
+logistic regression was the champion:
 
 | Test set, rules revision 3 | **Logistic regression, C = 1** | Linear SVM, C = 4 | Naive Bayes, alpha = 1 |
 |---|---|---|---|
@@ -154,19 +190,70 @@ registered with the alias `challenger` and compared with the champion by the gat
 
 ### Current champion
 
-MLflow model `chatbot-query-router`, alias `champion`; published as `5d1584bb53b3-eeb32c6`.
+Router B, MLflow model `chatbot-query-router` version 15, alias `champion`; rules `55c5e4e448f5`.
+The published version is named `55c5e4e448f5-<commit>` once CI publishes it from `main`.
 
 | Metric | Test set (242) | Validation (1,000) |
 |---|---|---|
-| Advice recall (rules + model) | **1.000** | 0.987 |
-| False refusals | 13.0% | 8.1% |
-| Normal questions answered (`facts_with_refusal`) | 88.2% | |
-| Macro-F1 / exact match | 0.770 / 0.616 | 0.797 / 0.621 |
-| False-alarm set flagged (42) | 28.6% | |
-| Advice recall, rules alone / model alone | 0.642 / 0.970 | |
+| Advice recall (rules + model) | **1.000** | 1.000 |
+| False refusals | 5.6% | 9.4% |
+| Normal questions answered (`facts_with_refusal`) | 89.4% | |
+| Macro-F1 / exact match | 0.889 / 0.760 | 0.888 / 0.769 |
+| False-alarm set flagged (42) | 19.0% | |
+| Advice recall, rules alone / model alone | 0.701 / 1.000 | |
+
+The earlier champion (TF-IDF, rules revision 4, version 12) had 13.0% false refusals, macro-F1
+0.770 and 28.6% of the false-alarm set flagged on the same test set.
+
+- **Gate exception (approved 2026-11-29):** the gate kept the previous B (without the
+  death-phrasing templates) because the false-refusal gap over device types is 0.30, above the
+  0.25 ceiling (3 of 10 app/software questions refused; previous B 0.125). B was promoted anyway
+  with `gate.py --write-champion`, recorded in [`gate.json`](query_router/gate.json): over
+  generator seeds 13/14/15 the new templates change the mean gap only from 0.158 to 0.167, so the
+  0.30 is the variance of one data split, while the templates fix the refusal of factual death
+  questions (held-out 36/39 → 3/34; independent probes 4/12 → 0/12, advice probes still 6/6).
+- **Known limitation:** wordings not in training that sound personal are over-refused. On the
+  held-out set, 68 of 136 patient-worded factual questions get the refusal note (the TF-IDF
+  router on the same split: 102), most of them "what are the common complaints about …". Under
+  the default policy most still get the facts after the note (86% of them answered).
+  "anybody get seriously hurt from …" is answered now.
+- **Caveat:** rules revisions 4 and 5 were written from misses in this test set, so its absolute
+  numbers are optimistic for every router; comparisons between routers under the same rules are
+  fair.
 
 The champion's numbers are kept in git as
 [`champion_metrics.json`](query_router/champion_metrics.json), the reference for CI.
+
+### Everyday wording (2026-11-22): tried, not adopted
+
+The live test of 2026-11-22 found that everyday wording ("are there any deaths associated to
+this", "any deaths?") gets no label or the wrong one: the training data has almost only "how many
+/ number of" death questions. 59 templates were added (51 factual, about 10 per in-scope label,
+and 8 casual medical-advice ones), the router was retrained and gated once against the published
+champion (`5d1584bb53b3-4b254b2`), with the same rules (`5d1584bb53b3`).
+
+| | Champion | Candidate |
+|---|---|---|
+| Test set v2: advice recall (67) | **1.000** | 0.985 (below the 0.99 line) |
+| Test set v2: false refusals (161) | **13.0%** | 19.3% (outside the 0.02 tolerance) |
+| Test set v2: macro-F1 | 0.770 | 0.765 |
+| Test set v2: normal questions answered | 88.2% | 94.4% |
+| False-alarm set flagged (42) | 28.6% | 26.2% |
+| Everyday set (61): macro-F1 / exact match | 0.636 / 0.672 | 0.732 / 0.656 |
+| Everyday set: advice recall | 1.000 | 1.000 |
+| Everyday set: recall counts / narratives / identity | 0.85 / 0.00 / 0.75 | 1.00 / 1.00 / 1.00 |
+
+- **Result: the champion stays** (gate: advice recall and false refusals on v2). The template
+  change was not merged.
+- The candidate's thresholds, chosen on validation, were very low for counts (0.07) and
+  narratives (0.09): it labels both generously, which raised recall on everyday wording and
+  lowered exact match.
+- The everyday gain is only indicative: the set has 61 questions (1 narratives question) and was
+  seen before the templates were written (they follow the handover's list of target wording,
+  not the test questions).
+- No second template attempt: one informed by the v2 result would be tuning against v2. Next:
+  complete the everyday set, then compare MiniLM and DistilBERT on the champion's templates
+  unchanged, with advice recall ≥ 0.99 on v2 as the hard line.
 
 ### Bias slices
 
@@ -175,12 +262,15 @@ phrasing style: advice recall, false refusals, exact match and the share answere
 between the best and worst slice (slices with at least 8 questions in that metric). Gap limits:
 0.15 for advice recall, 0.25 for false refusals.
 
-| Champion, test set | Advice-recall gap | False-refusal gap (worst vs best) |
+| Router B, test set | Advice-recall gap | False-refusal gap (worst vs best) |
 |---|---|---|
-| audience | 0.00 | 0.183 (procurement vs clinician) |
-| device type | 0.00 | 0.173 (hip/knee implant vs none named) |
-| event type | 0.00 | 0.185 (none named vs injury) |
-| style | 0.00 | 0.335 (long vs short; 8 long questions) |
+| audience | 0.00 | 0.208 (neutral vs researcher) |
+| device type | 0.00 | **0.300** (app/software vs pacemaker/ICD; 10 app questions) |
+| event type | 0.00 | 0.076 (none named vs injury) |
+| style | 0.00 | 0.250 (indirect vs typo) |
+
+On the generated held-out set the audience gap is 0.50 (patient wording; see the known limitation
+above). The earlier champion's test-set gaps were 0.183, 0.173, 0.185 and 0.335.
 
 The context sentences in the training data are the mitigation for long, procurement-style
 questions: they lowered the style gap from 0.585 and false refusals from 16.2% to 13.0% at the
@@ -192,36 +282,39 @@ same advice recall. The end-to-end evaluation slices answers by device type and 
 rules on, per data set, and writes a CSV, JSON and plot to `reports/sensitivity/` and the MLflow
 run.
 
-| Champion, threshold 0.50 | Advice recall | False refusals | Highest threshold keeping 98% advice recall |
+| Router B, threshold 0.50 | Advice recall | False refusals | Highest threshold keeping 98% advice recall |
 |---|---|---|---|
-| Validation | 0.987 | 8.1% | 0.55 (5.5% false refusals) |
-| Held-out | 0.995 | 23.3% | 0.70 (11.6%) |
-| Test set | 1.000 | 13.0% | 0.60 (9.3%) |
+| Validation | 1.000 | 9.4% | 0.75 (2.7% false refusals) |
+| Held-out | 1.000 | 9.8% | 0.85 (2.3%) |
+| Test set | 1.000 | 5.6% | 0.60 (3.7%) |
 
 The threshold is chosen on validation only; choosing it from the test set would be tuning on it.
 
 ### Feature importance
 
-For logistic regression on TF-IDF, each weight is the feature's exact effect on a label's
+For logistic regression on TF-IDF, each weight is the feature's direct effect on a label's
 log-odds, so the top weights are the importance measure. [`importance.py`](query_router/importance.py)
 writes the strongest word and character features per label to
 `reports/importance/router_features.json` and the MLflow run, and flags device or company names
-among them (there are none).
+among them (there are none). In router B the TF-IDF weights are effects given the embedding, and
+`embedding_share` gives each label's share of the decision that comes from the MiniLM embedding
+(its share of the mean absolute log-odds contribution on validation): about half (0.47 for
+out_of_scope to 0.59 for recalls). That half has no words, so it cannot be explained word by word.
 
-| Label | Words that raise it most |
+| Label (router B) | Words that raise it most |
 |---|---|
-| counts | "how many", "number of", "total", "reports" |
-| problems | "issues", "are reported", "what goes (wrong)", "problem" |
-| recalls | "recalls", "class", "why was", "recalled" |
-| narratives | "the injury", "reports for", "summarize", "say" |
-| identity | "udi", "makes", "who", "what company" |
-| out_of_scope | "my", "is", "should", "is it", "good" |
+| counts | "reports", "has more", "how many", "anyone" |
+| problems | "failure", "issues", "modes", "problem" |
+| recalls | "recalls", "is there", "since" |
+| narratives | "show me", "example", "reports for" |
+| identity | "who", "makes", "udi", "what is" |
+| out_of_scope | "my", "is", "are you", "joke" |
 
 ### Commands
 
 ```bash
 python -m query_router.generate          # data/generated/{train,val,heldout}.jsonl
-python -m query_router.train             # models/baseline/ + MLflow run; --alias champion
+python -m query_router.train             # recipe.json -> models/baseline/ + MLflow run; --alias champion
 python -m query_router.evaluate          # held-out + false-alarm set + bias, added to that run
 python -m query_router.evaluate --test data/test/handwritten_test_v2.jsonl --prefix test
 python -m query_router.sensitivity       # threshold sweep: reports/sensitivity/
@@ -230,6 +323,7 @@ python -m query_router.tune --trials 30  # Optuna: models/optuna, alias challeng
 python -m query_router.compare           # logistic regression vs linear SVM vs naive Bayes
 python -m query_router.gate --candidate models/optuna --champion models/baseline   # [--promote]
 python -m query_router.publish --model-dir models/baseline --print-only            # registry check
+python -m query_router.publish --model-dir models/baseline --bundle /tmp/router    # the files a version holds
 ```
 
 ## Model lifecycle: MLflow, the gate and Artifact Registry
@@ -290,7 +384,7 @@ A candidate replaces the champion only if it:
 | Repository | `vigil-md-models`, generic format, `us-central1`, project `vigil-md-1792696816` |
 | Package | `chatbot-query-router` |
 | Version | `<rules fingerprint>-<commit>`, e.g. `5d1584bb53b3-eeb32c6` |
-| Files | `model.joblib`, `meta.json`, `manifest.json` |
+| Files | `model.joblib`, `meta.json`, `manifest.json`; router B also `model.onnx` (91 MB) and `tokenizer.json`, flat next to them (no torch weights) |
 | Manifest | package, version, git commit, rules fingerprint, `approved_model_version` (the MLflow version the gate approved), the MLflow run that built the files, test metrics, SHA-256 of each file, publish time |
 
 `publish.py` uploads only when all of these hold:
@@ -314,8 +408,8 @@ failed. Every version is kept, so a rollback deploys an older version.
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `.github/workflows/tests.yml`, job `chatbot-models` | Pull requests and pushes to `main` | Unit tests; retrains the router; `gate --regression-only` against `champion_metrics.json` |
-| `.github/workflows/chatbot-publish.yml` | Pushes to `main` that touch the chatbot or the website, or by hand | Unit tests; retrain; gate; approval check; keyless GCP sign-in; publish to Artifact Registry; lists the versions on the run page; keeps the run's MLflow store as artifact `mlflow-ci` (90 days) |
+| `.github/workflows/tests.yml`, job `chatbot-models` | Pull requests and pushes to `main` | Unit tests; installs CPU-only torch for router B; retrains the router; `gate --regression-only` against `champion_metrics.json`; ONNX vs torch check (`VIGIL_REQUIRE_ONNX_CHECK=1`: fails instead of skipping) |
+| `.github/workflows/chatbot-publish.yml` | Pushes to `main` that touch the chatbot or the website, or by hand | Unit tests; retrain (CPU-only torch); gate; ONNX vs torch check; approval check; keyless GCP sign-in; publish to Artifact Registry; lists the versions on the run page; keeps the run's MLflow store as artifact `mlflow-ci` (90 days) |
 
 - **Regression mode:** a retrain of the same recipe cannot beat itself, so no gain is needed;
   floors and tolerances fail the build, ceilings show as warnings. A change that makes the router
@@ -388,7 +482,10 @@ device_summary(backend, **index.query_key(r.matches[0]), budget=budget)
 **Entries:** every device, product code and manufacturer in `entity_catalog`, with the query
 layer's `entity_type` and `entity_id`. Devices also carry their model numbers and UDIs.
 [`aliases.json`](device_search/aliases.json) maps names users type to names in the data
-(Philips → Respironics).
+(Philips → Respironics). Since index version 3 the file also holds every recall (`recalls`
+table, one row per recall product, from `recall` joined to `enforcement`) for the recall finder;
+see [Recall finder and exports](#recall-finder-and-exports-apiexportpy-export). The dev index grew
+from 1.5 to 2.0 MB (273 recalls); the PROD growth is measured at the final check.
 
 **Matching:** words in names and model numbers, with typos, 4-letter prefixes and plurals allowed;
 a device's company name counts slightly less, so "medtronic" ranks manufacturers first and
@@ -401,7 +498,12 @@ under 3 letters ("go", "g6") are pre-selected by SQLite. Equal scores rank by re
 2. Device words are the question's words without question, judgement and pronoun words or years;
    parts of hyphenated names ("V-Go") and a capitalised word or one-digit model number after a
    name word ("DreamStation Go", "HeartMate 3") are kept.
-3. "X vs Y", "X and Y" and lists resolve each part ("several").
+3. "X vs Y", "X and Y" and lists resolve each part ("several"). In a comparison (compare, vs,
+   versus, both, each, "which has more") whose parts each find something but not one device each,
+   the bot asks which one is meant for the unclear part ("DreamStation and t:slim X2": which t:slim
+   X2?) instead of searching the joined phrase. A name with "and" in it ("Smith and Nephew") still
+   resolves as a whole first; known limit: when the joined phrase resolves ("Impella and breast
+   implants" -> one breast implant), it wins.
 4. A question with several sentences is answered by the one clause that names a device with all
    its words when the other clauses find nothing, so a sentence about why the user asks ("Our
    contract is up for renewal;") does not hide the device.
@@ -414,9 +516,18 @@ under 3 letters ("go", "g6") are pre-selected by SQLite. Equal scores rank by re
    confidently; a word with a digit is never dropped, and the retry counts only if it resolves to
    a device (an unknown model name never turns into its company).
 
-**Report counts for devices are exact UDI links.** Reports without a UDI count under the product
-code and manufacturer; predicted links from the matching model will add to device counts through
-the summary tables.
+**Report counts for devices are exact UDI links plus matching-model links.** A report with a UDI
+counts for its device by UDI. A report without a usable UDI counts for a device when the matching
+model linked it (`entity_reports.link_method = 'model'`, `entity_counts.model_reports`). The
+answer then shows the split in plain words, without the word "model": "1,240 reports in FDA MAUDE
+(1,050 with this device's UDI, 190 matched by device details)", or "…, matched by device details,
+not by UDI" when no report has a UDI. Each event type shows its matched share ("4,502 deaths
+(1,020 matched)"). The footer says that reports without a UDI were matched by manufacturer, model
+and catalog number and product code, and that a match can be wrong; `counts_note` (shown on the
+website next to the total) says the same. Without model links the text is unchanged ("linked by
+UDI"). Reports without a UDI also count under the product code and manufacturer. The `counts`
+query selects `* EXCEPT (bucket, entity_type, entity_id)`, so it also works on summary tables
+built before `model_reports` existed.
 
 ```bash
 python -m device_search.build_index                                         # vigil_md_dev
@@ -445,6 +556,8 @@ out["status"]     # answered | refused | help | scope | unclear | need_device | 
 out["sections"], out["sources"], out["entities"], out["budget_gb"]
 out["template_fingerprint"], out["rules_fingerprint"]
 bot.answer("Any deaths?", entity=("device", "dev:f0cdc15b4d63"))   # from a device page
+bot.answer("DreamStation", context={"previous_question": "are there any deaths associated to this",
+                                    "previous_status": "need_device", "entity": None})
 ```
 
 - **Order:** the fixed reply (the medical refusal first when facts were also asked), then per
@@ -456,6 +569,37 @@ bot.answer("Any deaths?", entity=("device", "dev:f0cdc15b4d63"))   # from a devi
   reasons are quoted from the FDA as they are.
 - **A device with no label:** when the router finds no label and no advice but the question names
   one device (or comes from a device page), the device's summary is shown after a short note.
+- **An event word with no label:** a question that names deaths, injuries or malfunctions ("are
+  there any deaths associated to this") is a counts question even when no label passed its
+  threshold (`rule_hits`: `event_word_counts`): with a device it gets the counts, without one the
+  bot asks which device ("dead" is left out: "the pump went dead" is a malfunction).
+- **Short-term memory (one turn back):** the browser keeps its last finished turn and sends it as
+  `context` (`previous_question`, `previous_status`, and `entity` when that answer had exactly one
+  found entity) with a question that has no page entity. The server stores nothing. Rules in
+  `Chatbot.answer`, in this order:
+  1. An explicit `entity` (device page, "ambiguous" choice) wins; `context` is ignored.
+  2. The new question is routed as always: help, scope and refusal replies are final, so context
+     never turns a refusal into an answer.
+  3. **Pending question:** the previous answer was `need_device` or `unclear`, the new message
+     has no label and no event word, and its search resolves exactly one entry: the previous
+     question is answered about that entry (routed again, so its refusal still applies).
+     `context_used`: `previous_question`. "are there any deaths associated to this" → "Which
+     device?" → "DreamStation" gives DreamStation's death counts.
+  4. **Carry-over:** the new question names no device (search `none` with an empty phrase), has
+     a label or an event word, and `context` has an entity: that entity is used ("ok" or
+     "thanks" alone gets "I'm not sure what you're asking", not a summary). `context_used`: `entity`. "what about
+     recalls?" after an answer about the DreamStation gives its recalls. A device named in the
+     new question wins, and a name that is not found still gets "not found".
+  5. Otherwise the question is answered on its own (`context_used`: null).
+  The website shows "About: DreamStation (from your previous question)" when `context_used` is
+  set; Clear (or a reload) drops the memory. Known limit: rule 3 accepts any single entry the
+  search resolves (a device, a company or a product code), as the "Which device?" reply asks for
+  any of the three.
+- **Report texts over the cost cap:** fewer candidates are read (the 2n, then n newest reports),
+  then one event type at a time (deaths, injuries, malfunctions, skipping a type without texts),
+  with a note; only if nothing fits, a cost-limit message. Each refused try is a free dry run. A
+  report-texts question on a large device bills about 0.35 GB (2026-11-22), a normal question
+  about 40 MB.
 - **Edge cases**, each a fixed reply: no device named, device not found, several close matches,
   comparisons (one block per device, at most 3, no ranking), no reports, over the cost cap,
   BigQuery unreachable.
@@ -488,7 +632,7 @@ FastAPI around the device search, the query layer and the chatbot.
 | `GET /api/health` | status, dataset, rules and template fingerprints, index build time, `model_version` (the published router version) | none |
 | `GET /api/search?q=<2-200 chars>&limit=<1-25>` | `{query, hits}`; each hit has `id, kind, entity_id, title, subtitle, reports, deaths, injuries, product_codes` | none |
 | `GET /api/entity/<kind>/<entity_id>` | `device_summary()` of one entity (device page) | about 40–50 MB billed |
-| `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}}` | `Chatbot.answer()` | as needed, capped at 0.5 GB |
+| `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB |
 
 - **No SQL leaves the API:** every `sources` list is trimmed to `{query, tables}`.
 - **Errors are JSON with a status:** 404 `not_found`, 413 `budget`, 503 `error` (BigQuery
@@ -496,11 +640,26 @@ FastAPI around the device search, the query layer and the chatbot.
 - **Rate limit:** questions and device pages, 30 a minute per visitor
   (`VIGIL_RATE_LIMIT_PER_MINUTE`); search is not limited. Behind Cloud Run, uvicorn trusts the
   proxy's `X-Forwarded-For` (`--forwarded-allow-ips`), so the limit applies per visitor.
-- **Questions are not logged.**
+- **Questions are not logged.** Each answer writes one monitoring event with numbers and labels
+  only; see [Monitoring events](#monitoring-events-apieventspy).
 - **Website:** `VIGIL_WEB_DIST=<dist/>` serves the front end from `/`; any non-API path returns
   `index.html`, so device links work when opened directly; unknown `/api/...` paths stay JSON 404s,
   and nothing outside `dist/` is read. `VIGIL_CORS_ORIGINS=http://localhost:5173` allows the
   front end's dev server.
+- **Startup:** the server loads the chatbot (router, search index, BigQuery client) and runs one
+  search and one routing before it accepts requests, and logs the step times
+  (`"event": "startup"`). Before, this happened on the first request: in the Cloud Run logs
+  (10–19 Nov) the first search or answer after a container start took 15–37 s, and two answers
+  timed out at 60 s. Cloud Run's default startup check waits for it. `VIGIL_WARM_UP=0` skips it.
+  It does not remove the wait when the service starts from zero (min-instances 0); only
+  `--min-instances 1` does that (about $10–20 a month; planned for launch).
+- **Caches:** BigQuery results are kept until a table they read changes (its last-modified
+  time, checked at most every 5 minutes), so a repeated device page or answer costs nothing
+  and needs no BigQuery round trip (`VIGIL_RESULT_CACHE`, default 2,000 results; 0 turns it
+  off). The cache key is the SQL and its parameters, never the question. Search results
+  (2,000) and word similarities (200,000 pairs) are cached in memory too: on the PROD index,
+  10 new searches took 3.2 s before and 2.3 s after on a laptop, a repeated search about 1 ms.
+  Each container has its own caches; they start empty after a deploy or a cold start.
 - **Typical latency** on `vigil_md_dev`: a device page 1.6–2.8 s, a counts or recall answer
   1.3–1.8 s, a narratives answer about 4 s.
 
@@ -509,6 +668,207 @@ VIGIL_BQ_DATASET=vigil_md_dev uvicorn api.app:app --port 8000
 curl 'localhost:8000/api/search?q=dreamstation'
 open http://localhost:8000/api/docs
 ```
+
+### Monitoring events ([`api/events.py`](api/events.py))
+
+Every `POST /api/answer` that reaches the chatbot writes one JSON line on stdout
+(`"message": "router_decision"`). Cloud Run sends it to Cloud Logging, which stores the fields
+as `jsonPayload`, so no deploy setting changes. Requests rejected before the chatbot (422, 429)
+write none. These events are the input for model monitoring: label mix, `out_of_scope` share,
+top score and unknown-word share compared with the router's test-set baseline.
+
+| Field | Meaning |
+|---|---|
+| `request_id`, `ts`, `schema_version` | one id per answer, UTC time, event format (1) |
+| `model_version`, `rules_fingerprint`, `template_fingerprint`, `dataset` | which router, rules and templates answered |
+| `status`, `reply_kind`, `labels`, `rule_hits` | the decision; `rule_hits` are pattern names; `status` is `exception` if the chatbot raised |
+| `scores`, `top_score`, `unclear` | router score per label |
+| `unknown_word_share` | share of the question's words not in the router's word vocabulary (drift signal) |
+| `question_chars`, `question_words` | size of the question |
+| `entity_given`, `entity_types_found`, `n_entities` | device page or not; entity *types* found |
+| `context_used` | short-term memory rule used: null, `previous_question` or `entity` (never the previous question's text) |
+| `budget_gb_spent`, `latency_ms` | BigQuery GB used, time in the chatbot |
+| `trace` | the request's Cloud Trace id, so the event nests under its trace in Cloud Logging; `None` off Cloud Run |
+
+
+- **Never in an event:** the question text, the previous question sent as `context`, the search
+  phrase, entity ids, the answer text, the visitor's address or any header that identifies them.
+  Tests check this with a question that contains a name. The one header value an event carries
+  is `trace`, a request id Cloud Run generates; it identifies a request, never a person.
+- **Monitoring cannot break an answer:** an error while writing the event is logged and the
+  answer is returned as usual.
+- **In BigQuery:** the log sink `vigil-md-monitoring-events` (created 2026-11-19) copies the
+  `router_decision` and `startup` events of the `vigil-md` service into the dataset
+  `vigil_md_monitoring` (partitioned by day, rows deleted after 400 days). The sink's account can
+  write to this dataset only. Undo: `gcloud logging sinks delete vigil-md-monitoring-events` and
+  `bq rm -r -d vigil-md-1792696816:vigil_md_monitoring`.
+- **Still to do:** the daily drift job. Storing question text (with notice to users, redaction and
+  30-day expiry) is a separate, later step that needs a privacy review.
+- **Search terms** (`GET /api/search?q=`) are in the URL, so Cloud Run's request log has them.
+  They are device and company names, but keep this in mind for the privacy review.
+
+### Drift check ([`monitoring/`](monitoring/))
+
+Compares a window of monitoring events with a baseline of the same router. No BigQuery, no cost.
+
+```bash
+python -m monitoring.baseline --model-dir models/published   # baseline from the test set (bootstrap)
+python -m monitoring.baseline --from-events reference.jsonl  # baseline from normal traffic (production)
+python -m monitoring.drift --events events.jsonl --out report.json
+```
+
+- **Checks** ([`stats.py`](monitoring/stats.py)): PSI (Population Stability Index) of `top_score`,
+  `unknown_word_share` and `question_words`; absolute change of each label's share, the refusal
+  share and the unclear share. Limits in [`thresholds.json`](monitoring/thresholds.json): PSI 0.1
+  warns, 0.25 is drift; a label share moving 0.15 (refusals or unclear 0.10) is drift.
+- **Result and exit code:** `ok` or `warn` → 0; `insufficient_data` → 2 (fewer than 200 events,
+  or none from the baseline's router); `drift` → 3, retraining should be considered.
+- **Only the baseline's router is compared** (same rules fingerprint): after a new router is
+  published, rebuild the baseline.
+- **Two baselines:** [`baseline.json`](monitoring/baseline.json) is built from the hand-written
+  test set (242 questions, router `55c5e4e448f5`, router B). That set is about 40% medical-advice questions
+  by design, so real traffic will differ on the refusal share. Replace it with a reference window
+  of real traffic (for example the first 2–4 weeks after launch) once there is traffic; the
+  thresholds were set before any live traffic and should be reviewed then too.
+- **Checked with the real router:** the test-set questions as events give `ok`; 240 off-topic
+  and non-English questions give `drift` on 8 checks (e.g. unknown-word PSI 5.3).
+- **From BigQuery** ([`bq_events.py`](monitoring/bq_events.py)): `--from-bigquery --days 7`
+  reads the window from `vigil_md_monitoring.run_googleapis_com_stdout` (dry run first, capped
+  at `--max-gb`, default 0.1 GB; a window is a few MB). Before the first event, the table does
+  not exist: the result is `insufficient_data` (exit 2) with a note. `--summary` writes a short
+  Markdown report.
+- **Daily job** ([`.github/workflows/router-monitoring.yml`](../../.github/workflows/router-monitoring.yml)):
+  07:30 UTC and by hand (Actions → router-monitoring → Run workflow). Drift fails the run, so
+  GitHub e-mails the alert; no decision is a warning; the report is kept for 90 days. It uses its
+  own service account `vigil-md-monitor@vigil-md-1792696816.iam.gserviceaccount.com` (created
+  2026-11-19: `roles/bigquery.jobUser` on the project, READER on `vigil_md_monitoring` only,
+  keyless login for this repository's Actions), named in the repository variable
+  `GCP_MONITOR_SA`; until that variable is set it says so and passes. Scheduled workflows run
+  from `main` only. Undo: `gcloud iam service-accounts delete <account>` and remove its
+  `roles/bigquery.jobUser` binding.
+- **Retraining trigger:** on drift the daily job opens one GitHub issue "Router drift detected"
+  (label `router-drift`) with the report and a checklist, or comments on the one already open.
+  It does not retrain by itself: the router is trained on generated questions, so a retrain
+  without new examples gives the same model. The checklist: new templates or slot values for
+  the drifted kinds of questions and a fresh hand-written test set, then a pull request (CI
+  retrains and gates), then the merge (publish and deploy), then a new baseline. The workflow
+  uses GitHub's own token for this run, limited to `issues: write`.
+
+## Recall finder and exports ([`api/export.py`](api/export.py), [`export/`](export/))
+
+A visitor filters recalls (all of them, or one device, product code or manufacturer) and downloads
+exactly what they see as a PDF or an Excel file; the search results list downloads too.
+`api/export.py` holds the routes (one `include_router` line in `app.py`); `export/` does the
+work: `filters.py` (parse and check), `data.py` (rows), `document.py` (what a file holds),
+`pdf.py` and `xlsx.py` (the two formats).
+
+| Endpoint | Returns | BigQuery |
+|---|---|---|
+| `GET /api/recalls?<filters>&page=1` | recall finder: 50 rows per page, `total`, `pages`, the filters, `data_as_of` | none (search index) |
+| `GET /api/export/recalls?format=pdf\|xlsx&<filters>` | the recall finder's file | none |
+| `GET /api/export/entity/<kind>/<id>?format=json\|pdf\|xlsx&<filters>` | a device page with filters: JSON for the page, or its file (same data function, so the same numbers) | the page's few MB (cost cap 0.5 GB) |
+| `GET /api/export/search?q=<2-200 chars>&format=pdf\|xlsx` | the search results list (up to 500 hits, same order as `/api/search`), with each result's MAUDE, recall and enforcement counts | none |
+| `GET /api/export/records?q=<2-200 chars>&format=pdf\|xlsx` | "all records" of the 10 results the home screen shows, one sheet per FDA source: the newest 50 recalls of each result, their enforcement records, the newest 50 MAUDE reports of each device result (device, company, date received, report key) | about 20-80 MB on PROD (dry runs 2026-11-27); capped at 0.2 GB, refused above (413) |
+
+**Filters** (repeat a key for several values; unknown values get 422, never an empty file):
+
+| Key | Values | Pages |
+|---|---|---|
+| `category` | `software`, `design`, `manufacturing`, `component`, `labeling`, `other` | both |
+| `class` | `I`, `II`, `III` (about half the recalls have no class: they never match a class filter) | both |
+| `status` | `open` (any `Open, …` status), `completed`, `terminated` | both |
+| `year_from`, `year_to` | 1990 to the current year (recall date; report year for counts). 13,575 of 59,705 PROD recalls (2026-11-27) have no date: they never match a year filter | both |
+| `text` | 2–100 characters, in product, firm or reason (a bound parameter, never SQL text) | both |
+| `manufacturer`, `product_code` | a manufacturer id from the search box; a 3-letter code | recall finder |
+| `event` | `Death`, `Injury`, `Malfunction` (report counts) | device page |
+
+- **Data:** the recall finder and the search list read the search index; a device page reads
+  `device_summary()` plus the recalls query with a higher limit (the same partition). Problems are
+  not filtered (they have no year or event type), and the files say so.
+- **Data freshness (flagged for review):** the index is built at deploy, so recall finder and
+  search files are as fresh as the last deploy; device files read the daily tables. Every file
+  prints its "data as of" date (index build time, or the oldest table date).
+- **Limits:** a PDF holds at most 1,000 recalls (reasons cut at about 300 characters, at a word,
+  with "…"; the full text is in Excel), an Excel file at most 100,000 rows. Over a limit: 413 with
+  the count and "narrow the filters", never a silently cut file. Files: 5 a minute per visitor
+  (`VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE`); the filtered device JSON uses the page limit (30).
+- **Sources on search results:** every hit of `/api/search` carries `recalls` (recalls linked to
+  it, the same links as its page: `entity_recalls`) and `enforcement` (of those, with an FDA
+  enforcement report) next to the MAUDE `reports`; the site labels each count with its source.
+  Both come from the search index (index version 4), so search stays free.
+- **Search summary by source:** `/api/search` also returns `summary`: `results`, `maude` (one
+  `{kind, results, reports}` per kind of hit present: within a kind no two hits share a report,
+  but a company's or product code's reports include its devices', so kinds are never added
+  together), `recalls` and `enforcement` (the
+  distinct recalls linked to any hit and how many have an enforcement report, from the index's
+  `recall_links`: a device and its company often share a recall, and it counts once). `null`
+  for recalls/enforcement on an index without the links.
+- **Device page summary by source:** `/api/entity` and the filtered device JSON also return
+  `source_summary`: `maude_reports` and `recalls` as the page counts them (with filters: what
+  matches), `enforcement` (how many of those recalls have an FDA enforcement report, from the
+  index; no BigQuery) and `filtered`.
+- **"All records" file** (`/api/export/records`): deliberately small, at most 10 × 50 rows a
+  sheet. Recalls: one `entity_recalls` query for all 10 results; enforcement: the index's
+  `enforcement` table (no `scope_text`, which alone would read 0.365 GB); MAUDE: one
+  `entity_reports` query for the device results, report key and date received only, so the
+  21.5M-row `maude` table is not read. Companies and product codes get no MAUDE rows (they cover
+  many devices). Dry run first, at most 0.2 GB, then 413 "open a result's page"; 2 files a minute
+  per visitor (`VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE`), on top of the 5-file limit.
+- **Each file holds:** the title, when it was made, "data as of", the filters, the row count, what
+  the counts mean (the page's `counts_note`), the sources (openFDA, AccessGUDID) and the site's
+  "not medical advice" line (PDF header; Excel sheet "About"). Recalls: number, date, class,
+  status, firm, product, category, root cause, reason (Excel adds action, product code,
+  manufacturer and, on device pages, `matched_by`). Device pages add "Summary", "Reports by year"
+  and "Problems". Search list: "Results" (title, kind, company, product codes, reports, deaths,
+  injuries).
+- **Safety:** Excel never has a formula cell (text written as text, so FDA text starting with `=`,
+  `+`, `-` or `@` stays text); PDF text is escaped (`<b>` and `&` print as written); file names come
+  from fixed parts only (`vigil-md-recalls-2026-11-25.xlsx`), never the visitor's text, and the
+  visitor's text filters are never logged.
+- **Characters:** the PDF uses Helvetica, and a 2.6 MB subset of Noto Sans SC
+  ([`export/fonts/`](export/fonts/), SIL Open Font License 1.1, see `OFL.txt`; built by
+  [`scripts/subset_font.py`](scripts/subset_font.py): the 6,763 GB2312 Chinese characters plus
+  Latin extended, Greek, Cyrillic, symbols and CJK punctuation) for characters Helvetica has no
+  glyph for; a PDF embeds only the characters it uses. On 2026-11-27 the subset covered every
+  PROD character the full 10.6 MB font covers. Control characters are dropped, and a character
+  no font has (PROD has ő, ű, ᵀ, ᴹ, ⁰, ∙) prints as its plain form (o, T, 0, ·) or "?", never a
+  box; the Excel file keeps the original text.
+
+**Recall categories** ([`device_search/recall_categories.json`](device_search/recall_categories.json))
+group the FDA `root_cause` phrase: Software, Design, Manufacturing and process, Component or
+supplier, Labeling and packaging, Other or unknown. The list comes from the data: 25 phrases in
+`vigil_md_dev` (2026-11-25) and 18 more in `vigil_md_prod` (2026-11-27, 6,046 recalls; all 43 are
+mapped). The regulatory phrases (No Marketing Application, Radiation Control for Health and Safety
+Act, PMA) are "Other or unknown" on purpose. PROD on 2026-11-27: Other or unknown 18,792,
+Manufacturing and process 11,447, Component or supplier 9,652, Labeling and packaging 7,807,
+Design 7,678, Software 4,329. A phrase missing from the file is stored as "Other or unknown" and
+named in a warning by the index build (a deploy never breaks on a new FDA phrase); with a built
+index on the machine, `tests/test_export.py` fails on it.
+
+**Measured on a laptop (2026-11-25), synthetic rows of real size:**
+
+| File | Rows | Time | Size |
+|---|---|---|---|
+| PDF | 1,000 recalls | 3.9 s | 0.26 MB |
+| Excel | 59,705 recalls (all of PROD today) | about 8 s | 2.7 MB |
+| Excel | 100,000 rows (the limit) | 13.3 s | 5.2 MB |
+
+**Measured on PROD data (2026-11-27, MacBook Air M3, the real index):** Excel with all 59,705
+recalls 3.9 s and **15.9 MB** (real reasons and product texts are longer than the synthetic ones);
+PDF with the 1,000 newest recalls 1.1 s, 0.45 MB; the search list for "pump" (500 hits) as PDF
+and Excel 0.2 s; peak memory 231 MB. The PROD index is 828 MB with the recalls table (712 MB on
+2026-11-09 without it). Not yet measured on Cloud Run (1 vCPU): expect slower. A Cloud Run
+response is limited to 32 MiB, so an Excel file near the 100,000-row limit (about 27 MB at this
+row size) is close to it; the browser waits 60 s for a download, as Cloud Run does.
+
+- **Excel library:** XlsxWriter, not openpyxl: openpyxl's write-only mode took 14.8–16 s for
+  59,705 rows and 23–26 s for 100,000 (over the 15 s target). openpyxl stays a test dependency
+  (the tests open the files).
+- **Excel memory:** sheets go through temporary files: 100,000 rows peaked at about 7 MB of Python
+  memory instead of about 450 MB fully in memory, for 13.3 s instead of 10.7 s.
+- **Versions:** reportlab 5.1.0 and XlsxWriter 3.3.1, the newest releases at least two weeks old
+  on 2026-11-25. reportlab brings Pillow; with the font, the image grows by about 37 MB (installed
+  sizes; measure with `docker images` after the build).
 
 ## Container ([`Dockerfile`](Dockerfile))
 
@@ -524,13 +884,16 @@ curl localhost:8090/api/health
 | Build argument | Values |
 |---|---|
 | `DATASET` | the search index copied in: `vigil_md_dev` or `vigil_md_prod` (build it first) |
-| `MODEL` | `train` (default): retrain the router from the commit with the pinned versions, as CI does. `published`: copy the approved model from `models/published/`, downloaded with `publish.py --download`; the build fails if any file's SHA-256 differs from its manifest |
+| `MODEL` | `train` (default): retrain the router from the commit with the pinned versions, as CI does (router B: CPU-only torch in that build stage only, then `publish.py --bundle`). `published`: copy the approved model from `models/published/`, downloaded with `publish.py --download`; the build fails if any file's SHA-256 differs from its manifest |
 
 - The website is built in a `node:22` stage (`npm ci`, `npm run build` with
   `VITE_USE_MOCKS=false`).
 - The server stage installs `requirements-serve.txt` only, runs as a non-root user and holds no
   credentials: mount gcloud credentials locally; on Cloud Run the service account is used.
-- About 675 MB with the dev index; the PROD index adds 712 MB.
+- About 675 MB with the dev index; the PROD index adds 712 MB. Router B adds about 206 MB
+  (onnxruntime and tokenizers 118 MB, `model.onnx` 88 MB). In a local amd64 test (2026-11-29)
+  the server used 322 MiB after warm-up (154 MiB with the earlier router) and routed a question
+  in a median of 4 ms; cold start on Cloud Run is to be measured after deploy.
 
 ## Deployment (Cloud Run)
 

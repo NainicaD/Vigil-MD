@@ -45,7 +45,7 @@ defaults:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write          # lets the job ask GCP for a short-lived token (no stored key)
@@ -68,6 +68,26 @@ jobs:
       - name: Run the tests
         run: pytest -q -rs
 
+      # Router B (recipe.json "minilm_tfidf") needs torch to train and to export the encoder to
+      # ONNX. CPU-only build from PyTorch's index: the PyPI one pulls the CUDA toolkit (GBs).
+      # The image never gets torch (requirements-serve.txt).
+      - name: Which router the recipe trains
+        id: recipe
+        run: echo "model=$(python -c "import json; print(json.load(open('query_router/recipe.json'))['model'])")" >> "$GITHUB_OUTPUT"
+
+      - name: Install torch (CPU only) and the MiniLM extras
+        if: startsWith(steps.recipe.outputs.model, 'minilm')
+        run: |
+          pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-tf.txt
+
+      - name: Cache the MiniLM encoder download (pinned revision, embed.DEFAULT_REVISION)
+        if: startsWith(steps.recipe.outputs.model, 'minilm')
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: hf-all-MiniLM-L6-v2-1110a243fdf4706b3f48f1d95db1a4f5529b4d41
+
       # MLflow writes to the runner's temp folder (outside the checkout, so publish.py sees a
       # clean tree); the store is kept below as the run's "mlflow-ci" artifact.
       - name: Retrain the router and run the model gate
@@ -79,6 +99,16 @@ jobs:
           python -m query_router.generate
           python -m query_router.train
           python -m query_router.gate --candidate models/baseline --regression-only
+
+      # The site serves router B with ONNX Runtime, not torch: the retrained model's ONNX
+      # encoder must give the torch embeddings and identical routing decisions. Required mode:
+      # a missing model or library fails instead of skipping.
+      - name: ONNX serving decides like torch (router B)
+        if: startsWith(steps.recipe.outputs.model, 'minilm')
+        env:
+          VIGIL_ROUTER_DIR: models/baseline
+          VIGIL_REQUIRE_ONNX_CHECK: "1"
+        run: pytest tests/test_onnx_embed.py -q -rs
 
       - name: Keep this run's MLflow record (training run, model version, metrics)
         if: always()
@@ -199,7 +229,8 @@ jobs:
           gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$PROJECT" \
             --service-account "$RUNTIME_SA" --min-instances 0 --max-instances 2 \
             --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
-            --set-env-vars VIGIL_BQ_DATASET="$DATASET" --no-traffic --tag "$REV_TAG" --quiet
+            --set-env-vars VIGIL_BQ_DATASET="$DATASET",VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3 \
+            --no-traffic --tag "$REV_TAG" --quiet
           describe() { gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" "$@"; }
           echo "revision=$(describe --format='value(status.latestCreatedRevisionName)')" >> "$GITHUB_OUTPUT"
           url=$(describe --format=json | python -c "import json, os, sys; print(next(t['url'] for t in json.load(sys.stdin)['status']['traffic'] if t.get('tag') == os.environ['REV_TAG']))")
@@ -225,7 +256,22 @@ jobs:
       - name: Move all traffic to the new revision
         env:
           REVISION: ${{ steps.deploy.outputs.revision }}
+          TAG_URL: ${{ steps.deploy.outputs.url }}
         run: |
+          # A tracked HOLD file keeps traffic where it is: the revision is still built, deployed
+          # and smoke-tested, but a rollback is not undone by the next merge. deployment/README.md.
+          # relative to the default working-directory (Model-Development/chatbot)
+          HOLD=deployment/HOLD
+          if [ -f "$HOLD" ]; then
+            echo "::warning::Deploy hold in place - traffic NOT moved to $REVISION."
+            { echo "### Deploy hold in place - traffic not moved"; echo "";
+              echo "- built and smoke-tested \`$REVISION\`, but left traffic where it was";
+              echo "- preview it at its tag URL: $TAG_URL";
+              echo "- release it by deleting \`$HOLD\` (that merge promotes as usual)"; echo "";
+              echo "Reason given in \`HOLD\`:"; echo ""; sed 's/^/> /' "$HOLD";
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           gcloud run services update-traffic "$SERVICE" --to-revisions "$REVISION=100" \
             --region "$REGION" --project "$PROJECT"
           # drop the tag URLs of earlier CI deploys (their revisions stay, for a manual rollback)
@@ -234,6 +280,6 @@ jobs:
           if [ -n "$old" ]; then
             gcloud run services update-traffic "$SERVICE" --remove-tags "$old" --region "$REGION" --project "$PROJECT"
           fi
-          { echo "### Deployed to Cloud Run (private)"; echo "";
+          { echo "### Deployed to Cloud Run"; echo "";
             echo "- revision \`$REVISION\`, image \`$IMAGE\`"; echo "- router \`$VERSION\`, dataset \`$DATASET\`";
             echo "- the previous revision stays available: \`gcloud run services update-traffic $SERVICE --to-revisions <revision>=100\`"; } >> "$GITHUB_STEP_SUMMARY"
