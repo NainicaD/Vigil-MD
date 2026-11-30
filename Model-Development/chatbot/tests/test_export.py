@@ -668,9 +668,9 @@ def test_the_font_is_the_subset_and_licensed():
 
 def test_the_index_gives_right_answers_to_many_threads_at_once(index):
     """The API answers requests in worker threads that share one DeviceIndex. Banu's load test
-    (Load-Testing/README.md, 2026-11-30) got HTTP 500s and an almost empty Excel file served as a
-    success when they shared one SQLite connection. Every thread must get the same answers as
-    one thread alone, with no error."""
+    (Deployment/Load-Testing/README.md, 2026-11-30) got HTTP 500s and an almost empty Excel file
+    served as a success when they shared one SQLite connection. Every thread must get the same
+    answers as one thread alone, with no error."""
     import threading
     every, some = parse(""), parse("class=I")
     want = (data.count_recalls(index.con, every), data.find_recalls(index.con, every, limit=1000),

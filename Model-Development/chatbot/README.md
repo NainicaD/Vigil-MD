@@ -470,7 +470,7 @@ An **entity** is `(entity_type, entity_id)`, the same in the summary tables and 
 and the chatbot share it. It runs on a local SQLite file (`data/search/<dataset>.sqlite`, not in
 git) built from `entity_catalog` and `device_catalog`; searching costs nothing. The file is opened
 read-only, and each API thread reads it through its own connection: one shared connection gave
-errors and an incomplete Excel file under load (`Load-Testing/README.md`, 2026-11-30).
+errors and an incomplete Excel file under load (`Deployment/Load-Testing/README.md`, 2026-11-30).
 
 ```python
 from device_search import DeviceIndex
@@ -899,8 +899,8 @@ curl localhost:8090/api/health
 
 ## Deployment (Cloud Run)
 
-The website and API run as one private Cloud Run service; only signed-in project members can call
-it.
+The website and API run as one public Cloud Run service (since 2026-11-29; see "Public access" below).
+The whole deployment, monitoring and retraining: [`Deployment/README.md`](../../Deployment/README.md).
 
 | What | Value |
 |---|---|
@@ -933,7 +933,7 @@ Wait until the push ends with `pushing manifest … done` before deploying.
 ```bash
 gcloud run deploy vigil-md --image $IMG --region us-central1 --project vigil-md-1792696816 \
   --service-account vigil-md-chatbot@vigil-md-1792696816.iam.gserviceaccount.com \
-  --no-allow-unauthenticated --min-instances 0 --max-instances 2 \
+  --min-instances 0 --max-instances 2 \
   --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
   --set-env-vars VIGIL_BQ_DATASET=vigil_md_prod
 ```
@@ -944,7 +944,7 @@ gcloud run deploy vigil-md --image $IMG --region us-central1 --project vigil-md-
 U=https://vigil-md-292904548224.us-central1.run.app
 curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" $U/api/health   # model_version
 gcloud run services proxy vigil-md --region us-central1 --project vigil-md-1792696816 --port 8091
-# open http://localhost:8091 (the private service through your login)
+# open http://localhost:8091 (through your login; the public URL works too)
 ```
 
 On a running instance a question takes about 2–9 s. The first request after the service scales to
@@ -967,7 +967,7 @@ it downloads the router version just published, restores or rebuilds the `vigil_
 `api/deploy_check.py` then calls that revision: `/api/health` must report the published router
 version, `vigil_md_prod` and a built index, and a search must find something. Only then does all
 traffic move to the new revision. If anything fails, the previous revision keeps serving. The
-service's access is not changed (it stays private). The job runs once the repository variable
+service's access is not changed (public since 2026-11-29). The job runs once the repository variable
 `GCP_DEPLOY_SA` is set; one-time setup (Owner on the project):
 
 ```bash
@@ -992,11 +992,13 @@ gcloud iam service-accounts add-iam-policy-binding $SA --project $P --role roles
 Then add the repository variable `GCP_DEPLOY_SA` = `github-ci-deployer@vigil-md-1792696816.iam.gserviceaccount.com`
 (it uses the same `GCP_WIF_PROVIDER` as the publish step).
 
-**Make it public:** with the BigQuery daily query quota and budget alerts in place, grant
-`gcloud run services add-iam-policy-binding vigil-md --region us-central1 --project
-vigil-md-1792696816 --member=allUsers --role=roles/run.invoker` (undo with
-`remove-iam-policy-binding`). The per-question cap, the rate limit and the 2-instance maximum
-bound the cost of each visitor; the daily quota bounds the total.
+**Public access:** the service is public since 2026-11-29 (`allUsers` holds `roles/run.invoker`;
+[`deployment/public_access.sh`](deployment/README.md) publishes and rolls back). The per-question
+cap, the rate limits and the 2-instance maximum bound the cost of each visitor; the daily query
+quota bounds the total. A deploy without `--allow-unauthenticated` / `--no-allow-unauthenticated`
+(as above, and as CI does) keeps access as it is; `--no-allow-unauthenticated` would make it
+private again. To make it private on purpose: `gcloud run services remove-iam-policy-binding
+vigil-md --region us-central1 --project vigil-md-1792696816 --member=allUsers --role=roles/run.invoker`.
 
 **Cost:** the service scales to zero, so idle time costs nothing; `--min-instances 1` removes the
 cold start for about $10–20 a month. Images cost about $0.10 a month each. BigQuery reads per

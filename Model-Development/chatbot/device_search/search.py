@@ -162,9 +162,9 @@ class DeviceIndex:
     def con(self) -> sqlite3.Connection:
         """This thread's connection to the index. The API answers requests in worker threads,
         and Python's sqlite3 connection is not safe for queries from several threads at once:
-        the load test of 2026-11-30 (Load-Testing/README.md) got HTTP 500s and an almost empty
-        Excel file served as a success while all threads shared one. The index is read-only, so
-        one connection per thread reads the same data; each costs a few MB."""
+        the load test of 2026-11-30 (Deployment/Load-Testing/README.md) got HTTP 500s and an
+        almost empty Excel file served as a success while all threads shared one. The index is
+        read-only, so one connection per thread reads the same data; each costs a few MB."""
         con = getattr(self._local, "con", None)
         if con is None:
             con = sqlite3.connect(f"file:{self._path}?mode=ro", uri=True)
