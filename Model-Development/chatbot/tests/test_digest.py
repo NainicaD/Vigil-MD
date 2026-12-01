@@ -141,6 +141,67 @@ def test_one_failure_does_not_stop_the_others():
     assert counts["sent"] == 1 and counts["failed"] == 1 and sent[0]["To"] == "bob@example.com"
 
 
+def _since(backend):
+    return [q.params["since"][1] for q in backend.queries]
+
+
+def test_a_failed_run_is_made_up_by_the_next_one():
+    alice = ("u1", {**ALICE[1], "digest_through": (NOW - dt.timedelta(days=7)).isoformat()})
+    store = store_with(alice)
+
+    def down(msg):
+        raise OSError("smtp down")
+    counts = digest.run(store, FakeBackend([recall("dev:1", 0)]), SECRET, URL, now=NOW, send=down)
+    assert counts["failed"] == 1
+    assert store.get("u1")["digest_through"] == alice[1]["digest_through"]      # unchanged
+
+    later, backend, sent = NOW + dt.timedelta(days=7), FakeBackend([recall("dev:1", 0)]), []
+    digest.run(store, backend, SECRET, URL, now=later, send=sent.append)
+    assert _since(backend) == [alice[1]["digest_through"]] * 2               # two weeks back
+    assert len(sent) == 1 and store.get("u1")["digest_through"] == later.isoformat()
+
+
+def test_nothing_new_still_moves_the_window_and_sends_nothing():
+    store, sent = store_with(ALICE), []
+    run(store, FakeBackend(), sent)
+    saved = store.get("u1")
+    assert sent == [] and saved["digest_through"] == NOW.isoformat() and "sent_at" not in saved
+
+
+def test_a_window_never_starts_more_than_28_days_back():
+    old = ("u1", {**ALICE[1], "digest_through": (NOW - dt.timedelta(days=90)).isoformat()})
+    backend = FakeBackend()
+    run(store_with(old), backend, [])
+    assert _since(backend) == [(NOW - dt.timedelta(days=digest.MAX_DAYS)).isoformat()] * 2
+
+
+def test_users_with_different_windows_get_their_own_queries():
+    behind = ("u2", {"email": "bob@example.com", "confirmed": True,
+                     "devices": [{"entity_id": "dev:2", "title": "Other"}],
+                     "digest_through": (NOW - dt.timedelta(days=14)).isoformat()})
+    backend = FakeBackend()
+    run(store_with(ALICE, behind), backend, [])
+    assert [q.name for q in backend.queries] == ["new_recalls_many", "new_reports_many"] * 2
+    assert _since(backend) == [behind[1]["digest_through"]] * 2 + [
+        (NOW - dt.timedelta(days=7)).isoformat()] * 2
+    assert backend.queries[0].params["keys"][1] == ["device|dev:2"]          # bob's items only
+    assert backend.queries[2].params["keys"][1] == ["device|dev:1", "manufacturer|acme"]
+
+
+def test_changes_during_the_run_are_kept_and_deleted_watchlists_stay_deleted():
+    bob = ("u2", {**ALICE[1], "email": "bob@example.com"})
+    store = store_with(ALICE, bob)
+
+    class Meanwhile(FakeBackend):
+        def run(self, qs, budget):
+            store.put("u1", {**ALICE[1], "devices": []})       # alice edits her list
+            store.delete("u2")                                 # bob deletes his account
+            return super().run(qs, budget)
+    run(store, Meanwhile([recall("dev:1", 0)]), [])
+    assert store.get("u1")["devices"] == [] and store.get("u1")["digest_through"] == NOW.isoformat()
+    assert store.get("u2") is None
+
+
 def test_main_needs_the_secret_and_a_way_to_send(monkeypatch):
     monkeypatch.delenv("VIGIL_JWT_SECRET", raising=False)
     assert digest.main() == 2

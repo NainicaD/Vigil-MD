@@ -20,6 +20,7 @@ make it without storing it, and an old link stops working when the address chang
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import hmac
 import json
@@ -41,6 +42,7 @@ MAX_DEVICES = 20
 MAX_COMPANIES = 10
 CONFIRM_HOURS = 48
 CONFIRM_EMAILS_PER_HOUR = 3
+FIRST_DIGEST_DAYS = 7      # a first digest covers this many days before the address was confirmed
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 KINDS = {"devices": "device", "companies": "manufacturer"}
 
@@ -210,8 +212,17 @@ def make_router(store, get_index: Callable, current_user: Callable, limited: Cal
                 "status": "rate_limited",
                 "text": "Too many confirmation e-mails. Please try again in an hour."})
         record = load(user)
+        previous = dict(record)
         token = f"{user.uid}.{secrets.token_urlsafe(24)}"
         link = f"{public_url}/watchlist/confirm?token={token}"
+        # Saved before the e-mail goes out, so a link that was sent always works. If the e-mail
+        # then fails, the old record is put back: a confirmed address stays confirmed.
+        record.update({"email": email, "confirmed": False, "confirm_hash": _hash(token),
+                       "confirm_expires": clock() + CONFIRM_HOURS * 3600})
+        try:
+            store.put(user.uid, record)
+        except Exception:  # pylint: disable=broad-except
+            raise stored_failure("save") from None
         try:
             mail.send(mail.message(
                 email, "Confirm your Vigil MD weekly e-mail",
@@ -224,15 +235,16 @@ def make_router(store, get_index: Callable, current_user: Callable, limited: Cal
                 f"{CONFIRM_HOURS} hours. If it wasn't you, ignore this e-mail."))
         except Exception:  # pylint: disable=broad-except
             logging.exception("confirmation e-mail failed")
+            try:
+                if previous:
+                    store.put(user.uid, previous)
+                else:
+                    store.delete(user.uid)
+            except Exception:  # pylint: disable=broad-except
+                logging.exception("watchlist restore after a failed e-mail failed")
             raise HTTPException(status_code=503, detail={
                 "status": "error",
                 "text": "The confirmation e-mail can't be sent right now. Please try again."}) from None
-        record.update({"email": email, "confirmed": False, "confirm_hash": _hash(token),
-                       "confirm_expires": clock() + CONFIRM_HOURS * 3600})
-        try:
-            store.put(user.uid, record)
-        except Exception:  # pylint: disable=broad-except
-            raise stored_failure("save") from None
         return public(record)
 
     def by_token(token: str) -> tuple[str, dict]:
@@ -253,6 +265,11 @@ def make_router(store, get_index: Callable, current_user: Callable, limited: Cal
             raise _bad("This link is not valid any more. Ask for a new one on your "
                        "Watchlist page.", 400)
         record.update({"confirmed": True, "confirm_hash": None, "confirm_expires": None})
+        # Where the first digest's window starts (api/digest.py). Kept when only the address
+        # changes, so no week is skipped or sent twice.
+        if not record.get("digest_through"):
+            record["digest_through"] = dt.datetime.fromtimestamp(
+                clock() - FIRST_DIGEST_DAYS * 86400, tz=dt.timezone.utc).isoformat()
         store.put(uid, record)
         return {"status": "active"}
 
@@ -263,7 +280,8 @@ def make_router(store, get_index: Callable, current_user: Callable, limited: Cal
         email = record.get("email")
         if not (email and hmac.compare_digest(body.token, unsubscribe_token(secret, uid, email))):
             raise _bad("This link is not valid any more.", 400)
-        record.update({"email": None, "confirmed": False, "confirm_hash": None})
+        record.update({"email": None, "confirmed": False, "confirm_hash": None,
+                       "digest_through": None})     # a new address starts a fresh window
         store.put(uid, record)
         return {"status": "none"}
 

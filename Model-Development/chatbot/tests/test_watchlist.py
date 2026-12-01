@@ -1,5 +1,6 @@
 """Tests for api/watchlist.py: the watchlist, the confirmation e-mail and unsubscribe. No network:
 mail goes to a temporary outbox folder."""
+import datetime as dt
 import email
 import email.policy
 import re
@@ -167,6 +168,55 @@ def test_a_mail_failure_is_a_503_and_saves_nothing(monkeypatch):
     r = c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
     assert r.status_code == 503 and r.json()["status"] == "error"
     assert c.get("/api/watchlist", headers=alice).json()["status"] == "none"
+
+
+def test_a_failed_email_to_a_new_address_keeps_the_confirmed_one(outbox, monkeypatch):
+    c = make_client()
+    alice = log_in(c)
+    c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
+    c.post("/api/watchlist/confirm", json={"token": link_token(outbox)})
+
+    def down(msg):
+        raise OSError("smtp down")
+    monkeypatch.setattr(watch.mail, "send", down)
+    r = c.post("/api/watchlist/email", json={"email": "alice@work.example"}, headers=alice)
+    assert r.status_code == 503
+    after = c.get("/api/watchlist", headers=alice).json()
+    assert after["status"] == "active" and after["email"] == "alice@example.com"
+
+
+def test_no_email_goes_out_when_the_address_cant_be_saved(outbox, monkeypatch):
+    c = make_client()
+    alice = log_in(c)
+
+    def broken(self, uid, record):
+        raise OSError("bucket down")
+    monkeypatch.setattr(watch.SqliteWatchlist, "put", broken)
+    r = c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
+    assert r.status_code == 503
+    assert not outbox.exists() or not list(outbox.glob("*.eml"))      # no link that can't work
+
+
+def test_confirming_starts_the_first_digest_a_week_back_and_unsubscribe_clears_it(outbox, tmp_path):
+    db = str(tmp_path / "users.db")
+    c = TestClient(api.create_app(dataset="vigil_md_test", user_db=db, jwt_secret=SECRET,
+                                  auth_rounds=4, rate_limit=1000, auth_limits=OPEN))
+    alice = log_in(c)
+    c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
+    c.post("/api/watchlist/confirm", json={"token": link_token(outbox)})
+    [(uid, record)] = watch.SqliteWatchlist(db).all()
+    through = dt.datetime.fromisoformat(record["digest_through"])
+    week_ago = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=7)
+    assert abs((through - week_ago).total_seconds()) < 60
+
+    # A new address keeps the window: no week skipped or sent twice.
+    c.post("/api/watchlist/email", json={"email": "alice@work.example"}, headers=alice)
+    c.post("/api/watchlist/confirm", json={"token": link_token(outbox)})
+    assert watch.SqliteWatchlist(db).get(uid)["digest_through"] == record["digest_through"]
+
+    stop = watch.unsubscribe_token(SECRET, uid, "alice@work.example")
+    c.post("/api/watchlist/unsubscribe", json={"token": stop})
+    assert watch.SqliteWatchlist(db).get(uid)["digest_through"] is None
 
 
 def test_unsubscribe_with_the_digest_link_removes_the_address(outbox):

@@ -3,16 +3,25 @@ devices and companies, with a PDF of at most 20 pages.
 
     python -m api.digest            # the Cloud Run job vigil-md-digest; Cloud Scheduler runs it weekly
 
-"New" = first reached our warehouse in the last 7 days (entity_reports / entity_recalls
+"New" = first reached our warehouse since the user's last digest (entity_reports / entity_recalls
 first_loaded_at). openFDA publishes reports weeks after their FDA date, so a window on the FDA date
 would usually be empty.
 
-Fewer records, in three steps: only rows first loaded this week; at most NEW_PER_ENTITY rows per
+The window: each watchlist keeps `digest_through`, the time of the last run that handled it (sent,
+or nothing new); confirming the address sets it to 7 days before the confirmation, so the first
+digest covers a week. The next window starts there, never more than MAX_DAYS back. A run that
+fails for a user leaves it unchanged, so the next run sends what this one missed. (If the e-mail
+went out but saving `digest_through` failed, the next digest repeats it.)
+
+Fewer records, in three steps: only rows first loaded in the window; at most NEW_PER_ENTITY rows per
 watched item from BigQuery (the e-mail still shows each item's full count); and the PDF is cut to
 MAX_PAGES by keeping the newest rows of every item evenly, with a line saying how many are left out.
-One query per table for every subscriber at once, so the 10 MB minimum is billed twice a week, not
-twice per user. Users with nothing new get no e-mail. One user's failure is logged and the others
-still get theirs.
+Users with the same window start share one query per table: normally all of them, so two queries
+per weekly run (10 MB minimum each), a few more after a failed run. Users with nothing new get no
+e-mail. One user's failure is logged and the others still get theirs.
+
+Before saving `digest_through` the watchlist is read again: a change the user made during the run is
+kept, and a watchlist deleted during the run (or its account) is not written back.
 
 Settings: VIGIL_USER_BUCKET (or VIGIL_USER_DB), VIGIL_JWT_SECRET (unsubscribe links), VIGIL_PUBLIC_URL,
 SMTP_USER / SMTP_PASSWORD (or VIGIL_MAIL_OUTBOX), VIGIL_BQ_DATASET, VIGIL_DIGEST_MAX_GB (default 1).
@@ -36,7 +45,8 @@ from query_layer import config
 from query_layer import queries
 
 MAX_PAGES = 20
-DAYS = 7
+DAYS = watch.FIRST_DIGEST_DAYS   # without a digest_through (older records), look back this far
+MAX_DAYS = 28               # and no window starts further back, whatever was missed
 SHOWN_IN_EMAIL = 5          # newest rows per item listed in the e-mail body
 MAX_GB = float(os.environ.get("VIGIL_DIGEST_MAX_GB", "1"))
 KIND = {"devices": "device", "companies": "manufacturer"}
@@ -85,9 +95,14 @@ def _total(rows: list[dict]) -> int:
     return int(rows[0].get("total") or len(rows)) if rows else 0
 
 
+def _since(made_at: dt.datetime, since: dt.datetime | None) -> dt.datetime:
+    return since or made_at - dt.timedelta(days=DAYS)
+
+
 def document(items, recalls, reports, made_at: dt.datetime, data_as_of: str | None,
-             per_item: int | None) -> Document:
+             per_item: int | None, since: dt.datetime | None = None) -> Document:
     """The PDF's content, keeping the newest `per_item` recalls and reports of each item."""
+    since = _since(made_at, since)
     recall_rows, report_rows, left_out = [], [], 0
     for kind, eid, title in items:
         rec, rep = recalls.get((kind, eid), []), reports.get((kind, eid), [])
@@ -95,8 +110,9 @@ def document(items, recalls, reports, made_at: dt.datetime, data_as_of: str | No
         left_out += _total(rec) - len(keep_rec) + _total(rep) - len(keep_rep)
         recall_rows += [{**r, "item": title} for r in keep_rec]
         report_rows += [{**r, "item": title} for r in keep_rep]
-    notes = [f"New in Vigil MD's data in the {DAYS} days to {made_at:%Y-%m-%d}: records first loaded "
-             "in that week, whatever their FDA date.", COUNTS_MEANING, SOURCES, NOT_ADVICE]
+    notes = [f"New in Vigil MD's data from {since:%Y-%m-%d %H:%M} to {made_at:%Y-%m-%d %H:%M} UTC: "
+             "records first loaded in that time, whatever their FDA date.",
+             COUNTS_MEANING, SOURCES, NOT_ADVICE]
     if left_out:
         notes.insert(0, f"{left_out:,} more new records are not shown, to keep this file to "
                         f"{MAX_PAGES} pages. Each item's page on the site has all of them.")
@@ -109,13 +125,13 @@ def document(items, recalls, reports, made_at: dt.datetime, data_as_of: str | No
 
 
 def capped_pdf(items, recalls, reports, made_at, data_as_of,
-               max_pages: int = MAX_PAGES) -> tuple[bytes, int]:
+               max_pages: int = MAX_PAGES, since: dt.datetime | None = None) -> tuple[bytes, int]:
     """The PDF, at most max_pages long: rows are cut evenly per item until it fits."""
     longest = max([len(v) for v in list(recalls.values()) + list(reports.values())] or [0])
     per_item = None
     for _ in range(8):
         data, pages = pdf.build_counted(document(items, recalls, reports, made_at, data_as_of,
-                                                 per_item))
+                                                 per_item, since))
         if pages <= max_pages:
             return data, pages
         current = longest if per_item is None else per_item
@@ -124,11 +140,12 @@ def capped_pdf(items, recalls, reports, made_at, data_as_of,
 
 
 def email_body(items, recalls, reports, public_url: str, unsubscribe: str,
-               made_at: dt.datetime) -> tuple[str, str]:
+               made_at: dt.datetime, since: dt.datetime | None = None) -> tuple[str, str]:
     """HTML and plain text: each item's new counts and its newest few records."""
+    since = _since(made_at, since)
     parts, text = [f"<h2>Vigil MD weekly digest, week to {made_at:%Y-%m-%d}</h2>",
-                   "<p>New in our data this week for your watchlist (records first loaded in "
-                   f"the last {DAYS} days). The attached PDF lists them.</p>"], []
+                   "<p>New in our data for your watchlist (records first loaded since "
+                   f"{since:%Y-%m-%d %H:%M} UTC). The attached PDF lists them.</p>"], []
     for kind, eid, title in items:
         rec, rep = recalls.get((kind, eid), []), reports.get((kind, eid), [])
         if not rec and not rep:
@@ -154,6 +171,28 @@ def email_body(items, recalls, reports, public_url: str, unsubscribe: str,
     return "".join(parts), "\n\n".join(text)
 
 
+def window_start(record: dict, now: dt.datetime) -> dt.datetime:
+    """Where this user's window starts: their `digest_through`, or DAYS back for a first digest
+    (or an unreadable value), and never more than MAX_DAYS back."""
+    try:
+        through = dt.datetime.fromisoformat(record["digest_through"])
+    except (KeyError, TypeError, ValueError):
+        return now - dt.timedelta(days=DAYS)
+    if through.tzinfo is None:
+        through = through.replace(tzinfo=dt.timezone.utc)
+    return max(through, now - dt.timedelta(days=MAX_DAYS))
+
+
+def mark_done(store, uid: str, now: dt.datetime, sent: bool) -> None:
+    """Saves `digest_through` (and `sent_at` when an e-mail went out) on the watchlist as it is
+    now, not as it was when the run started; nothing if it was deleted meanwhile."""
+    latest = store.get(uid)
+    if latest is None:
+        return
+    done = {"digest_through": now.isoformat(), **({"sent_at": now.isoformat()} if sent else {})}
+    store.put(uid, {**latest, **done})
+
+
 def run(store, backend, secret: str, public_url: str, now: dt.datetime | None = None,
         send=mail.send) -> dict:
     """Sends this week's digests; returns counts (sent, nothing_new, failed)."""
@@ -162,27 +201,36 @@ def run(store, backend, secret: str, public_url: str, now: dt.datetime | None = 
     counts = {"subscribers": len(subs), "sent": 0, "nothing_new": 0, "failed": 0}
     if not subs:
         return counts
-    entities = sorted({(k, e) for _, r in subs for k, e, _ in items_of(r)})
-    recalls, reports = fetch(backend, entities, (now - dt.timedelta(days=DAYS)).isoformat())
+    groups: dict[dt.datetime, list[tuple[str, dict]]] = collections.defaultdict(list)
+    for uid, record in subs:
+        groups[window_start(record, now)].append((uid, record))
     as_of = backend.data_as_of(["entity_recalls", "entity_reports"])
     data_as_of = min((v for v in as_of.values() if v), default=None)
-    for uid, record in subs:
-        items = items_of(record)
-        if not any(recalls.get((k, e)) or reports.get((k, e)) for k, e, _ in items):
-            counts["nothing_new"] += 1
-            continue
-        try:
-            data, pages = capped_pdf(items, recalls, reports, now, data_as_of)
-            body, text = email_body(items, recalls, reports, public_url,
-                                    watch.unsubscribe_token(secret, uid, record["email"]), now)
-            send(mail.message(record["email"], f"Vigil MD weekly digest, week to {now:%Y-%m-%d}",
-                              body, text, (f"vigil-md-digest-{now:%Y-%m-%d}.pdf", data)))
-            store.put(uid, {**record, "sent_at": now.isoformat()})
-            counts["sent"] += 1
-            logging.info("digest sent: %d items, %d pages", len(items), pages)   # no address
-        except Exception:  # pylint: disable=broad-except
-            counts["failed"] += 1
-            logging.exception("digest failed for one subscriber")
+    for since in sorted(groups):
+        group = groups[since]
+        entities = sorted({(k, e) for _, r in group for k, e, _ in items_of(r)})
+        recalls, reports = fetch(backend, entities, since.isoformat())
+        for uid, record in group:
+            items = items_of(record)
+            new = any(recalls.get((k, e)) or reports.get((k, e)) for k, e, _ in items)
+            try:
+                if new:
+                    data, pages = capped_pdf(items, recalls, reports, now, data_as_of, since=since)
+                    body, text = email_body(items, recalls, reports, public_url,
+                                            watch.unsubscribe_token(secret, uid, record["email"]),
+                                            now, since)
+                    send(mail.message(record["email"],
+                                      f"Vigil MD weekly digest, week to {now:%Y-%m-%d}", body, text,
+                                      (f"vigil-md-digest-{now:%Y-%m-%d}.pdf", data)))
+                mark_done(store, uid, now, sent=new)
+                if new:
+                    counts["sent"] += 1
+                    logging.info("digest sent: %d items, %d pages", len(items), pages)  # no address
+                else:
+                    counts["nothing_new"] += 1
+            except Exception:  # pylint: disable=broad-except
+                counts["failed"] += 1
+                logging.exception("digest failed for one subscriber")
     return counts
 
 

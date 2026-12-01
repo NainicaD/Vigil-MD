@@ -236,8 +236,9 @@ gcloud run jobs execute vigil-md-digest --region $R --project $P --wait
 ```
 
 Cost at this size is about $0: Cloud Scheduler gives 3 jobs a month free per billing account, a
-run of a few minutes is inside Cloud Run's monthly free CPU and memory, and the digest's two
-BigQuery queries bill the 10 MB minimum each (it stops at `VIGIL_DIGEST_MAX_GB`, 1 GB). Gmail
+run of a few minutes is inside Cloud Run's monthly free CPU and memory, and a weekly run's two
+BigQuery queries (a few more after a failed run) bill the 10 MB minimum each (it stops at
+`VIGIL_DIGEST_MAX_GB`, 1 GB). Gmail
 allows about 500 messages a day. "New this week" reads `entity_reports.first_loaded_at` and
 `entity_recalls.first_loaded_at`: rebuild the summary tables once after this change
 (`build_summaries.py`), or the job fails until the next MAUDE and recall loads rebuild them.

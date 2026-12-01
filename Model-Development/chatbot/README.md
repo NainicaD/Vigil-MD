@@ -726,15 +726,25 @@ e-mail a week about them.
   page with a button that posts the token: mail scanners open links on their own. Every digest has
   a "Stop these e-mails" link (an HMAC of uid and address with `VIGIL_JWT_SECRET`, so changing the
   address ends old links).
-- **What a digest holds:** reports and recalls that *first reached our warehouse* in the last 7
-  days (`first_loaded_at`), not by FDA date: openFDA publishes weeks after it. Per item the e-mail
-  gives the new counts and the newest 5; the PDF lists them, at most **20 pages**: rows are cut
-  evenly per item until it fits, and a line says how many were left out. BigQuery returns at most
-  500 new rows per item and week (the count still covers all). Users with nothing new get no e-mail.
-- **Cost:** two queries a week for all users together (`new_recalls_many`, `new_reports_many`),
-  10 MB minimum each, capped by `VIGIL_DIGEST_MAX_GB` (1).
-- **Kept:** `watchlists/<uid>.json` in the accounts bucket (SQLite on a laptop) until the user
-  removes it, unsubscribes or deletes the account. Not covered by the 15-day history rule.
+- **What a digest holds:** reports and recalls that *first reached our warehouse* since the user's
+  last digest (`first_loaded_at`), not by FDA date: openFDA publishes weeks after it. Each
+  watchlist keeps `digest_through`: confirming the address sets it to 7 days before, and each run
+  that handles the user (sent, or nothing new) moves it to the run's time. A failed run leaves it,
+  so the next digest includes what was missed; no window starts more than 28 days back. Per item
+  the e-mail gives the new counts and the newest 5; the PDF lists them, at most **20 pages**: rows
+  are cut evenly per item until it fits, and a line says how many were left out. BigQuery returns
+  at most 500 new rows per item and run (the count still covers all). Users with nothing new get
+  no e-mail.
+- **Cost:** users with the same window start share one query per table (`new_recalls_many`,
+  `new_reports_many`): normally all of them, so two queries per weekly run, 10 MB minimum each; a
+  few more after a failed run. Capped by `VIGIL_DIGEST_MAX_GB` (1).
+- **Kept:** `watchlists/<uid>.json` in the accounts bucket (SQLite on a laptop). The list stays
+  until the user removes it or deletes the account; the address until they remove it, click "Stop
+  these e-mails" or delete the account. Not covered by the 15-day history rule.
+- **Known limitation:** any logged-in account can have a confirmation e-mail sent to any address,
+  3 an hour. The count is kept in memory per running server, so it starts again when a new copy
+  of the server starts. The e-mail asks for nothing and says to ignore it, but it comes from the
+  site's Gmail account and counts against Gmail's daily limit.
 - **Runs:** Cloud Run job `vigil-md-digest` (`python -m api.digest`), started on Mondays by Cloud
   Scheduler; setup in [Deployment/README.md](../../Deployment/README.md).
 - **Mail:** Gmail SMTP (`SMTP_USER`, `SMTP_PASSWORD`, an app password). `VIGIL_MAIL_OUTBOX=<folder>`
