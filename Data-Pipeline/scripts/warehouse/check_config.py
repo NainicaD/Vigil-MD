@@ -162,6 +162,17 @@ CHECKS: dict[str, dict] = {
         # to be built.
         "volume": None,
 
+        # A daily batch is mostly updates of reports already in PROD (2026-12-01: 0 new,
+        # 149,542 changed rows, mostly follow-ups of the newest quarter). Those rows are not
+        # a sample of new records: their UDIs and catalog numbers were mostly empty in PROD
+        # already (null_rate 67.5% / 51.4% against baselines 38% / 14%, so the check failed
+        # although no catalog number would be lost). With compare_with_prod each staged row
+        # is joined to PROD on the merge keys: null_rate counts new rows only, and
+        # values_lost:<col> is the share of updates that would blank a value PROD has.
+        # udi_di is kept by the merge when an update blanks it (schemas.KEEP_LAST_KNOWN), so
+        # it warns at most. Costs one PROD read of these columns for the day's keys.
+        "compare_with_prod": {"lost_points": {"warn": 1.0, "fail": 5.0}},
+
         # The baseline is the whole table, but a daily batch is one or a few
         # quarters whose rates can differ, so the limits are wider than elsewhere.
         # report_number has no baseline yet (cut off in the screenshot).
