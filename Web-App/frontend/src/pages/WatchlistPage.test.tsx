@@ -48,6 +48,8 @@ async function logIn() {
   await userEvent.type(screen.getByLabelText(/^username$/i), "emma");
   await userEvent.type(screen.getByLabelText(/^password$/i), "s3cret pass");
   await userEvent.click(screen.getByRole("button", { name: /^log in$/i }));
+  // Wait until the login page has sent the user back (the header changes first).
+  await waitFor(() => expect(screen.queryByRole("heading", { name: /^log in$/i })).not.toBeInTheDocument());
 }
 
 beforeEach(() => {
