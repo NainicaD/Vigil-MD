@@ -22,6 +22,8 @@ import type {
   HistoryResponse,
   SearchResponse,
   User,
+  WatchedItem,
+  Watchlist,
 } from "../api/types";
 import { mockFile, mockFilteredEntity, mockPageSourceSummary, mockRecallPage, mockSearchSummary } from "./mockRecalls";
 
@@ -154,6 +156,27 @@ export function createMockApi(
     [MOCK_USER.username, { user: { username: MOCK_USER.username, full_name: MOCK_USER.full_name }, password: MOCK_USER.password }],
   ]);
   const loggedOut = () => new ApiMessageError(401, "unauthorized", "Please log in again.");
+  // Watchlists per lower-case username. Mock mode sends no e-mail: an address is "pending" until
+  // confirmWatchlistEmail is called with "mock-token-<username>".
+  const watchlists = new Map<string, Watchlist>();
+  const myWatchlist = (): Watchlist | null => {
+    const token = currentToken();
+    const key = (token ? tokenSubject(token) : null)?.toLowerCase();
+    if (!key || !users.has(key)) return null;
+    if (!watchlists.has(key)) {
+      watchlists.set(key, { devices: [], companies: [], email: null, status: "none", limits: { devices: 20, companies: 10 } });
+    }
+    return watchlists.get(key) ?? null;
+  };
+  const watchedItems = (ids: string[], kind: string, max: number): WatchedItem[] => {
+    const unique = [...new Set(ids)];
+    if (unique.length > max) throw new ApiMessageError(422, "bad_request", "Please check the form and try again.");
+    return unique.map((id) => {
+      const hit = SEARCH.hits.find((h) => h.kind === kind && h.entity_id === id);
+      if (!hit) throw new ApiMessageError(422, "bad_request", `Unknown ${kind === "device" ? "device" : "company"}: ${id}`);
+      return { entity_id: id, title: hit.title, subtitle: hit.subtitle };
+    });
+  };
 
   return {
     async register({ username, password, full_name }, { signal } = {}) {
@@ -252,7 +275,59 @@ export function createMockApi(
       if (!key || !found) throw loggedOut();
       if (found.password !== password) throw new ApiMessageError(401, "unauthorized", "Wrong password.");
       histories.delete(key);
+      watchlists.delete(key);
       users.delete(key);
+    },
+
+    async watchlist({ signal } = {}) {
+      await sleep(authDelay, signal);
+      const w = myWatchlist();
+      if (!w) throw loggedOut();
+      return copy(w);
+    },
+
+    async saveWatchlist(devices, companies, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const w = myWatchlist();
+      if (!w) throw loggedOut();
+      w.devices = watchedItems(devices, "device", w.limits.devices);
+      w.companies = watchedItems(companies, "manufacturer", w.limits.companies);
+      return copy(w);
+    },
+
+    async setWatchlistEmail(email, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const w = myWatchlist();
+      if (!w) throw loggedOut();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
+        throw new ApiMessageError(422, "bad_request", "Please enter a valid e-mail address.");
+      }
+      w.email = email.trim();
+      w.status = "pending";
+      return copy(w);
+    },
+
+    async deleteWatchlist({ signal } = {}) {
+      await sleep(authDelay, signal);
+      const token = currentToken();
+      const key = (token ? tokenSubject(token) : null)?.toLowerCase();
+      if (!key || !users.has(key)) throw loggedOut();
+      watchlists.delete(key);
+    },
+
+    async confirmWatchlistEmail(token, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const w = watchlists.get(token.replace(/^mock-token-/, "").toLowerCase());
+      if (!w || w.status !== "pending") throw new ApiMessageError(400, "bad_request", "This link is not valid any more.");
+      w.status = "active";
+    },
+
+    async unsubscribeWatchlist(token, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const w = watchlists.get(token.replace(/^mock-token-/, "").toLowerCase());
+      if (!w || !w.email) throw new ApiMessageError(400, "bad_request", "This link is not valid any more.");
+      w.email = null;
+      w.status = "none";
     },
 
     // Recall finder and exports (mockRecalls.ts): example rows and a placeholder file.

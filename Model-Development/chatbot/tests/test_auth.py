@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from api import app as api
 from api import auth
 from api import history
+from api import watchlist
 
 SECRET = "test-secret-that-is-at-least-32-bytes-long"
 ALICE = {"username": "alice", "password": "correct horse", "full_name": "Alice Example"}
@@ -186,6 +187,7 @@ def test_default_limits():
 def test_online_without_a_secret_switches_accounts_off_and_the_site_keeps_working(monkeypatch, caplog):
     monkeypatch.setattr(auth, "GcsUserStore", lambda bucket: pytest.fail("bucket used"))
     monkeypatch.setattr(history, "GcsHistory", lambda bucket: pytest.fail("bucket used"))
+    monkeypatch.setattr(watchlist, "GcsWatchlist", lambda bucket: pytest.fail("bucket used"))
     monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
     monkeypatch.delenv("VIGIL_JWT_SECRET", raising=False)
     c = TestClient(api.create_app(dataset="vigil_md_test", auth_rounds=4))
@@ -264,6 +266,9 @@ class FakeBlob:
     def upload_from_string(self, data, content_type=None, if_generation_match=None):
         from google.api_core.exceptions import PreconditionFailed
         assert content_type == "application/json"
+        if self.name.startswith("watchlists/") and if_generation_match is None:
+            self.objects[self.name] = data           # a watchlist is rewritten on each change
+            return
         assert if_generation_match == 0, "accounts must only ever be created, never overwritten"
         if self.name in self.objects:
             raise PreconditionFailed("object exists")
@@ -362,6 +367,7 @@ def test_app_uses_the_bucket_when_vigil_user_bucket_is_set(monkeypatch):
             super().__init__()
     monkeypatch.setattr(auth, "GcsUserStore", Recorder)
     monkeypatch.setattr(history, "GcsHistory", lambda bucket: history.SqliteHistory())
+    monkeypatch.setattr(watchlist, "GcsWatchlist", lambda bucket: watchlist.SqliteWatchlist())
     monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
     api.create_app(dataset="vigil_md_test", jwt_secret=SECRET, auth_rounds=4)
     assert made == ["vigil-md-1792696816-users"]
@@ -370,6 +376,7 @@ def test_app_uses_the_bucket_when_vigil_user_bucket_is_set(monkeypatch):
 def test_tests_and_laptops_keep_sqlite_even_with_a_bucket_set(monkeypatch):
     monkeypatch.setattr(auth, "GcsUserStore", lambda bucket: pytest.fail("bucket used"))
     monkeypatch.setattr(history, "GcsHistory", lambda bucket: pytest.fail("bucket used"))
+    monkeypatch.setattr(watchlist, "GcsWatchlist", lambda bucket: pytest.fail("bucket used"))
     monkeypatch.setenv("VIGIL_USER_BUCKET", "vigil-md-1792696816-users")
     c = TestClient(api.create_app(dataset="vigil_md_test", user_db=":memory:", jwt_secret=SECRET,
                                   auth_rounds=4))

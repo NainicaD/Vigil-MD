@@ -19,6 +19,7 @@ import type {
   SearchResponse,
   TokenResponse,
   User,
+  Watchlist,
 } from "./types";
 
 export interface CallOptions {
@@ -53,6 +54,17 @@ export interface Api {
   deleteHistory(options?: CallOptions): Promise<void>;
   /** Delete the logged-in user's account and history; needs the password again. */
   deleteAccount(password: string, options?: CallOptions): Promise<void>;
+  /** The logged-in user's watchlist (devices, companies, weekly e-mail status). */
+  watchlist(options?: CallOptions): Promise<Watchlist>;
+  /** Replace the watched devices and companies (entity ids). */
+  saveWatchlist(devices: string[], companies: string[], options?: CallOptions): Promise<Watchlist>;
+  /** Set the digest address; the API e-mails a confirmation link to it. */
+  setWatchlistEmail(email: string, options?: CallOptions): Promise<Watchlist>;
+  /** Remove the watchlist and the address. */
+  deleteWatchlist(options?: CallOptions): Promise<void>;
+  /** From the e-mailed links: no login needed. */
+  confirmWatchlistEmail(token: string, options?: CallOptions): Promise<void>;
+  unsubscribeWatchlist(token: string, options?: CallOptions): Promise<void>;
 }
 
 /** Shown when the API rejects a form without a message of its own (422). */
@@ -195,6 +207,24 @@ export function createHttpApi(
     deleteAccount(password, { signal } = {}) {
       return request<void>("/auth/me", { method: "DELETE", body: JSON.stringify({ password }), signal });
     },
+    watchlist({ signal } = {}) {
+      return request<Watchlist>("/watchlist", { method: "GET", signal });
+    },
+    saveWatchlist(devices, companies, { signal } = {}) {
+      return request<Watchlist>("/watchlist", { method: "PUT", body: JSON.stringify({ devices, companies }), signal });
+    },
+    setWatchlistEmail(email, { signal } = {}) {
+      return request<Watchlist>("/watchlist/email", { method: "POST", body: JSON.stringify({ email }), signal });
+    },
+    deleteWatchlist({ signal } = {}) {
+      return request<void>("/watchlist", { method: "DELETE", signal });
+    },
+    async confirmWatchlistEmail(token, { signal } = {}) {
+      await request<unknown>("/watchlist/confirm", { method: "POST", body: JSON.stringify({ token }), signal });
+    },
+    async unsubscribeWatchlist(token, { signal } = {}) {
+      await request<unknown>("/watchlist/unsubscribe", { method: "POST", body: JSON.stringify({ token }), signal });
+    },
   };
 }
 
@@ -225,4 +255,10 @@ export const api: Api = {
   recordSearch: async (...args) => (await apiPromise).recordSearch(...args),
   deleteHistory: async (...args) => (await apiPromise).deleteHistory(...args),
   deleteAccount: async (...args) => (await apiPromise).deleteAccount(...args),
+  watchlist: async (...args) => (await apiPromise).watchlist(...args),
+  saveWatchlist: async (...args) => (await apiPromise).saveWatchlist(...args),
+  setWatchlistEmail: async (...args) => (await apiPromise).setWatchlistEmail(...args),
+  deleteWatchlist: async (...args) => (await apiPromise).deleteWatchlist(...args),
+  confirmWatchlistEmail: async (...args) => (await apiPromise).confirmWatchlistEmail(...args),
+  unsubscribeWatchlist: async (...args) => (await apiPromise).unsubscribeWatchlist(...args),
 };

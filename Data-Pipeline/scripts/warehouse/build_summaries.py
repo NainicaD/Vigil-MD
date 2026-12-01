@@ -8,13 +8,15 @@ CREATE OR REPLACE TABLE ... AS SELECT, in this order:
                    UDIs, model numbers and product codes; device_id = 'dev:' + 12 hex of
                    SHA-1(company_norm|brand_key), the same id as the chatbot's search index
   entity_reports   entity × report: which reports belong to each device (exact UDI links),
-                   product code and manufacturer; event type and date per report
+                   product code and manufacturer; event type and date per report, and
+                   first_loaded_at (when the report first reached PROD: the weekly digest's
+                   "new this week")
   entity_counts    entity × year × event type → reports
   entity_problems  entity × top problem terms (no-information terms left out), plus one
                    'no_harm' row with the reports that say no patient harm
   entity_recalls   entity × recall with class, reason, root cause and action: by product code,
                    by manufacturer name, and for a device the recalls of its product codes
-                   whose product text contains the device's name
+                   whose product text contains the device's name; first_loaded_at as above
   entity_catalog   entity: title, company, product codes, top brand names, totals (what the
                    search index needs)
 
@@ -153,11 +155,13 @@ LEFT JOIN udis AS u USING (company_norm, brand_key)""", {"top_models": ("INT64",
   FROM {t(schemas.MODEL_LINK_TABLE)} AS m JOIN udi_device AS d ON d.udi = m.right_id""" if model_links else ""
         return f"""\
 WITH maude_rows AS (
-  SELECT source_record_id, event_type, record_date, product_code, manufacturer_name_norm, udi_di
+  SELECT source_record_id, event_type, record_date, product_code, manufacturer_name_norm, udi_di,
+         first_loaded_at
   FROM {t('maude')}
 ),
 reports AS (
-  SELECT source_record_id, ANY_VALUE(event_type) AS event_type, MIN(record_date) AS record_date
+  SELECT source_record_id, ANY_VALUE(event_type) AS event_type, MIN(record_date) AS record_date,
+         MIN(first_loaded_at) AS first_loaded_at
   FROM maude_rows GROUP BY source_record_id
 ),
 udi_device AS (
@@ -180,7 +184,8 @@ one_row AS (
          IF(LOGICAL_OR(link_method = 'udi'), 'udi', ANY_VALUE(link_method)) AS link_method
   FROM links GROUP BY entity_type, entity_id, source_record_id
 )
-SELECT l.entity_type, l.entity_id, l.source_record_id, l.link_method, r.event_type, r.record_date
+SELECT l.entity_type, l.entity_id, l.source_record_id, l.link_method, r.event_type, r.record_date,
+       r.first_loaded_at
 FROM one_row AS l JOIN reports AS r USING (source_record_id)""", {}
 
     if name == "entity_counts":
@@ -226,7 +231,7 @@ UNION ALL
 WITH r AS (
   SELECT r.source_record_id AS recall_number, e.recall_class, r.record_date, r.recall_status,
          r.device_name_raw AS product, r.manufacturer_name_raw AS firm, r.reason_text,
-         r.root_cause, r.action, r.product_code, r.manufacturer_name_norm,
+         r.root_cause, r.action, r.product_code, r.manufacturer_name_norm, r.first_loaded_at,
          CONCAT(' ', TRIM(REGEXP_REPLACE(LOWER(IFNULL(r.device_name_raw, '')), {_NORM}, ' ')), ' ') AS words
   FROM {t('recall')} AS r
   LEFT JOIN {t('enforcement')} AS e ON e.source_record_id = r.source_record_id
@@ -246,7 +251,7 @@ links AS (
     AND STRPOS(r.words, CONCAT(' ', d.brand_key, ' ')) > 0
 )
 SELECT l.entity_type, l.entity_id, l.matched_by, r.recall_number, r.recall_class, r.record_date,
-       r.recall_status, r.product, r.firm, r.reason_text, r.root_cause, r.action
+       r.recall_status, r.product, r.firm, r.reason_text, r.root_cause, r.action, r.first_loaded_at
 FROM links AS l JOIN r USING (recall_number)""", {"min_brand_chars": ("INT64", cfg.MIN_BRAND_CHARS)}
 
     if name == "entity_catalog":

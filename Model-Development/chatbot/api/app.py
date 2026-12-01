@@ -53,6 +53,7 @@ from api import export
 from export import data as export_data
 from api import auth
 from api import history as hist
+from api import watchlist as watch
 from query_layer import backend as ql_backend
 from query_layer import config
 from query_layer import summary
@@ -230,16 +231,22 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         # A laptop or a test: tokens stop working at every restart, which is fine there.
         logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
         secret = secrets.token_urlsafe(32)
-    history = None
+    history = watchlists = None
     if accounts:
         if online:
             store, history = auth.GcsUserStore(bucket), hist.GcsHistory(bucket)
+            watchlists = watch.GcsWatchlist(bucket)
         else:
             path = user_db or os.environ.get("VIGIL_USER_DB", ":memory:")
             store, history = auth.UserStore(path), hist.SqliteHistory(path)
+            watchlists = watch.SqliteWatchlist(path)
+
+        def delete_user_data(uid: str) -> None:     # before the account itself is deleted
+            history.delete_all(uid)
+            watchlists.delete(uid)
         auth_router, current_user = auth.create_router(store, secret, rounds=auth_rounds,
                                                        limits=auth_limits,
-                                                       on_delete=history.delete_all)
+                                                       on_delete=delete_user_data)
         who = auth.optional_identity(secret)
     else:
         store = None
@@ -394,6 +401,10 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         return Response(status_code=204)
 
     app.include_router(export.make_router(chatbot, RateLimiter))   # recall finder + exports
+    if watchlists is not None:
+        app.include_router(watch.make_router(
+            watchlists, lambda: chatbot().index, current_user, limited, secret,
+            os.environ.get("VIGIL_PUBLIC_URL", "http://localhost:5173").rstrip("/")))
 
     dist = web_dist or os.environ.get("VIGIL_WEB_DIST")
     if dist and Path(dist).is_dir():

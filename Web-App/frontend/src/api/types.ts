@@ -64,6 +64,25 @@ export interface HistoryResponse {
   searches: SearchHistoryItem[];
 }
 
+// ---------------------------------------------------------------- /api/watchlist
+
+export interface WatchedItem {
+  entity_id: string;
+  title: string;
+  subtitle?: string | null;
+}
+
+/** none = no address; pending = waiting for the confirmation link; active = weekly e-mail on. */
+export type WatchlistStatus = "none" | "pending" | "active";
+
+export interface Watchlist {
+  devices: WatchedItem[];
+  companies: WatchedItem[];
+  email: string | null;
+  status: WatchlistStatus;
+  limits: { devices: number; companies: number };
+}
+
 // ---------------------------------------------------------------- GET /api/search
 
 export interface SearchHit {

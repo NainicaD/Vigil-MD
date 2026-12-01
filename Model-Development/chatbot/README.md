@@ -637,6 +637,7 @@ FastAPI around the device search, the query layer and the chatbot.
 | `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}, "about": optional title}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB (0.25 GB on Cloud Run) |
 | `POST /api/auth/register` `{"username", "password", "full_name"?}` · `POST /api/auth/login` (form fields) · `GET /api/auth/me` · `DELETE /api/auth/me` `{"password"}` | an account; a token; who am I; delete the account and its history (see [Accounts and history](#accounts-and-history)) | none |
 | `GET /api/history?limit=20` · `POST /api/history/searches` `{"query"}` · `DELETE /api/history` | the logged-in user's questions with answers, device pages and searches; save a search; delete it all | none |
+| `GET`/`PUT`/`DELETE /api/watchlist` `{"devices", "companies"}` · `POST /api/watchlist/email` `{"email"}` · `POST /api/watchlist/confirm` · `/unsubscribe` `{"token"}` | up to 20 devices and 10 companies; the weekly e-mail's address (a confirmation link is e-mailed); the links' actions (no login) — see [Watchlist and weekly e-mail](#watchlist-and-weekly-e-mail) | none |
 
 - **No SQL leaves the API:** every `sources` list is trimmed to `{query, tables}`.
 - **Errors are JSON with a status:** 404 `not_found`, 413 `budget`, 503 `error` (BigQuery
@@ -712,6 +713,36 @@ on the site works without one; an account adds a History page.
 ```bash
 VIGIL_BQ_DATASET=vigil_md_dev VIGIL_USER_DB=/tmp/vigil-users.db VIGIL_JWT_SECRET=local-test-secret \
   uvicorn api.app:app --port 8000
+```
+
+### Watchlist and weekly e-mail
+
+[`api/watchlist.py`](api/watchlist.py), [`api/digest.py`](api/digest.py), [`api/mail.py`](api/mail.py):
+a logged-in user follows up to **20 devices and 10 companies** (Watchlist page) and can get one
+e-mail a week about them.
+
+- **The address is confirmed first:** `POST /api/watchlist/email` e-mails a link valid 48 hours
+  (3 such e-mails an hour per account). Nothing else is sent until it is clicked. The link opens a
+  page with a button that posts the token: mail scanners open links on their own. Every digest has
+  a "Stop these e-mails" link (an HMAC of uid and address with `VIGIL_JWT_SECRET`, so changing the
+  address ends old links).
+- **What a digest holds:** reports and recalls that *first reached our warehouse* in the last 7
+  days (`first_loaded_at`), not by FDA date: openFDA publishes weeks after it. Per item the e-mail
+  gives the new counts and the newest 5; the PDF lists them, at most **20 pages**: rows are cut
+  evenly per item until it fits, and a line says how many were left out. BigQuery returns at most
+  500 new rows per item and week (the count still covers all). Users with nothing new get no e-mail.
+- **Cost:** two queries a week for all users together (`new_recalls_many`, `new_reports_many`),
+  10 MB minimum each, capped by `VIGIL_DIGEST_MAX_GB` (1).
+- **Kept:** `watchlists/<uid>.json` in the accounts bucket (SQLite on a laptop) until the user
+  removes it, unsubscribes or deletes the account. Not covered by the 15-day history rule.
+- **Runs:** Cloud Run job `vigil-md-digest` (`python -m api.digest`), started on Mondays by Cloud
+  Scheduler; setup in [Deployment/README.md](../../Deployment/README.md).
+- **Mail:** Gmail SMTP (`SMTP_USER`, `SMTP_PASSWORD`, an app password). `VIGIL_MAIL_OUTBOX=<folder>`
+  writes `.eml` files instead of sending: use it on a laptop.
+
+```bash
+VIGIL_USER_DB=/tmp/vigil-users.db VIGIL_JWT_SECRET=local-test-secret VIGIL_MAIL_OUTBOX=/tmp/outbox \
+  uvicorn api.app:app --port 8000          # confirmation e-mails land in /tmp/outbox/*.eml
 ```
 
 ### Monitoring events ([`api/events.py`](api/events.py))

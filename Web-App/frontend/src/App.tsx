@@ -8,6 +8,8 @@ import { HistoryPage } from "./pages/HistoryPage";
 import { LoginPage } from "./pages/LoginPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SearchPage } from "./pages/SearchPage";
+import { WatchlistLinkPage } from "./pages/WatchlistLinkPage";
+import { WatchlistPage } from "./pages/WatchlistPage";
 
 /** Routes only; the router itself is in main.tsx (tests use a MemoryRouter). */
 export function App() {
@@ -22,6 +24,9 @@ export function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/history" element={<HistoryPage />} />
+            <Route path="/watchlist" element={<WatchlistPage />} />
+            <Route path="/watchlist/confirm" element={<WatchlistLinkPage action="confirm" />} />
+            <Route path="/watchlist/unsubscribe" element={<WatchlistLinkPage action="unsubscribe" />} />
             <Route path="*" element={<SearchPage />} />
           </Routes>
         </Layout>

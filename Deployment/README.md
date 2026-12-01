@@ -211,6 +211,37 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))" | gcloud secrets c
 gcloud secrets add-iam-policy-binding vigil-jwt-secret --project $P --member $SA --role roles/secretmanager.secretAccessor
 ```
 
+Watchlist e-mails (the confirmation link and the weekly digest, `api/watchlist.py`,
+`api/digest.py`): Gmail SMTP secrets and a Cloud Scheduler job that starts the Cloud Run job
+`vigil-md-digest` on Mondays. **Create the two secrets before the next deploy:** the service and
+the job read them, and a deploy that names a missing secret fails. CI creates and updates the job
+itself; the scheduler is made once by hand:
+
+```bash
+# A Gmail app password (Google account → Security → App passwords), not the account password
+printf '%s' '<gmail address>'          | gcloud secrets create vigil-smtp-user --project $P --data-file=-
+printf '%s' '<app password>'           | gcloud secrets create vigil-smtp-password --project $P --data-file=-
+for s in vigil-smtp-user vigil-smtp-password; do
+  gcloud secrets add-iam-policy-binding $s --project $P --member $SA --role roles/secretmanager.secretAccessor
+done
+# Mondays 08:00 New York time; the scheduler calls the job's :run with the runtime account
+gcloud services enable cloudscheduler.googleapis.com --project $P
+gcloud run jobs add-iam-policy-binding vigil-md-digest --region $R --project $P --member $SA --role roles/run.invoker
+gcloud scheduler jobs create http vigil-md-digest-weekly --location $R --project $P \
+  --schedule "0 8 * * 1" --time-zone "America/New_York" --http-method POST \
+  --uri "https://run.googleapis.com/v2/projects/$P/locations/$R/jobs/vigil-md-digest:run" \
+  --oauth-service-account-email vigil-md-chatbot@$P.iam.gserviceaccount.com
+# Test now, instead of waiting for Monday; the log says how many were sent
+gcloud run jobs execute vigil-md-digest --region $R --project $P --wait
+```
+
+Cost at this size is about $0: Cloud Scheduler gives 3 jobs a month free per billing account, a
+run of a few minutes is inside Cloud Run's monthly free CPU and memory, and the digest's two
+BigQuery queries bill the 10 MB minimum each (it stops at `VIGIL_DIGEST_MAX_GB`, 1 GB). Gmail
+allows about 500 messages a day. "New this week" reads `entity_reports.first_loaded_at` and
+`entity_recalls.first_loaded_at`: rebuild the summary tables once after this change
+(`build_summaries.py`), or the job fails until the next MAUDE and recall loads rebuild them.
+
 Then give the sink's writer account (printed by the last command) WRITER on `vigil_md_monitoring`,
 and `vigil-md-monitor` READER on it (console: dataset → Sharing → Permissions, or `bq update`).
 The deploy account `github-ci-deployer`: chatbot README,
@@ -320,6 +351,7 @@ becomes training data.
 | Router drift | GitHub issue and the failed-run e-mail |
 | A failed task or workflow run | Airflow failure e-mail; GitHub e-mails the person who pushed |
 | The site's health check fails | Cloud Monitoring alert e-mail |
+| A user's watchlist has new reports or recalls (weekly, Mondays) | e-mail to the user's confirmed address from the `vigil-md-digest` job, with a PDF of at most 20 pages; nothing new, no e-mail |
 
 ## 9. Environment configuration [§6.4]
 

@@ -8,6 +8,7 @@ export const paths = {
   recalls: () => "/recalls",
   login: () => "/login",
   history: () => "/history",
+  watchlist: () => "/watchlist",
   register: () => "/register",
 };
 
