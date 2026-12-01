@@ -4,6 +4,7 @@
  * else is ever contacted from the browser (handover §1).
  */
 import { config, type AppConfig } from "../config";
+import { getAuthToken } from "./authToken";
 import { ApiMessageError, NotFoundError, ServiceUnavailableError } from "./errors";
 import type { FilteredEntity, RecallPage } from "./export";
 import type {
@@ -13,7 +14,11 @@ import type {
   AnswerResponse,
   EntityKind,
   EntityResponse,
+  HistoryResponse,
+  RegisterRequest,
   SearchResponse,
+  TokenResponse,
+  User,
 } from "./types";
 
 export interface CallOptions {
@@ -21,19 +26,38 @@ export interface CallOptions {
   signal?: AbortSignal;
 }
 
+export { getAuthToken, setAuthToken } from "./authToken";
+
 export interface Api {
   search(query: string, options?: CallOptions & { limit?: number }): Promise<SearchResponse>;
   entity(kind: EntityKind, entityId: string, options?: CallOptions): Promise<EntityResponse>;
   answer(
     question: string,
     entity: AnswerEntity | null,
-    options?: CallOptions & { context?: AnswerContext | null },
+    options?: CallOptions & { context?: AnswerContext | null; about?: string | null },
   ): Promise<AnswerResponse>;
   /** Recall finder and exports (api/export.ts builds the addresses). */
   recalls(filters: URLSearchParams, page: number, options?: CallOptions): Promise<RecallPage>;
   entityFiltered(kind: EntityKind, entityId: string, filters: URLSearchParams, options?: CallOptions): Promise<FilteredEntity>;
   download(path: string, options?: CallOptions): Promise<Blob>;
+  /** Create an account. Does not log in. */
+  register(user: RegisterRequest, options?: CallOptions): Promise<User>;
+  login(username: string, password: string, options?: CallOptions): Promise<TokenResponse>;
+  /** The logged-in user, from a token returned by login. */
+  me(token: string, options?: CallOptions): Promise<User>;
+  /** The logged-in user's history (needs a token). */
+  history(options?: CallOptions & { limit?: number }): Promise<HistoryResponse>;
+  /** Save a search the logged-in user opened a result of. */
+  recordSearch(query: string, options?: CallOptions): Promise<void>;
+  /** Delete all of the logged-in user's history. */
+  deleteHistory(options?: CallOptions): Promise<void>;
+  /** Delete the logged-in user's account and history; needs the password again. */
+  deleteAccount(password: string, options?: CallOptions): Promise<void>;
 }
+
+/** Shown when the API rejects a form without a message of its own (422). */
+export const REGISTER_INVALID_MESSAGE = "Please check the form and try again.";
+export const LOGIN_INVALID_MESSAGE = "Enter your username and password.";
 
 /** Path for one entity. IDs contain ":" (dev:…) and spaces (manufacturer names). */
 export function entityPath(kind: EntityKind, entityId: string): string {
@@ -46,9 +70,11 @@ export function createHttpApi(
   cfg: Pick<AppConfig, "apiBaseUrl" | "requestTimeoutMs"> & Partial<Pick<AppConfig, "downloadTimeoutMs">>,
   fetchFn: Fetch = fetch,
 ): Api {
+  /** `messages`: text to show for an error status whose body carries no text of its own;
+   *  `read`: how to read a successful body; `timeoutMs`: how long to wait. */
   async function request<T>(
     path: string,
-    init: RequestInit & CallOptions,
+    { messages, ...init }: RequestInit & CallOptions & { messages?: Record<number, string> },
     read: (res: Response) => Promise<unknown> = (res) => res.json(),
     timeoutMs: number = cfg.requestTimeoutMs,
   ): Promise<T> {
@@ -73,7 +99,12 @@ export function createHttpApi(
         res = await fetchFn(`${cfg.apiBaseUrl}${path}`, {
           ...init,
           signal: timeout.signal,
-          headers: { Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
+          headers: {
+            Accept: "application/json",
+            ...(init.body ? { "Content-Type": "application/json" } : {}),
+            ...(getAuthToken() ? { Authorization: `Bearer ${getAuthToken()}` } : {}),
+            ...(init.headers as Record<string, string> | undefined),
+          },
         });
       } catch (error) {
         if (timedOut) throw new ServiceUnavailableError("timeout", error);
@@ -90,8 +121,11 @@ export function createHttpApi(
           const status = "status" in body && typeof body.status === "string" ? body.status : null;
           throw new ApiMessageError(res.status, status, body.text);
         }
+        const fallback = messages?.[res.status];
+        if (fallback) throw new ApiMessageError(res.status, null, fallback);
         throw new ServiceUnavailableError("server");
       }
+      if (res.status === 204) return undefined as T;
       try {
         return (await read(res)) as T;
       } catch (error) {
@@ -113,9 +147,9 @@ export function createHttpApi(
     entity(kind, entityId, { signal } = {}) {
       return request<EntityResponse>(entityPath(kind, entityId), { method: "GET", signal });
     },
-    answer(question, entity, { signal, context } = {}) {
-      // context only when there is one: without it the request is exactly as before.
-      const body: AnswerRequest = context ? { question, entity, context } : { question, entity };
+    answer(question, entity, { signal, context, about } = {}) {
+      // context and about only when there is one: without them the request is exactly as before.
+      const body: AnswerRequest = { question, entity, ...(context ? { context } : {}), ...(about ? { about } : {}) };
       return request<AnswerResponse>("/answer", { method: "POST", body: JSON.stringify(body), signal });
     },
     recalls(filters, page, { signal } = {}) {
@@ -130,6 +164,36 @@ export function createHttpApi(
       // A large Excel file can take longer than other requests: wait as long as Cloud Run does.
       const timeoutMs = cfg.downloadTimeoutMs ?? cfg.requestTimeoutMs;
       return request<Blob>(path, { method: "GET", signal }, (res) => res.blob(), timeoutMs);
+    },
+    register(user, { signal } = {}) {
+      return request<User>("/auth/register", {
+        method: "POST", body: JSON.stringify(user), signal, messages: { 422: REGISTER_INVALID_MESSAGE },
+      });
+    },
+    login(username, password, { signal } = {}) {
+      // OAuth2 password flow: form fields, not JSON.
+      return request<TokenResponse>("/auth/login", {
+        method: "POST",
+        body: new URLSearchParams({ username, password }).toString(),
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        signal,
+        messages: { 422: LOGIN_INVALID_MESSAGE },
+      });
+    },
+    me(token, { signal } = {}) {
+      return request<User>("/auth/me", { method: "GET", headers: { Authorization: `Bearer ${token}` }, signal });
+    },
+    history({ signal, limit = 20 } = {}) {
+      return request<HistoryResponse>(`/history?limit=${limit}`, { method: "GET", signal });
+    },
+    recordSearch(query, { signal } = {}) {
+      return request<void>("/history/searches", { method: "POST", body: JSON.stringify({ query }), signal });
+    },
+    deleteHistory({ signal } = {}) {
+      return request<void>("/history", { method: "DELETE", signal });
+    },
+    deleteAccount(password, { signal } = {}) {
+      return request<void>("/auth/me", { method: "DELETE", body: JSON.stringify({ password }), signal });
     },
   };
 }
@@ -154,4 +218,11 @@ export const api: Api = {
   recalls: async (...args) => (await apiPromise).recalls(...args),
   entityFiltered: async (...args) => (await apiPromise).entityFiltered(...args),
   download: async (...args) => (await apiPromise).download(...args),
+  register: async (...args) => (await apiPromise).register(...args),
+  login: async (...args) => (await apiPromise).login(...args),
+  me: async (...args) => (await apiPromise).me(...args),
+  history: async (...args) => (await apiPromise).history(...args),
+  recordSearch: async (...args) => (await apiPromise).recordSearch(...args),
+  deleteHistory: async (...args) => (await apiPromise).deleteHistory(...args),
+  deleteAccount: async (...args) => (await apiPromise).deleteAccount(...args),
 };

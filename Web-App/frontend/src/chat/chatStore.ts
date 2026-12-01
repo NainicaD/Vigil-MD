@@ -111,7 +111,8 @@ export function useChatController(): ChatController {
       setTurns((t) => [...t, { ...base, state: "pending" }]);
       const settle = (update: Turn) => setTurns((t) => t.map((x) => (x.id === id ? update : x)));
       api
-        .answer(q, entity, context ? { context } : {})
+        // context: short-term memory; about: the entity's title, kept only in a logged-in user's history
+        .answer(q, entity, { ...(context ? { context } : {}), ...(about ? { about } : {}) })
         .then((response) => {
           lastFinished.current = { question: q, response };
           settle({ ...base, state: "done", response });

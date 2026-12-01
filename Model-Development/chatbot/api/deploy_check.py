@@ -42,6 +42,8 @@ def problems(health: dict, search: dict, version: str, dataset: str) -> list[str
         out.append("the search index reports no build time")
     if not search.get("hits"):
         out.append(f"search for {SEARCH_QUERY!r} found nothing")
+    if health.get("accounts") is False:     # absent on revisions from before accounts existed
+        out.append("user accounts are switched off (VIGIL_JWT_SECRET missing on the revision?)")
     return out
 
 

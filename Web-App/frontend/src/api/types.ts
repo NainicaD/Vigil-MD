@@ -12,6 +12,58 @@ export function isEntityKind(value: string | undefined | null): value is EntityK
   return !!value && (ENTITY_KINDS as readonly string[]).includes(value);
 }
 
+// ---------------------------------------------------------------- /api/auth (user accounts)
+
+export interface User {
+  username: string;
+  full_name: string | null;
+}
+
+/** POST /api/auth/register (JSON). */
+export interface RegisterRequest {
+  username: string;
+  password: string;
+  full_name?: string | null;
+}
+
+/** POST /api/auth/login (form fields username, password). */
+export interface TokenResponse {
+  access_token: string;
+  token_type: "bearer";
+}
+
+// ---------------------------------------------------------------- /api/history (logged in)
+
+export interface ChatHistoryItem {
+  question: string;
+  entity: AnswerEntity | null;
+  about: string | null;
+  /** The answer exactly as it was shown. */
+  answer: AnswerResponse;
+  /** ISO 8601, UTC. */
+  created_at: string;
+}
+
+export interface ViewHistoryItem {
+  kind: EntityKind;
+  entity_id: string;
+  title: string | null;
+  subtitle: string | null;
+  created_at: string;
+}
+
+export interface SearchHistoryItem {
+  query: string;
+  created_at: string;
+}
+
+/** GET /api/history: each list newest first. */
+export interface HistoryResponse {
+  chat: ChatHistoryItem[];
+  views: ViewHistoryItem[];
+  searches: SearchHistoryItem[];
+}
+
 // ---------------------------------------------------------------- GET /api/search
 
 export interface SearchHit {
@@ -154,6 +206,8 @@ export interface AnswerRequest {
   entity: AnswerEntity | null;
   /** Optional: omitted, the question is answered on its own. */
   context?: AnswerContext;
+  /** The entity's title as shown; only kept in a logged-in user's history. */
+  about?: string | null;
 }
 
 /** What the server used from `context`: the earlier question, or the earlier entity. */

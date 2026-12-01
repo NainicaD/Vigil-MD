@@ -184,6 +184,48 @@ h2 {
   color: var(--ink);
 }
 
+.search-form {
+  position: relative;
+}
+
+.recent-searches {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  margin-top: 4px;
+  padding: 6px 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 12%);
+}
+
+.recent-searches-title {
+  margin: 0;
+  padding: 4px 14px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.recent-searches ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.recent-search {
+  padding: 8px 14px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.recent-search:hover,
+.recent-search.active {
+  background: var(--accent-soft);
+}
+
 .results {
   display: grid;
   gap: 1.5rem;
@@ -711,4 +753,135 @@ h2 {
 }
 .source-summary-row dd {
   margin: 0;
+}
+
+/* ---- log in and create an account ---- */
+.auth-page {
+  max-width: 440px;
+  margin: 0 auto;
+}
+.auth-form {
+  display: grid;
+  gap: 1.1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+.field {
+  display: grid;
+  gap: 4px;
+}
+.field .label {
+  margin-bottom: 2px;
+}
+.input {
+  width: 100%;
+  font: inherit;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+/* No red (handover §4): an invalid field gets a heavier border and a bold message. */
+.input[aria-invalid="true"] {
+  border: 2px solid var(--ink);
+}
+.field-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.field-error {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+.checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.auth-form .notice {
+  margin: 0;
+}
+.auth-switch {
+  margin-top: 1rem;
+  text-align: center;
+}
+a.btn {
+  display: inline-block;
+  text-decoration: none;
+}
+.user-menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+.user-name {
+  color: var(--muted);
+}
+
+/* ---- history ---- */
+.history-section {
+  margin-top: 2rem;
+}
+.history-section h2 {
+  font-size: 1.15rem;
+  margin: 0 0 0.75rem;
+}
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.history-item {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.history-meta {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.history-question {
+  margin: 0;
+  font-weight: 600;
+}
+.history-item details {
+  width: 100%;
+}
+.history-item summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.history-searches {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.history-searches li + li {
+  margin-top: 0.35rem;
+}
+
+/* ---- deleting history and the account ---- */
+.history-delete .delete-confirm {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.history-delete .delete-account {
+  margin-top: 1.25rem;
+  max-width: 440px;
 }

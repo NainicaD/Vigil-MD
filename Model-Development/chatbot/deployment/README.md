@@ -286,8 +286,8 @@ teammate who has not set up `.env` gets a clear error instead of touching the wr
 No load balancer, no Cloud Armor, no VPC. The service is published on its `run.app` URL directly.
 
 That means **there is no per-client rate limiting you can trust.** The app's own limiter keys on
-`X-Forwarded-For`, which a visitor can forge, and its state is per-process so it does not hold
-across instances. Abuse is bounded by the daily quota, not by the limiter — one determined visitor
+the last `X-Forwarded-For` entry (the one Cloud Run adds), but its state is per-process so it
+does not hold across instances. Abuse is bounded by the daily quota, not by the limiter — one determined visitor
 can exhaust the day's BigQuery allowance for everybody.
 
 The reverse problem: the search limit (60/min) and the question limit (30/min) count per visitor

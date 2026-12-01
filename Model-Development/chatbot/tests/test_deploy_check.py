@@ -19,6 +19,7 @@ def test_the_published_revision_passes():
     ({**HEALTH, "index_built": None}, SEARCH, "the search index"),
     ({**HEALTH, "status": "error"}, SEARCH, "health status"),
     (HEALTH, {"hits": []}, "search for"),
+    ({**HEALTH, "accounts": False}, SEARCH, "user accounts are switched off"),
 ])
 def test_a_wrong_revision_fails(health, search, problem):
     found = D.problems(health, search, "5d1584bb53b3-d232d55", "vigil_md_prod")
@@ -48,3 +49,8 @@ def test_fetch_retries_then_gives_up(monkeypatch):
     with pytest.raises(ConnectionError):
         D.fetch("https://x/api/health", "t", attempts=3)
     assert len(calls) == 3
+
+
+def test_accounts_on_or_an_older_revision_without_the_field_passes():
+    assert D.problems({**HEALTH, "accounts": True}, SEARCH, "5d1584bb53b3-d232d55", "vigil_md_prod") == []
+    assert D.problems(HEALTH, SEARCH, "5d1584bb53b3-d232d55", "vigil_md_prod") == []

@@ -37,6 +37,7 @@ GitHub (main) ── GitHub Actions ──► train + gate ──► Artifact Re
 | Resources | 1 vCPU, 2 GiB, 0 to 2 instances, 20 requests per instance, 60 s timeout, startup CPU boost |
 | Runtime account | `vigil-md-chatbot@…`: runs BigQuery jobs, reads `vigil_md_prod` only |
 | Limits per visitor | 0.25 GB of BigQuery per question; questions and device pages 30 a minute, files 3, all-records downloads 1, searches 60 |
+| User accounts | optional (a History page); private bucket `vigil-md-1792696816-users`, signing key in Secret Manager `vigil-jwt-secret`; history deleted after 15 days ([chatbot README, "Accounts and history"](../Model-Development/chatbot/README.md#accounts-and-history)) |
 | Router | MiniLM + TF-IDF, served with ONNX Runtime (no torch in the image); version in `/api/health` (`model_version`, e.g. `55c5e4e448f5-6dd2578`: rules fingerprint and the commit that published it) |
 
 Details: [chatbot README, "Deployment (Cloud Run)"](../Model-Development/chatbot/README.md#deployment-cloud-run)
@@ -193,6 +194,23 @@ gcloud logging sinks create vigil-md-monitoring-events bigquery.googleapis.com/p
   --log-filter 'resource.type="cloud_run_revision" AND resource.labels.service_name="vigil-md" AND jsonPayload.event=("router_decision" OR "startup")'
 ```
 
+User accounts: a private bucket (history deleted after 15 days by
+[`users-bucket-lifecycle.json`](users-bucket-lifecycle.json), no soft delete, so a deletion is
+final), and the login signing key in Secret Manager. In this project the bucket, the 15-day
+lifecycle rule, soft delete off, the secret and its accessor grant, and Storage Object User were
+all set up and checked on 30 Nov 2026 (Object Creator and Viewer cannot delete). To set them up in
+another project:
+
+```bash
+B=gs://$P-users; SA=serviceAccount:vigil-md-chatbot@$P.iam.gserviceaccount.com
+gcloud storage buckets create $B --location $R --project $P --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update $B --lifecycle-file=Deployment/users-bucket-lifecycle.json --clear-soft-delete
+gcloud storage buckets add-iam-policy-binding $B --member $SA --role roles/storage.objectUser
+gcloud services enable secretmanager.googleapis.com --project $P
+python3 -c "import secrets; print(secrets.token_urlsafe(48))" | gcloud secrets create vigil-jwt-secret --project $P --data-file=-
+gcloud secrets add-iam-policy-binding vigil-jwt-secret --project $P --member $SA --role roles/secretmanager.secretAccessor
+```
+
 Then give the sink's writer account (printed by the last command) WRITER on `vigil_md_monitoring`,
 and `vigil-md-monitor` READER on it (console: dataset → Sharing → Permissions, or `bq update`).
 The deploy account `github-ci-deployer`: chatbot README,
@@ -237,8 +255,8 @@ U=$(gcloud run services describe vigil-md --region us-central1 --project vigil-m
 curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" $U/api/health
 ```
 
-Expected: `"status":"ok"`, `"dataset":"vigil_md_prod"` and the router version just published
-(`model_version`). The service is public, so `curl $U/api/health` works without the token too.
+Expected: `"status":"ok"`, `"dataset":"vigil_md_prod"`, `"accounts":true` and the router version
+just published (`model_version`). The service is public, so `curl $U/api/health` works without the token too.
 Then open the site (https://vigil-md-292904548224.us-central1.run.app): a search, a device page,
 a question to the assistant and one download. For matching: the `sync_bundle` log of the next DAG
 run names the bundle in use.
@@ -345,3 +363,5 @@ connection to the search index.
 - The deployment has not yet been replicated on a fresh machine (the guidelines' video, §7).
 - No budget alert (section 6.3); visitors' spending is bounded by the per-question cap, the rate
   limits, 2 instances and the daily quota.
+- Accounts: no password reset or e-mail confirmation; a reload logs out; the log-in and sign-up
+  limits are per instance and per address (shared networks share them).

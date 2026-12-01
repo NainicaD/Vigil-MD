@@ -5,11 +5,18 @@
   GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity
   POST /api/answer                       {"question": "...", "entity": null | {...},
                                           "context": null | {...}} -> an answer
+  POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
+  GET  /api/history?limit=20             the logged-in user's questions, device pages, searches
+  POST /api/history/searches             {"query": "..."}: a search the user opened a result of
+  DELETE /api/history                    deletes all of the logged-in user's history
+  DELETE /api/auth/me                    {"password"}: deletes the account and its history
 
 Contract: the front-end handover (draft API, section 2). Responses never carry SQL or query
 parameters: "sources" are trimmed to the query name and tables. Errors are JSON with a status
-(budget, error, bad request), never a traceback. Questions are not logged: each answer writes
-one monitoring event with numbers and labels only (api/events.py).
+(budget, error, bad request), never a traceback. Questions are not written to the logs: each answer
+writes one monitoring event with numbers and labels only (api/events.py). For a logged-in user
+only, each question with its answer, each device page and each search they opened a result of is
+saved to their own history (api/history.py); nothing is kept for visitors who are not logged in.
 
 Startup: the server loads the chatbot (router, search index, BigQuery client) and runs one
 search and one routing before it accepts requests, so no visitor waits for that; Cloud Run's
@@ -30,12 +37,13 @@ import contextlib
 import json
 import logging
 import os
+import secrets
 import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from answer import pipeline
@@ -43,6 +51,8 @@ from api import events
 from answer import templates
 from api import export
 from export import data as export_data
+from api import auth
+from api import history as hist
 from query_layer import backend as ql_backend
 from query_layer import config
 from query_layer import summary
@@ -107,6 +117,12 @@ class AnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     entity: EntityKey | None = None
     context: AnswerContext | None = None        # optional: omitted = answered on its own
+    # The entity's title as the site showed it; only kept in the user's history.
+    about: str | None = Field(default=None, max_length=300)
+
+
+class SearchRecord(BaseModel):
+    query: str = Field(min_length=2, max_length=MAX_QUERY_CHARS)
 
 
 def published_version(model_dir: Path = pipeline.DEFAULT_MODEL_DIR) -> str | None:
@@ -141,9 +157,15 @@ class RateLimiter:
 def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                web_dist: str | None = None, rate_limit: int = RATE_LIMIT,
                event_sink=events.stdout_sink,
-               search_rate_limit: int = SEARCH_RATE_LIMIT) -> FastAPI:
+               search_rate_limit: int = SEARCH_RATE_LIMIT,
+               user_db: str | None = None, jwt_secret: str | None = None,
+               auth_rounds: int = auth.BCRYPT_ROUNDS,
+               auth_limits: auth.AuthLimits | None = None) -> FastAPI:
     """Builds the app. Tests pass a Chatbot with fakes (and a list's append as event_sink);
-    the server opens the real one."""
+    the server opens the real one. Accounts: VIGIL_USER_BUCKET (Cloud Storage, online) unless
+    user_db is given, else user_db or VIGIL_USER_DB (SQLite, default in memory); jwt_secret or
+    VIGIL_JWT_SECRET; auth_limits or the VIGIL_AUTH_* settings (api/auth.py). Online without a
+    secret, accounts are switched off (503) and the rest of the site works as usual."""
     dataset = dataset or config.DATASET
     state = {"bot": bot}
     limiter = RateLimiter(rate_limit)
@@ -168,16 +190,12 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     origins = [o.strip() for o in os.environ.get("VIGIL_CORS_ORIGINS", "").split(",") if o.strip()]
     if origins:
         from fastapi.middleware.cors import CORSMiddleware  # pylint: disable=import-outside-toplevel
-        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
-                           allow_headers=["Content-Type"])
+        app.add_middleware(CORSMiddleware, allow_origins=origins,
+                           allow_methods=["GET", "POST", "DELETE"],
+                           allow_headers=["Content-Type", "Authorization"])
 
     def limited(request: Request) -> None:
-        # Behind Cloud Run's proxy this is the visitor's address only because uvicorn trusts
-        # the proxy's X-Forwarded-For (--forwarded-allow-ips in the Dockerfile). A visitor can
-        # send a false header to get a fresh limit; the per-question cost cap and the daily
-        # BigQuery quota still bound the cost.
-        client = request.client.host if request.client else "unknown"
-        if not limiter.allow(client):
+        if not limiter.allow(auth.client_address(request)):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many questions in a minute. Please wait "
                                                   "a moment and try again."})
@@ -185,17 +203,69 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     def limited_search(request: Request) -> None:
         # Separate budget from limited(): a search box fires many requests while the visitor
         # types, and those must not use up the allowance for questions and device pages.
-        client = request.client.host if request.client else "unknown"
-        if not search_limiter.allow(client):
+        if not search_limiter.allow(auth.client_address(request)):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many searches in a minute. Please wait "
                                                   "a moment and try again."})
 
     @app.exception_handler(HTTPException)
     async def http_error(_, exc: HTTPException):
-        body = exc.detail if isinstance(exc.detail, dict) else {"status": "bad_request",
+        kind = "unauthorized" if exc.status_code == 401 else "bad_request"
+        body = exc.detail if isinstance(exc.detail, dict) else {"status": kind,
                                                                 "text": str(exc.detail)}
-        return JSONResponse(status_code=exc.status_code, content=body)
+        return JSONResponse(status_code=exc.status_code, content=body, headers=exc.headers)
+
+    secret = jwt_secret or os.environ.get("VIGIL_JWT_SECRET")
+    bucket = os.environ.get("VIGIL_USER_BUCKET", "").strip()
+    online = user_db is None and bool(bucket)
+    accounts = True
+    if not secret and online:
+        # Each instance would sign with its own random key, and every restart would make a new
+        # one: users would be logged out at random. Switch accounts off and say so.
+        logging.error("VIGIL_JWT_SECRET is not set although VIGIL_USER_BUCKET is: user accounts "
+                      "are switched off (set the secret, e.g. --set-secrets "
+                      "VIGIL_JWT_SECRET=vigil-jwt-secret:latest)")
+        accounts = False
+    elif not secret:
+        # A laptop or a test: tokens stop working at every restart, which is fine there.
+        logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
+        secret = secrets.token_urlsafe(32)
+    history = None
+    if accounts:
+        if online:
+            store, history = auth.GcsUserStore(bucket), hist.GcsHistory(bucket)
+        else:
+            path = user_db or os.environ.get("VIGIL_USER_DB", ":memory:")
+            store, history = auth.UserStore(path), hist.SqliteHistory(path)
+        auth_router, current_user = auth.create_router(store, secret, rounds=auth_rounds,
+                                                       limits=auth_limits,
+                                                       on_delete=history.delete_all)
+        who = auth.optional_identity(secret)
+    else:
+        store = None
+        auth_router, current_user = auth.disabled_router()
+
+        def who() -> auth.Identity | None:   # nobody is logged in while accounts are off
+            return None
+    app.include_router(auth_router)
+
+    def remember(background: BackgroundTasks, user: auth.Identity | auth.UserPublic | None,
+                 kind: str, record: dict) -> None:
+        """Adds a history entry, under the account's uid, after the reply is sent. A failure is
+        logged, never shown: history must not break the page or the answer. An Identity (from a
+        token on a route anyone may use) is checked first: nothing is saved for a deleted
+        account. An account from before uids existed gets no history."""
+        if user is None or not user.uid or history is None:
+            return
+
+        def write():
+            try:
+                if isinstance(user, auth.Identity) and not auth.account_matches(store, user):
+                    return
+                history.add(user.uid, kind, {**record, "created_at": hist.now_iso()})
+            except Exception:  # pylint: disable=broad-except
+                logging.warning("could not save %s history", kind, exc_info=True)
+        background.add_task(write)
 
     @app.get("/api/health")
     def health():
@@ -204,7 +274,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                 "rules_fingerprint": guardrails.rules_fingerprint(),
                 "template_fingerprint": templates.templates_fingerprint(),
                 "index_built": getattr(bot_.index, "meta", {}).get("built_at"),
-                "model_version": model_version}
+                "model_version": model_version, "accounts": accounts}
 
     @app.get("/api/search")
     def search(request: Request,
@@ -226,7 +296,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         return export_data.page_source_summary(page, bot_.index, kind, entity_id, numbers)
 
     @app.get("/api/entity/{kind}/{entity_id:path}")
-    def entity(kind: str, entity_id: str, request: Request):
+    def entity(kind: str, entity_id: str, request: Request, background: BackgroundTasks,
+               username: auth.Identity | None = Depends(who)):
         if kind not in config.ENTITY_TYPES:
             raise HTTPException(status_code=404, detail={
                 "status": "not_found", "text": f"Unknown kind {kind!r}."})
@@ -244,7 +315,13 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             raise HTTPException(status_code=503, detail={"status": "error",
                                                          "text": templates.SERVICE_DOWN}) from None
         page["source_summary"] = source_summary(bot_, page, kind, entity_id)
-        return public(page)
+        page = public(page)
+        info = page.get("entity") or {}
+        if info.get("found", True):
+            remember(background, username, "views", {
+                "kind": kind, "entity_id": entity_id, "title": info.get("title"),
+                "subtitle": info.get("subtitle")})
+        return page
 
     def entity_key(key: EntityKey | None) -> tuple[str, str] | None:
         if key is None:
@@ -255,7 +332,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         return (key.entity_type, key.entity_id)
 
     @app.post("/api/answer")
-    def answer(body: AnswerRequest, request: Request):
+    def answer(body: AnswerRequest, request: Request, background: BackgroundTasks,
+               username: auth.Identity | None = Depends(who)):
         limited(request)
         entity = entity_key(body.entity)
         context = None
@@ -276,7 +354,44 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                         status=None if out is not None else "exception")
         out.pop("question", None)            # the client sent it; nothing personal echoed back
         out.pop(pipeline.ROUTER_SIGNALS, None)   # monitoring only (in the event above)
-        return public(out)
+        out = public(out)
+        remember(background, username, "chat", {
+            "question": body.question,
+            "entity": body.entity.model_dump() if body.entity else None,
+            "about": body.about, "answer": out})
+        return out
+
+    @app.get("/api/history")
+    def my_history(request: Request, limit: int = Query(20, ge=1, le=hist.MAX_ITEMS),
+                   user: auth.UserPublic = Depends(current_user)):
+        limited(request)
+        try:
+            return {kind: history.recent(user.uid, kind, limit) for kind in hist.KINDS}
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("history read failed")
+            raise HTTPException(status_code=503, detail={
+                "status": "error", "text": "Your history can't be loaded right now. "
+                                           "Please try again."}) from None
+
+    @app.post("/api/history/searches", status_code=204)
+    def record_search(body: SearchRecord, request: Request, background: BackgroundTasks,
+                      user: auth.UserPublic = Depends(current_user)):
+        limited(request)
+        remember(background, user, "searches", {"query": body.query.strip()})
+        return Response(status_code=204)
+
+    @app.delete("/api/history", status_code=204)
+    def delete_history(request: Request, user: auth.UserPublic = Depends(current_user)):
+        """Deletes all of the user's history (questions, device pages, searches)."""
+        limited(request)
+        try:
+            history.delete_all(user.uid)
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("history delete failed")
+            raise HTTPException(status_code=503, detail={
+                "status": "error", "text": "Your history can't be deleted right now. "
+                                           "Please try again."}) from None
+        return Response(status_code=204)
 
     app.include_router(export.make_router(chatbot, RateLimiter))   # recall finder + exports
 

@@ -75,6 +75,6 @@ ENV VIGIL_WEB_DIST=/app/web
 RUN useradd --create-home app
 USER app
 EXPOSE 8080
-# --forwarded-allow-ips: trust Cloud Run's proxy for the visitor's address (the rate limit is
-# per visitor); Cloud Run's proxy is the only way into the container.
-CMD ["sh", "-c", "exec uvicorn api.app:app --host 0.0.0.0 --port ${PORT} --forwarded-allow-ips='*'"]
+# No --forwarded-allow-ips: uvicorn would take the first X-Forwarded-For entry, which the visitor
+# writes. The app reads the last entry, the one Cloud Run adds (api.auth.client_address).
+CMD ["sh", "-c", "exec uvicorn api.app:app --host 0.0.0.0 --port ${PORT}"]

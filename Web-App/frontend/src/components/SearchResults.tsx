@@ -9,7 +9,7 @@ export const SOURCES_LEGEND =
   "MAUDE: FDA adverse-event reports · Recalls: FDA device recalls · Enforcement: FDA enforcement reports";
 
 /** Results grouped by kind (devices, companies, product codes), each in the API's order. */
-export function SearchResults({ hits }: { hits: SearchHit[] }) {
+export function SearchResults({ hits, onOpen }: { hits: SearchHit[]; onOpen?: () => void }) {
   if (hits.length === 0) {
     return (
       <p className="notice" role="status">
@@ -32,7 +32,7 @@ export function SearchResults({ hits }: { hits: SearchHit[] }) {
           </h2>
           <ul className="hit-list">
             {g.hits.map((h) => (
-              <HitItem key={h.id} hit={h} />
+              <HitItem key={h.id} hit={h} onOpen={onOpen} />
             ))}
           </ul>
         </section>
@@ -40,7 +40,7 @@ export function SearchResults({ hits }: { hits: SearchHit[] }) {
       {other.length > 0 && (
         <ul className="hit-list">
           {other.map((h) => (
-            <HitItem key={h.id} hit={h} />
+            <HitItem key={h.id} hit={h} onOpen={onOpen} />
           ))}
         </ul>
       )}
@@ -49,13 +49,13 @@ export function SearchResults({ hits }: { hits: SearchHit[] }) {
   );
 }
 
-function HitItem({ hit }: { hit: SearchHit }) {
+function HitItem({ hit, onOpen }: { hit: SearchHit; onOpen?: () => void }) {
   const reports = formatReports(hit.reports);
   const kind = KIND_LABEL[hit.kind as EntityKind] ?? hit.kind;
   const hasSources = typeof hit.recalls === "number" || typeof hit.enforcement === "number";
   return (
     <li>
-      <Link className="hit" to={paths.device(hit.kind, hit.entity_id)}>
+      <Link className="hit" to={paths.device(hit.kind, hit.entity_id)} onClick={onOpen}>
         <span className="tag">{kind}</span>
         <span className="hit-title">{hit.title}</span>
         {hit.subtitle && <span className="hit-subtitle">{hit.subtitle}</span>}

@@ -1,0 +1,1 @@
+User accounts (sign-up, login, history, delete) go out held: test them on the tag URL first, then a PR deleting this file moves traffic. Nainica, 2026-11-30.

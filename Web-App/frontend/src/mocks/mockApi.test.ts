@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NotFoundError, ServiceUnavailableError } from "../api/errors";
-import { MOCK_QUESTIONS, createMockApi, pickMockAnswer } from "./mockApi";
+import { MOCK_QUESTIONS, MOCK_USER, createMockApi, pickMockAnswer } from "./mockApi";
 
 const api = createMockApi({ search: 0, entity: 0, answer: 0 });
 
@@ -68,6 +68,62 @@ describe("mock mode: summaries by source", () => {
     const page = await api.entity(res.hits[0]!.kind, res.hits[0]!.entity_id);
     expect(page.source_summary?.filtered).toBe(false);
     expect(page.source_summary?.maude_reports).toBe(page.counts.total_reports);
+  });
+});
+
+describe("mock accounts", () => {
+  it("the example account can log in", async () => {
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 });
+    const { access_token } = await mock.login(MOCK_USER.username, MOCK_USER.password);
+    expect(await mock.me(access_token)).toEqual({ username: "demo", full_name: "Demo User" });
+  });
+
+  it("register, then log in with the new account", async () => {
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 });
+    await mock.register({ username: "Emma", password: "s3cret pass" });
+    const { access_token } = await mock.login("emma", "s3cret pass");
+    expect(await mock.me(access_token)).toEqual({ username: "Emma", full_name: null });
+  });
+
+  it("rejects a taken username (any case), a wrong password and a bad token", async () => {
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 });
+    await expect(mock.register({ username: "DEMO", password: "password123" })).rejects.toMatchObject({ httpStatus: 409 });
+    await expect(mock.login("demo", "wrong")).rejects.toMatchObject({ httpStatus: 401, text: "Wrong username or password." });
+    await expect(mock.me("not-a-token")).rejects.toMatchObject({ httpStatus: 401 });
+  });
+});
+
+describe("mock history", () => {
+  it("keeps history only for the logged-in user, newest first", async () => {
+    let token: string | null = null;
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 }, () => token);
+    await mock.answer("not saved", null);                    // nobody logged in
+    await expect(mock.history()).rejects.toMatchObject({ httpStatus: 401 });
+
+    token = (await mock.login(MOCK_USER.username, MOCK_USER.password)).access_token;
+    await mock.answer("first", null);
+    await mock.answer("second", null, { about: "AcmeAir" });
+    await mock.recordSearch("acme");
+    const h = await mock.history();
+    expect(h.chat.map((c) => c.question)).toEqual(["second", "first"]);
+    expect(h.chat[0]?.about).toBe("AcmeAir");
+    expect(h.searches.map((s) => s.query)).toEqual(["acme"]);
+  });
+});
+
+describe("mock deleting", () => {
+  it("deletes the history, and the account only with the right password", async () => {
+    let token: string | null = null;
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 }, () => token);
+    await mock.register({ username: "zoe", password: "long password" });
+    token = (await mock.login("zoe", "long password")).access_token;
+    await mock.answer("first", null);
+    await mock.deleteHistory();
+    expect((await mock.history()).chat).toEqual([]);
+    await expect(mock.deleteAccount("wrong")).rejects.toMatchObject({ httpStatus: 401, text: "Wrong password." });
+    await mock.deleteAccount("long password");
+    await expect(mock.login("zoe", "long password")).rejects.toMatchObject({ httpStatus: 401 });
+    await expect(mock.history()).rejects.toMatchObject({ httpStatus: 401 });
   });
 });
 
