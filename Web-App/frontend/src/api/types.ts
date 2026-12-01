@@ -64,6 +64,31 @@ export interface HistoryResponse {
   searches: SearchHistoryItem[];
 }
 
+// ---------------------------------------------------------------- /api/watchlist
+
+export interface WatchedItem {
+  entity_id: string;
+  title: string;
+  subtitle?: string | null;
+}
+
+/**
+ * none = no address; pending = only an address waiting for its confirmation link;
+ * active = weekly e-mail on (a change of address may be pending as well).
+ */
+export type WatchlistStatus = "none" | "pending" | "active";
+
+export interface Watchlist {
+  devices: WatchedItem[];
+  companies: WatchedItem[];
+  /** The confirmed address the weekly e-mail goes to. */
+  email: string | null;
+  /** A new address waiting for its confirmation link; it replaces `email` once clicked. */
+  pending_email: string | null;
+  status: WatchlistStatus;
+  limits: { devices: number; companies: number };
+}
+
 // ---------------------------------------------------------------- GET /api/search
 
 export interface SearchHit {

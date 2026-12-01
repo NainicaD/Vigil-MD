@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,6 +80,9 @@ async function logIn() {
   await userEvent.type(screen.getByLabelText(/^username$/i), "emma");
   await userEvent.type(screen.getByLabelText(/^password$/i), "s3cret pass");
   await userEvent.click(screen.getByRole("button", { name: /^log in$/i }));
+  // The header shows the user before the login page has sent them back; wait for that too, or a
+  // slow machine (CI) still sees the login form.
+  await waitFor(() => expect(screen.queryByRole("heading", { name: /^log in$/i })).not.toBeInTheDocument());
 }
 
 beforeEach(() => {

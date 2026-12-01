@@ -164,10 +164,17 @@ def _key_values(pairs: list[tuple[str, str]]) -> Table:
 
 
 def build(doc: Document) -> bytes:
+    return build_counted(doc)[0]
+
+
+def build_counted(doc: Document) -> tuple[bytes, int]:
+    """The PDF and its number of pages (the weekly digest keeps its file to a page limit)."""
     out = io.BytesIO()
     title = doc.title
+    pages = [0]
 
     def footer(canvas, pdf):
+        pages[0] = pdf.page
         canvas.saveState()
         canvas.setFont("Helvetica", 7.5)
         canvas.setFillColor(_MUTED)
@@ -192,4 +199,4 @@ def build(doc: Document) -> bytes:
                             topMargin=MARGIN, bottomMargin=14 * mm, title=title,
                             author="Vigil MD")
     pdf.build(story, onFirstPage=footer, onLaterPages=footer)
-    return out.getvalue()
+    return out.getvalue(), pages[0]

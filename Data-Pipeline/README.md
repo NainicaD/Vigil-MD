@@ -308,10 +308,10 @@ MAUDE rows with one of its UDIs, i.e. exact UDI links only), a **product_code**,
 | Table | One row per | Contents |
 |---|---|---|
 | `device_catalog` | device | `device_id` (`'dev:'` + 12 hex of SHA-1 of `company_norm|brand_key`, the same id as the chatbot's search index), name, company, product codes, UDIs, top model numbers |
-| `entity_reports` | entity × report | event type and date: which reports belong to each entity; `link_method` for devices: `udi` (exact UDI link) or `model` (matching model, `link_maude_gudid_model`; a report linked both ways counts once, as `udi`) |
+| `entity_reports` | entity × report | event type, date and `first_loaded_at` (when the report first reached PROD; the weekly digest's "new this week"): which reports belong to each entity; `link_method` for devices: `udi` (exact UDI link) or `model` (matching model, `link_maude_gudid_model`; a report linked both ways counts once, as `udi`) |
 | `entity_counts` | entity × year × event type | reports; `model_reports`: of these, the reports linked by the matching model |
 | `entity_problems` | entity × problem term | top 25 device and patient terms by reports (no-information terms left out), plus one `no_harm` row; term lists in [`summary_config.py`](scripts/warehouse/summary_config.py) |
-| `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
+| `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action, `first_loaded_at`; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
 | `entity_catalog` | entity | title, company, product codes, top brand names, total reports, deaths, injuries, malfunctions (what a search index needs) |
 
 - **Daily:** the `build_summaries` task of `vigil_md_load` runs after every source's chain (also
