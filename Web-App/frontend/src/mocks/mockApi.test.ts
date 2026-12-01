@@ -127,3 +127,34 @@ describe("mock deleting", () => {
   });
 });
 
+
+describe("mock watchlist", () => {
+  it("saves devices and companies, then confirms and stops the weekly e-mail", async () => {
+    let token: string | null = null;
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 }, () => token);
+    await expect(mock.watchlist()).rejects.toMatchObject({ httpStatus: 401 });
+
+    token = (await mock.login(MOCK_USER.username, MOCK_USER.password)).access_token;
+    const w = await mock.saveWatchlist(["dev:000000acme01", "dev:000000acme01"], ["example medical"]);
+    expect(w.devices).toEqual([{ entity_id: "dev:000000acme01", title: "AcmeAir CPAP", subtitle: expect.any(String) }]);
+    expect(w.companies[0]?.title).toBe("Example Medical Inc.");
+    await expect(mock.saveWatchlist(["example medical"], [])).rejects.toMatchObject({ httpStatus: 422 });
+
+    await expect(mock.setWatchlistEmail("nope")).rejects.toMatchObject({ httpStatus: 422 });
+    expect((await mock.setWatchlistEmail("demo@example.com")).status).toBe("pending");
+    await mock.confirmWatchlistEmail("mock-token-demo");
+    expect(await mock.watchlist()).toMatchObject({ status: "active", email: "demo@example.com", pending_email: null });
+
+    // A new address waits; the confirmed one stays until it is confirmed, or comes back on re-entry.
+    expect(await mock.setWatchlistEmail("demo@work.example")).toMatchObject(
+      { status: "active", email: "demo@example.com", pending_email: "demo@work.example" });
+    expect((await mock.setWatchlistEmail("Demo@Example.com")).pending_email).toBeNull();
+    await expect(mock.confirmWatchlistEmail("mock-token-demo")).rejects.toMatchObject({ httpStatus: 400 });
+    await mock.setWatchlistEmail("demo@work.example");
+    await mock.confirmWatchlistEmail("mock-token-demo");
+    expect(await mock.watchlist()).toMatchObject({ email: "demo@work.example", pending_email: null });
+
+    await mock.unsubscribeWatchlist("mock-token-demo");
+    expect(await mock.watchlist()).toMatchObject({ status: "none", email: null, pending_email: null });
+  });
+});

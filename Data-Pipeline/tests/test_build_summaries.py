@@ -138,6 +138,14 @@ def test_device_recalls_need_a_shared_product_code_and_the_name_in_the_text():
     assert {"'product_code'", "'manufacturer'", "'device_name'"} <= set(re.findall(r"'[a-z_]+'", sql))
 
 
+def test_reports_and_recalls_carry_when_they_first_reached_prod():
+    # The weekly digest selects rows first loaded in the last 7 days.
+    reports, _ = S.select_sql("entity_reports", P, DS)
+    assert "MIN(first_loaded_at) AS first_loaded_at" in reports and "r.first_loaded_at" in reports
+    recalls, _ = S.select_sql("entity_recalls", P, DS)
+    assert "r.first_loaded_at" in recalls.split("FROM links", 1)[0]
+
+
 def test_catalog_totals_come_from_entity_counts():
     sql, _ = S.select_sql("entity_catalog", P, DS)
     assert f"FROM `{P}.{DS}.entity_counts`" in sql

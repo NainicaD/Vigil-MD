@@ -211,6 +211,64 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))" | gcloud secrets c
 gcloud secrets add-iam-policy-binding vigil-jwt-secret --project $P --member $SA --role roles/secretmanager.secretAccessor
 ```
 
+Watchlist e-mails (the confirmation link and the weekly digest, `api/watchlist.py`,
+`api/digest.py`): Gmail SMTP secrets and a Cloud Scheduler job that starts the Cloud Run job
+`vigil-md-digest` on Mondays. The service and the job read the two secrets, and a deploy that
+names a missing secret fails, so they must exist before the first deploy with the watchlist. In
+this project both were created on 1 Dec 2026 (a Gmail account used only for the site, accessor
+only for the runtime account) and a test e-mail was sent with them.
+
+**The secrets** (in another project, or to change the sending account). The sender is a Gmail
+app password, not the account password: it needs 2-Step Verification on the account, and a
+brand-new account may refuse to create one ("There was an error generating your app password")
+for a while. `read -s` keeps the password out of the screen and the shell history:
+
+```bash
+read -r  "U?Gmail address: "
+read -rs "PW?App password (no spaces): "; echo
+printf '%s' "$U"  | gcloud secrets create vigil-smtp-user     --project $P --data-file=-
+printf '%s' "$PW" | gcloud secrets create vigil-smtp-password --project $P --data-file=-
+unset PW
+for s in vigil-smtp-user vigil-smtp-password; do
+  gcloud secrets add-iam-policy-binding $s --project $P --member $SA --role roles/secretmanager.secretAccessor
+done
+# Test: sends one e-mail with the site's mail code (from Model-Development/chatbot, vigil env)
+SMTP_USER=$(gcloud secrets versions access latest --secret vigil-smtp-user --project $P) \
+SMTP_PASSWORD=$(gcloud secrets versions access latest --secret vigil-smtp-password --project $P) \
+python -c "from api import mail; mail.send(mail.message('<your address>', 'Vigil MD test', '<p>SMTP works.</p>', 'SMTP works.'))"
+```
+
+No output means Gmail took it (a new sender often lands in spam at first). `SMTPServerDisconnected:
+Connection unexpectedly closed` at `smtp.login` went away here once the app password was entered
+again: add a new version (`printf '%s' "$PW" | gcloud secrets versions add vigil-smtp-password --project $P
+--data-file=-` after `read -rs PW`), test again, then `gcloud secrets versions disable <old>
+--secret vigil-smtp-password --project $P`. The service and job read `:latest`: the job gets a
+new version at its next run; for the website, deploy a new revision to be sure it is used.
+
+**The schedule.** CI creates and updates the job itself, but only on a deploy without
+`Model-Development/chatbot/deployment/HOLD` (the `HOLD`-removal deploy at the latest): the
+`run.invoker` grant below fails until the job exists. Then, once by hand:
+
+```bash
+# Mondays 08:00 New York time; the scheduler calls the job's :run with the runtime account
+gcloud services enable cloudscheduler.googleapis.com --project $P
+gcloud run jobs add-iam-policy-binding vigil-md-digest --region $R --project $P --member $SA --role roles/run.invoker
+gcloud scheduler jobs create http vigil-md-digest-weekly --location $R --project $P \
+  --schedule "0 8 * * 1" --time-zone "America/New_York" --http-method POST \
+  --uri "https://run.googleapis.com/v2/projects/$P/locations/$R/jobs/vigil-md-digest:run" \
+  --oauth-service-account-email vigil-md-chatbot@$P.iam.gserviceaccount.com
+# Test now, instead of waiting for Monday; the log says how many were sent
+gcloud run jobs execute vigil-md-digest --region $R --project $P --wait
+```
+
+Cost at this size is about $0: Cloud Scheduler gives 3 jobs a month free per billing account, a
+run of a few minutes is inside Cloud Run's monthly free CPU and memory, and a weekly run's two
+BigQuery queries (a few more after a failed run) bill the 10 MB minimum each (it stops at
+`VIGIL_DIGEST_MAX_GB`, 1 GB). Gmail
+allows about 500 messages a day. "New this week" reads `entity_reports.first_loaded_at` and
+`entity_recalls.first_loaded_at`: rebuild the summary tables once after this change
+(`build_summaries.py`), or the job fails until the next MAUDE and recall loads rebuild them.
+
 Then give the sink's writer account (printed by the last command) WRITER on `vigil_md_monitoring`,
 and `vigil-md-monitor` READER on it (console: dataset → Sharing → Permissions, or `bq update`).
 The deploy account `github-ci-deployer`: chatbot README,
@@ -320,6 +378,7 @@ becomes training data.
 | Router drift | GitHub issue and the failed-run e-mail |
 | A failed task or workflow run | Airflow failure e-mail; GitHub e-mails the person who pushed |
 | The site's health check fails | Cloud Monitoring alert e-mail |
+| A user's watchlist has new reports or recalls (weekly, Mondays) | e-mail to the user's confirmed address from the `vigil-md-digest` job, with a PDF of at most 20 pages; nothing new, no e-mail |
 
 ## 9. Environment configuration [§6.4]
 

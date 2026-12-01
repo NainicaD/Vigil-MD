@@ -149,6 +149,43 @@ QUALIFY ROW_NUMBER() OVER (
                  ("entity_reports",))
 
 
+NEW_PER_ENTITY = 500     # newest rows kept per entity and week; `total` still counts them all
+
+
+def new_recalls_many(tbl: Table, entities: list[tuple[str, str]], since: str,
+                     per_entity: int = NEW_PER_ENTITY) -> Query:
+    """Recalls of these entities that first reached PROD at or after `since` (an ISO timestamp):
+    the weekly digest's "new this week". One query for every subscriber's entities; at most
+    `per_entity` rows each, with each entity's full count in `total`."""
+    sql = f"""\
+SELECT entity_type, entity_id, recall_number, recall_class, record_date, recall_status, product,
+       firm, reason_text, root_cause, action, matched_by,
+       COUNT(*) OVER (PARTITION BY entity_type, entity_id) AS total
+FROM {tbl('entity_recalls')}
+WHERE {MANY_FILTER} AND first_loaded_at >= @since
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY entity_type, entity_id ORDER BY record_date DESC, recall_number) <= @per_entity"""
+    return Query("new_recalls_many", sql,
+                 {**_many(entities), "since": ("TIMESTAMP", since),
+                  "per_entity": ("INT64", int(per_entity))}, ("entity_recalls",))
+
+
+def new_reports_many(tbl: Table, entities: list[tuple[str, str]], since: str,
+                     per_entity: int = NEW_PER_ENTITY) -> Query:
+    """MAUDE reports of these entities that first reached PROD at or after `since`: report key,
+    event type and date received (entity_reports; the large maude table is not read)."""
+    sql = f"""\
+SELECT entity_type, entity_id, source_record_id AS mdr_report_key, event_type, record_date,
+       COUNT(*) OVER (PARTITION BY entity_type, entity_id) AS total
+FROM {tbl('entity_reports')}
+WHERE {MANY_FILTER} AND first_loaded_at >= @since
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY entity_type, entity_id ORDER BY record_date DESC, source_record_id DESC) <= @per_entity"""
+    return Query("new_reports_many", sql,
+                 {**_many(entities), "since": ("TIMESTAMP", since),
+                  "per_entity": ("INT64", int(per_entity))}, ("entity_reports",))
+
+
 def catalog(tbl: Table, entity_type: str, entity_id: str) -> Query:
     """The entity's title, company, product codes, top names and totals."""
     sql = f"""\

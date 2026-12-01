@@ -20,6 +20,9 @@ function AccountArea() {
         <Link to={paths.history()} className="btn small secondary">
           History
         </Link>
+        <Link to={paths.watchlist()} className="btn small secondary">
+          Watchlist
+        </Link>
         <button type="button" className="btn small secondary" onClick={logout}>
           Log out
         </button>
