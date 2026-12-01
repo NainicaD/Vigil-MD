@@ -726,6 +726,10 @@ e-mail a week about them.
   page with a button that posts the token: mail scanners open links on their own. Every digest has
   a "Stop these e-mails" link (an HMAC of uid and address with `VIGIL_JWT_SECRET`, so changing the
   address ends old links).
+- **Changing the address:** the new one waits as `pending_email` until its link is clicked; the
+  digest keeps going to the confirmed address meanwhile, and goes on if the link is never clicked.
+  Entering the confirmed address again cancels the change (no e-mail, no confirmation used up).
+  "Stop these e-mails" clears both.
 - **What a digest holds:** reports and recalls that *first reached our warehouse* since the user's
   last digest (`first_loaded_at`), not by FDA date: openFDA publishes weeks after it. Each
   watchlist keeps `digest_through`: confirming the address sets it to 7 days before, and each run

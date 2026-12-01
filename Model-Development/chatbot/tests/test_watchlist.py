@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from api import app as api
 from api import auth
+from api import digest
 from api import watchlist as watch
 from device_search import search
 from tests import test_answer
@@ -38,10 +39,10 @@ def outbox(tmp_path, monkeypatch):
     return tmp_path / "outbox"
 
 
-def make_client(rate_limit=1000):
+def make_client(rate_limit=1000, user_db=":memory:"):
     bot, _, _ = test_answer.make_bot(["counts"])
     bot.index = WatchIndex(search.Resolution("resolved", [test_answer.hit()], "dreamstation"))
-    return TestClient(api.create_app(bot=bot, dataset="vigil_md_test", user_db=":memory:",
+    return TestClient(api.create_app(bot=bot, dataset="vigil_md_test", user_db=user_db,
                                      jwt_secret=SECRET, auth_rounds=4, rate_limit=rate_limit,
                                      auth_limits=OPEN))
 
@@ -69,8 +70,8 @@ def test_a_new_watchlist_is_empty_and_needs_a_login():
     c = make_client()
     assert c.get("/api/watchlist").status_code == 401
     r = c.get("/api/watchlist", headers=log_in(c))
-    assert r.json() == {"devices": [], "companies": [], "email": None, "status": "none",
-                        "limits": {"devices": 20, "companies": 10}}
+    assert r.json() == {"devices": [], "companies": [], "email": None, "pending_email": None,
+                        "status": "none", "limits": {"devices": 20, "companies": 10}}
 
 
 def test_saving_takes_titles_from_the_index_and_drops_duplicates():
@@ -134,13 +135,79 @@ def test_a_confirmation_link_expires_after_48_hours(outbox, monkeypatch):
     assert r.status_code == 400 and "not valid" in r.json()["text"]
 
 
-def test_a_new_address_needs_a_new_confirmation(outbox):
+def db_client(tmp_path):
+    db = str(tmp_path / "users.db")
+    return db, make_client(user_db=db)
+
+
+def test_a_new_address_waits_for_its_link_and_the_old_one_keeps_the_digest(outbox, tmp_path):
+    db, c = db_client(tmp_path)
+    alice = log_in(c)
+    put(c, alice, ["dev:1"])
+    c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
+    c.post("/api/watchlist/confirm", json={"token": link_token(outbox)})
+    [(uid, _)] = watch.SqliteWatchlist(db).all()
+    old_stop = watch.unsubscribe_token(SECRET, uid, "alice@example.com")
+
+    r = c.post("/api/watchlist/email", json={"email": "alice@work.example"}, headers=alice)
+    assert r.json() | {"devices": None} == {
+        "devices": None, "companies": [], "email": "alice@example.com",
+        "pending_email": "alice@work.example", "status": "active",
+        "limits": {"devices": 20, "companies": 10}}
+    [(_, record)] = digest.subscribers(watch.SqliteWatchlist(db))
+    assert record["email"] == "alice@example.com"            # the digest still goes there
+
+    assert c.post("/api/watchlist/confirm", json={"token": link_token(outbox)}).status_code == 200
+    after = c.get("/api/watchlist", headers=alice).json()
+    assert after["email"] == "alice@work.example" and after["pending_email"] is None
+    assert after["status"] == "active"
+    assert c.post("/api/watchlist/unsubscribe", json={"token": old_stop}).status_code == 400
+
+
+def test_entering_the_confirmed_address_again_cancels_a_change_without_an_email(outbox):
     c = make_client()
     alice = log_in(c)
     c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
     c.post("/api/watchlist/confirm", json={"token": link_token(outbox)})
-    r = c.post("/api/watchlist/email", json={"email": "alice@work.example"}, headers=alice)
-    assert r.json()["status"] == "pending" and r.json()["email"] == "alice@work.example"
+    c.post("/api/watchlist/email", json={"email": "alice@work.example"}, headers=alice)
+    change_link = link_token(outbox)
+    sent = len(list(outbox.glob("*.eml")))
+
+    r = c.post("/api/watchlist/email", json={"email": "Alice@Example.com"}, headers=alice)
+    assert r.json()["email"] == "alice@example.com" and r.json()["pending_email"] is None
+    assert len(list(outbox.glob("*.eml"))) == sent                       # nothing sent
+    assert c.post("/api/watchlist/confirm", json={"token": change_link}).status_code == 400
+    for _ in range(5):                                       # and no confirmation e-mail used up
+        assert c.post("/api/watchlist/email", json={"email": "alice@example.com"},
+                      headers=alice).status_code == 200
+
+
+def test_stop_these_emails_clears_a_pending_address_too(outbox, tmp_path):
+    db, c = db_client(tmp_path)
+    alice = log_in(c)
+    c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
+    c.post("/api/watchlist/confirm", json={"token": link_token(outbox)})
+    c.post("/api/watchlist/email", json={"email": "alice@work.example"}, headers=alice)
+    change_link = link_token(outbox)
+    [(uid, _)] = watch.SqliteWatchlist(db).all()
+    stop = watch.unsubscribe_token(SECRET, uid, "alice@example.com")
+    assert c.post("/api/watchlist/unsubscribe", json={"token": stop}).json() == {"status": "none"}
+    after = c.get("/api/watchlist", headers=alice).json()
+    assert after["email"] is None and after["pending_email"] is None and after["status"] == "none"
+    assert c.post("/api/watchlist/confirm", json={"token": change_link}).status_code == 400
+
+
+def test_a_record_from_before_pending_email_still_confirms(outbox, tmp_path):
+    db, c = db_client(tmp_path)
+    alice = log_in(c)
+    c.post("/api/watchlist/email", json={"email": "alice@example.com"}, headers=alice)
+    store = watch.SqliteWatchlist(db)
+    [(uid, record)] = store.all()
+    old = {k: v for k, v in record.items() if k != "pending_email"}
+    store.put(uid, {**old, "email": "alice@example.com", "confirmed": False})   # the old layout
+    assert c.get("/api/watchlist", headers=alice).json()["status"] == "pending"
+    assert c.post("/api/watchlist/confirm", json={"token": link_token(outbox)}).status_code == 200
+    assert c.get("/api/watchlist", headers=alice).json()["email"] == "alice@example.com"
 
 
 @pytest.mark.parametrize("bad", ["not-an-address", "a@b", "two words@example.com"])

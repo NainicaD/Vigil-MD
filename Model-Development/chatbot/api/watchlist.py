@@ -9,7 +9,10 @@ weekly digest (api/digest.py) goes to.
   DELETE /api/watchlist                removes the watchlist and the address
 
 No digest goes to an address until its owner clicks the confirmation link, so nobody can sign a
-stranger up. Confirm and unsubscribe are POSTs from a page of the website, not links that act when
+stranger up. `email` is only ever the confirmed address; a new one waits in `pending_email` and
+replaces it when confirmed, so the digest keeps going to the old address meanwhile (and goes on
+if the link is never clicked). Entering the confirmed address again cancels a pending change.
+Confirm and unsubscribe are POSTs from a page of the website, not links that act when
 opened: mail scanners open links in e-mails on their own.
 
 Kept per account uid (like history): watchlists/<uid>.json in the accounts bucket online, SQLite
@@ -125,16 +128,32 @@ def unsubscribe_token(secret: str, uid: str, email: str) -> str:
     return f"{uid}.{mac.hexdigest()[:32]}"
 
 
+def active_email(record: dict | None) -> str | None:
+    """The confirmed address the digest goes to."""
+    record = record or {}
+    return record.get("email") if record.get("confirmed") else None
+
+
+def pending_email(record: dict | None) -> str | None:
+    """The address waiting for its confirmation link. Records saved before pending_email existed
+    kept an unconfirmed address in `email`."""
+    record = record or {}
+    return record.get("pending_email") or (None if record.get("confirmed") else record.get("email"))
+
+
 def status(record: dict | None) -> str:
-    if not record or not record.get("email"):
-        return "none"
-    return "active" if record.get("confirmed") else "pending"
+    """active: a confirmed address (even with a change pending); pending: only an address waiting
+    for confirmation; none: no address."""
+    if active_email(record):
+        return "active"
+    return "pending" if pending_email(record) else "none"
 
 
 def public(record: dict | None) -> dict:
     record = record or {}
     return {"devices": record.get("devices", []), "companies": record.get("companies", []),
-            "email": record.get("email"), "status": status(record),
+            "email": active_email(record), "pending_email": pending_email(record),
+            "status": status(record),
             "limits": {"devices": MAX_DEVICES, "companies": MAX_COMPANIES}}
 
 
@@ -207,17 +226,28 @@ def make_router(store, get_index: Callable, current_user: Callable, limited: Cal
         email = body.email.strip()
         if not EMAIL.match(email):
             raise _bad("Please enter a valid e-mail address.")
+        record = load(user)
+        active = active_email(record)
+        if active and active.lower() == email.lower():
+            # The address already confirmed: cancel a pending change, nothing to send.
+            if pending_email(record):
+                record.update({"pending_email": None, "confirm_hash": None,
+                               "confirm_expires": None})
+                try:
+                    store.put(user.uid, record)
+                except Exception:  # pylint: disable=broad-except
+                    raise stored_failure("save") from None
+            return public(record)
         if not confirm_mails.hit(user.uid):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited",
                 "text": "Too many confirmation e-mails. Please try again in an hour."})
-        record = load(user)
         previous = dict(record)
         token = f"{user.uid}.{secrets.token_urlsafe(24)}"
         link = f"{public_url}/watchlist/confirm?token={token}"
         # Saved before the e-mail goes out, so a link that was sent always works. If the e-mail
-        # then fails, the old record is put back: a confirmed address stays confirmed.
-        record.update({"email": email, "confirmed": False, "confirm_hash": _hash(token),
+        # then fails, the old record is put back. The confirmed address (if any) stays as it is.
+        record.update({"pending_email": email, "confirm_hash": _hash(token),
                        "confirm_expires": clock() + CONFIRM_HOURS * 3600})
         try:
             store.put(user.uid, record)
@@ -258,13 +288,14 @@ def make_router(store, get_index: Callable, current_user: Callable, limited: Cal
     def confirm(body: TokenRequest, request: Request):
         limited(request)
         uid, record = by_token(body.token)
-        ok = (record.get("confirm_hash") and
+        ok = (pending_email(record) and record.get("confirm_hash") and
               hmac.compare_digest(record["confirm_hash"], _hash(body.token)) and
               clock() < record.get("confirm_expires", 0))
         if not ok:
             raise _bad("This link is not valid any more. Ask for a new one on your "
                        "Watchlist page.", 400)
-        record.update({"confirmed": True, "confirm_hash": None, "confirm_expires": None})
+        record.update({"email": pending_email(record), "confirmed": True, "pending_email": None,
+                       "confirm_hash": None, "confirm_expires": None})
         # Where the first digest's window starts (api/digest.py). Kept when only the address
         # changes, so no week is skipped or sent twice.
         if not record.get("digest_through"):
@@ -280,7 +311,8 @@ def make_router(store, get_index: Callable, current_user: Callable, limited: Cal
         email = record.get("email")
         if not (email and hmac.compare_digest(body.token, unsubscribe_token(secret, uid, email))):
             raise _bad("This link is not valid any more.", 400)
-        record.update({"email": None, "confirmed": False, "confirm_hash": None,
+        record.update({"email": None, "confirmed": False, "pending_email": None,
+                       "confirm_hash": None, "confirm_expires": None,
                        "digest_through": None})     # a new address starts a fresh window
         store.put(uid, record)
         return {"status": "none"}

@@ -11,11 +11,33 @@ import { paths, type ReturnState } from "../routes";
 
 export const WATCHLIST_LOGIN_MESSAGE = "Log in to follow devices and companies and get a weekly e-mail.";
 
-const STATUS_TEXT: Record<Watchlist["status"], string> = {
-  none: "No weekly e-mail yet. Enter an address to get one.",
-  pending: "We sent a confirmation link. The weekly e-mail starts once you click it.",
-  active: "Weekly e-mail on: every Monday, what is new this week for your watchlist.",
-};
+/** Where the weekly e-mail goes, and any address still waiting for its confirmation link. */
+function EmailStatus({ list }: { list: Watchlist }) {
+  const { email, pending_email: pending } = list;
+  if (email && pending) {
+    return (
+      <p role="status">
+        Weekly e-mail goes to <b>{email}</b>. We sent a confirmation link to <b>{pending}</b>; it takes
+        over once you click it.
+      </p>
+    );
+  }
+  if (email) {
+    return (
+      <p role="status">
+        Weekly e-mail on: every Monday to <b>{email}</b>, what is new for your watchlist.
+      </p>
+    );
+  }
+  if (pending) {
+    return (
+      <p role="status">
+        We sent a confirmation link to <b>{pending}</b>. The weekly e-mail starts once you click it.
+      </p>
+    );
+  }
+  return <p role="status">No weekly e-mail yet. Enter an address to get one.</p>;
+}
 
 type Field = "devices" | "companies";
 const FIELD_KIND: Record<Field, SearchHit["kind"]> = { devices: "device", companies: "manufacturer" };
@@ -38,7 +60,7 @@ export function WatchlistPage() {
       .watchlist({ signal: ctrl.signal })
       .then((w) => {
         setList(w);
-        setEmail(w.email ?? "");
+        setEmail(w.email ?? w.pending_email ?? "");
       })
       .catch((e: unknown) => {
         if (!isAbortError(e)) setError(failureMessage(e));
@@ -163,7 +185,7 @@ export function WatchlistPage() {
 
           <section aria-labelledby="watch-email" className="history-section">
             <h2 id="watch-email">Weekly e-mail</h2>
-            <p role="status">{STATUS_TEXT[list.status]}</p>
+            <EmailStatus list={list} />
             <form onSubmit={onEmail} aria-label="Weekly e-mail address">
               <label htmlFor="watch-email-input" className="label">
                 E-mail address

@@ -164,7 +164,7 @@ export function createMockApi(
     const key = (token ? tokenSubject(token) : null)?.toLowerCase();
     if (!key || !users.has(key)) return null;
     if (!watchlists.has(key)) {
-      watchlists.set(key, { devices: [], companies: [], email: null, status: "none", limits: { devices: 20, companies: 10 } });
+      watchlists.set(key, { devices: [], companies: [], email: null, pending_email: null, status: "none", limits: { devices: 20, companies: 10 } });
     }
     return watchlists.get(key) ?? null;
   };
@@ -302,8 +302,11 @@ export function createMockApi(
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) {
         throw new ApiMessageError(422, "bad_request", "Please enter a valid e-mail address.");
       }
-      w.email = email.trim();
-      w.status = "pending";
+      // As the API: the confirmed address stays until a new one is confirmed; entering the
+      // confirmed address again cancels a pending change.
+      const address = email.trim();
+      w.pending_email = w.email && w.email.toLowerCase() === address.toLowerCase() ? null : address;
+      w.status = w.email ? "active" : "pending";
       return copy(w);
     },
 
@@ -318,7 +321,9 @@ export function createMockApi(
     async confirmWatchlistEmail(token, { signal } = {}) {
       await sleep(authDelay, signal);
       const w = watchlists.get(token.replace(/^mock-token-/, "").toLowerCase());
-      if (!w || w.status !== "pending") throw new ApiMessageError(400, "bad_request", "This link is not valid any more.");
+      if (!w || !w.pending_email) throw new ApiMessageError(400, "bad_request", "This link is not valid any more.");
+      w.email = w.pending_email;
+      w.pending_email = null;
       w.status = "active";
     },
 
@@ -327,6 +332,7 @@ export function createMockApi(
       const w = watchlists.get(token.replace(/^mock-token-/, "").toLowerCase());
       if (!w || !w.email) throw new ApiMessageError(400, "bad_request", "This link is not valid any more.");
       w.email = null;
+      w.pending_email = null;
       w.status = "none";
     },
 

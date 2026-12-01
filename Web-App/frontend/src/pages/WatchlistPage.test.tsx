@@ -20,7 +20,7 @@ vi.mock("../api/client", () => ({
   api: new Proxy({}, { get: (_t, name: string) => (...a: unknown[]) => (fns as Record<string, (...x: unknown[]) => unknown>)[name]?.(...a) }),
 }));
 
-const EMPTY: Watchlist = { devices: [], companies: [], email: null, status: "none", limits: { devices: 20, companies: 10 } };
+const EMPTY: Watchlist = { devices: [], companies: [], email: null, pending_email: null, status: "none", limits: { devices: 20, companies: 10 } };
 const hit = (kind: SearchHit["kind"], id: string, title: string): SearchHit => ({
   id: `${kind}|${id}`, kind, entity_id: id, title, subtitle: "Acme Co.", reports: 1, deaths: 0, injuries: 0, product_codes: [],
 });
@@ -100,10 +100,23 @@ describe("WatchlistPage", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Send confirmation link" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Too many confirmation e-mails.");
 
-    fns.setWatchlistEmail.mockResolvedValueOnce({ ...EMPTY, email: "emma@example.com", status: "pending" });
+    fns.setWatchlistEmail.mockResolvedValueOnce({ ...EMPTY, pending_email: "emma@example.com", status: "pending" });
     await userEvent.click(within(form).getByRole("button", { name: "Send confirmation link" }));
     expect(fns.setWatchlistEmail).toHaveBeenLastCalledWith("emma@example.com");
-    expect(await screen.findByText(/We sent a confirmation link/)).toBeInTheDocument();
+    expect(await screen.findByText(/We sent a confirmation link to/)).toHaveTextContent(
+      "We sent a confirmation link to emma@example.com. The weekly e-mail starts once you click it.");
+  });
+
+  it("while a new address waits for its link, says the weekly e-mail still goes to the old one", async () => {
+    fns.watchlist.mockResolvedValue({
+      ...EMPTY, email: "emma@example.com", pending_email: "emma@work.example", status: "active",
+    });
+    renderAt("/watchlist");
+    await logIn();
+    const status = await screen.findByText(/Weekly e-mail goes to/);
+    expect(status).toHaveTextContent(
+      "Weekly e-mail goes to emma@example.com. We sent a confirmation link to emma@work.example; it takes over once you click it.");
+    expect(screen.getByLabelText("E-mail address")).toHaveValue("emma@example.com");
   });
 });
 
