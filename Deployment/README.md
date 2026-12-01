@@ -213,17 +213,43 @@ gcloud secrets add-iam-policy-binding vigil-jwt-secret --project $P --member $SA
 
 Watchlist e-mails (the confirmation link and the weekly digest, `api/watchlist.py`,
 `api/digest.py`): Gmail SMTP secrets and a Cloud Scheduler job that starts the Cloud Run job
-`vigil-md-digest` on Mondays. **Create the two secrets before the next deploy:** the service and
-the job read them, and a deploy that names a missing secret fails. CI creates and updates the job
-itself; the scheduler is made once by hand:
+`vigil-md-digest` on Mondays. The service and the job read the two secrets, and a deploy that
+names a missing secret fails, so they must exist before the first deploy with the watchlist. In
+this project both were created on 1 Dec 2026 (a Gmail account used only for the site, accessor
+only for the runtime account) and a test e-mail was sent with them.
+
+**The secrets** (in another project, or to change the sending account). The sender is a Gmail
+app password, not the account password: it needs 2-Step Verification on the account, and a
+brand-new account may refuse to create one ("There was an error generating your app password")
+for a while. `read -s` keeps the password out of the screen and the shell history:
 
 ```bash
-# A Gmail app password (Google account → Security → App passwords), not the account password
-printf '%s' '<gmail address>'          | gcloud secrets create vigil-smtp-user --project $P --data-file=-
-printf '%s' '<app password>'           | gcloud secrets create vigil-smtp-password --project $P --data-file=-
+read -r  "U?Gmail address: "
+read -rs "PW?App password (no spaces): "; echo
+printf '%s' "$U"  | gcloud secrets create vigil-smtp-user     --project $P --data-file=-
+printf '%s' "$PW" | gcloud secrets create vigil-smtp-password --project $P --data-file=-
+unset PW
 for s in vigil-smtp-user vigil-smtp-password; do
   gcloud secrets add-iam-policy-binding $s --project $P --member $SA --role roles/secretmanager.secretAccessor
 done
+# Test: sends one e-mail with the site's mail code (from Model-Development/chatbot, vigil env)
+SMTP_USER=$(gcloud secrets versions access latest --secret vigil-smtp-user --project $P) \
+SMTP_PASSWORD=$(gcloud secrets versions access latest --secret vigil-smtp-password --project $P) \
+python -c "from api import mail; mail.send(mail.message('<your address>', 'Vigil MD test', '<p>SMTP works.</p>', 'SMTP works.'))"
+```
+
+No output means Gmail took it (a new sender often lands in spam at first). `SMTPServerDisconnected:
+Connection unexpectedly closed` at `smtp.login` went away here once the app password was entered
+again: add a new version (`printf '%s' "$PW" | gcloud secrets versions add vigil-smtp-password --project $P
+--data-file=-` after `read -rs PW`), test again, then `gcloud secrets versions disable <old>
+--secret vigil-smtp-password --project $P`. The service and job read `:latest`: the job gets a
+new version at its next run; for the website, deploy a new revision to be sure it is used.
+
+**The schedule.** CI creates and updates the job itself, but only on a deploy without
+`Model-Development/chatbot/deployment/HOLD` (the `HOLD`-removal deploy at the latest): the
+`run.invoker` grant below fails until the job exists. Then, once by hand:
+
+```bash
 # Mondays 08:00 New York time; the scheduler calls the job's :run with the runtime account
 gcloud services enable cloudscheduler.googleapis.com --project $P
 gcloud run jobs add-iam-policy-binding vigil-md-digest --region $R --project $P --member $SA --role roles/run.invoker
