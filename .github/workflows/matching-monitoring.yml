@@ -13,7 +13,9 @@
 #   drift         retraining trigger: starts model-training with refresh_data=true (features
 #                 rebuilt from current PROD, the same reviewed label set) and publish=true, so a
 #                 model that passes the gate is published; one that fails it is not (the champion
-#                 stays). The run is marked failed, so GitHub e-mails the alert.
+#                 stays). Not if a workflow_dispatch run of model-training started in the last 7
+#                 days: the cooldown the Airflow trigger uses too. The team gets an e-mail with the
+#                 drift and the decision (ci/drift_email.py), and the run is marked failed.
 #   stale         the label set was rebuilt: rebuild the baseline (exit 4), the run fails
 #
 # A drift that a feature refresh cannot fix (e.g. UDI links dropping for good) needs a new label
@@ -95,24 +97,52 @@ jobs:
           case "$code" in
             0) echo "No drift." ;;
             2) echo "::warning::Matching monitor: no decision yet (too few new rows)." ;;
-            3) echo "::error::Matching monitor: DRIFT. Retraining is started." ;;
+            3) echo "::error::Matching monitor: DRIFT." ;;
             4) echo "::error::The label set was rebuilt: rebuild monitor/data_baseline.json."; exit 1 ;;
             *) echo "::error::Matching monitor failed (exit $code)."; exit 1 ;;
           esac
 
-      # The retraining trigger. A simulated drift only shows what would run (no training, no cost).
+      # The retraining trigger. At most one started model-training run per 7 days, shared with the
+      # Airflow trigger (it counts the same workflow_dispatch runs). A simulated drift starts nothing.
       - name: Start retraining (model-training, fresh features, publish if the gate passes)
+        id: retrain
         if: steps.drift.outputs.code == '3'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$SIMULATE" != "none" ]; then
-            echo "Simulated drift: would run: gh workflow run model-training.yml --ref main -f refresh_data=true -f publish=true" | tee -a "$GITHUB_STEP_SUMMARY"
+          since=$(date -u -d '7 days ago' +%Y-%m-%d)
+          recent=$(gh run list --workflow model-training.yml --event workflow_dispatch \
+                     --created ">=$since" --json databaseId --jq length)
+          if [ "$recent" -gt 0 ]; then
+            outcome=cooldown
+            echo "Cooldown: a retraining run started in the last 7 days." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SIMULATE" != "none" ]; then
+            outcome=simulated
+            echo "Simulated drift: would start model-training (refresh_data, publish)." >> "$GITHUB_STEP_SUMMARY"
           else
             gh workflow run model-training.yml --ref main -f refresh_data=true -f publish=true
-            echo "Retraining started: Actions -> model-training (refresh_data=true, publish=true)." >> "$GITHUB_STEP_SUMMARY"
+            outcome=started
+            echo "Retraining started: Actions -> model-training." >> "$GITHUB_STEP_SUMMARY"
           fi
-          exit 1     # mark the run failed so GitHub e-mails the drift alert
+          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+
+      # Guidelines 5.5: one e-mail to the team address. Without the secrets it is skipped; an e-mail
+      # problem never fails the run.
+      - name: E-mail the drift and the retraining decision
+        if: steps.drift.outputs.code == '3'
+        continue-on-error: true
+        env:
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          OUTCOME: ${{ steps.retrain.outputs.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python ci/drift_email.py --summary summary.md
+
+      # Mark the run failed so GitHub's own alert goes out too.
+      - name: Fail the run on drift
+        if: steps.drift.outputs.code == '3'
+        run: exit 1
 
       - name: Keep the report
         if: always()
