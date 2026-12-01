@@ -9,10 +9,9 @@ Where it is kept (the same place as the accounts, see api/auth.py):
 - VIGIL_USER_BUCKET set (online): one private JSON file per event,
   history/<account uid>/<kind>/<newest-first key>.json (GcsHistory). Kept under the account's
   random id, not its name, so someone who later registers a deleted user's name never sees what
-  was left of the old account's history. The app's service
-  account already has what this needs on the bucket: Storage Object Creator to add entries and
-  Storage Object Viewer to list and read them. A bucket lifecycle rule on the prefix history/
-  decides how long entries are kept.
+  was left of the old account's history. The app's service account needs Storage Object User on
+  the bucket: to add, list, read and delete entries (Object Creator and Viewer cannot delete). A
+  bucket lifecycle rule on the prefix history/ decides how long entries are kept.
 - Otherwise (laptop, tests): SQLite (SqliteHistory), in memory unless VIGIL_USER_DB names a file.
   Its column is still called username but holds the uid.
 

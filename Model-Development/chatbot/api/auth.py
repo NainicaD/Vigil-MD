@@ -219,8 +219,8 @@ class GcsUserStore:
     Usernames are unique regardless of case, as in UserStore. A new file is written with
     if_generation_match=0 ("only if no such file exists"), so of two sign-ups with the same name
     at the same moment exactly one succeeds, and an existing account is never overwritten.
-    The app's service account needs only Storage Object Creator and Storage Object Viewer on
-    the bucket. Usernames are limited to letters, digits, ".", "_" and "-" (UserCreate), which
+    The app's service account needs Storage Object User on the bucket (create, read and delete;
+    Object Creator and Viewer cannot delete). Usernames are limited to letters, digits, ".", "_" and "-" (UserCreate), which
     are safe in object names.
     """
 
