@@ -197,8 +197,9 @@ gcloud logging sinks create vigil-md-monitoring-events bigquery.googleapis.com/p
 User accounts: a private bucket (history deleted after 15 days by
 [`users-bucket-lifecycle.json`](users-bucket-lifecycle.json), no soft delete, so a deletion is
 final), and the login signing key in Secret Manager. In this project the bucket, the secret and
-its accessor grant exist; **the lifecycle rule, the soft-delete change and Storage Object User
-are still to be applied** before accounts go live (Object Creator and Viewer cannot delete):
+its accessor grant exist, and Storage Object User was granted and checked on 30 Nov 2026 (Object
+Creator and Viewer cannot delete). **The lifecycle rule and the soft-delete change are still to be
+applied** before accounts go live:
 
 ```bash
 B=gs://$P-users; SA=serviceAccount:vigil-md-chatbot@$P.iam.gserviceaccount.com

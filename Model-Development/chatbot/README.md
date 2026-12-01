@@ -642,8 +642,10 @@ FastAPI around the device search, the query layer and the chatbot.
 - **Errors are JSON with a status:** 404 `not_found`, 413 `budget`, 503 `error` (BigQuery
   unreachable), 422 bad input, 429 `rate_limited`.
 - **Rate limit:** questions and device pages, 30 a minute per visitor
-  (`VIGIL_RATE_LIMIT_PER_MINUTE`); search is not limited. Behind Cloud Run, uvicorn trusts the
-  proxy's `X-Forwarded-For` (`--forwarded-allow-ips`), so the limit applies per visitor.
+  (`VIGIL_RATE_LIMIT_PER_MINUTE`); search is not limited. The visitor's address is the last
+  `X-Forwarded-For` entry, the one Cloud Run adds (`api.auth.client_address`); the earlier entries
+  are written by the visitor and ignored. Behind an external load balancer, which adds two
+  entries, this would have to change.
 - **Questions are not logged.** Each answer writes one monitoring event with numbers and labels
   only; see [Monitoring events](#monitoring-events-apieventspy). Only for a logged-in user, the
   question and its answer go into that user's own history ([Accounts and history](#accounts-and-history)).
@@ -695,12 +697,15 @@ on the site works without one; an account adds a History page.
   Counters are per instance (up to twice the limit with 2 instances; reset on restart). On a
   shared network, such as an expo's Wi-Fi, everyone may share one address: raise them for the day.
 - **Where:** online (`VIGIL_USER_BUCKET`) in the private bucket `vigil-md-1792696816-users`:
-  `users/<name>.json` and `history/<name>/<kind>/…json`; the runtime account needs Storage Object
+  `users/<name>.json` and `history/<uid>/<kind>/…json` (under the account's random id, so a
+  reused name never sees an old account's history); the runtime account needs Storage Object
   User on it (creating, reading and deleting objects). On a laptop or in tests, SQLite
   (`VIGIL_USER_DB`, default in memory).
 - **Online without `VIGIL_JWT_SECRET`** accounts are switched off (503 "Accounts are not available
   right now"), an error is logged, `/api/health` reports `"accounts": false`, and the deploy check
   fails that revision. The rest of the site keeps working. On a laptop a random key is used.
+- **Known limitation:** a history entry still being written when the user deletes their history
+  (a few milliseconds after the previous request) can land after the delete and show up again.
 - **Not done:** password reset, e-mail confirmation, staying logged in after a reload (would need
   a cookie, left out on purpose).
 

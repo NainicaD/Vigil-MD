@@ -27,6 +27,7 @@ from fastapi.responses import StreamingResponse
 
 from answer import pipeline
 from answer import templates
+from api import auth
 from export import data, document, filters, pdf, xlsx
 from query_layer import backend as ql_backend
 from query_layer import config
@@ -38,10 +39,6 @@ RECORDS_RATE_LIMIT = int(os.environ.get("VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE", "
 MAX_QUERY_CHARS = 200
 FORMATS = {"pdf": (pdf, data.PDF_MAX), "xlsx": (xlsx, data.XLSX_MAX)}
 FILE_SLUG = {"device": "device", "manufacturer": "manufacturer", "product_code": "product-code"}
-
-
-def _client(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
 
 
 def _bad(text: str) -> HTTPException:
@@ -97,19 +94,19 @@ def make_router(get_bot: Callable[[], pipeline.Chatbot], rate_limiter) -> APIRou
     records_limiter = rate_limiter(RECORDS_RATE_LIMIT)
 
     def limit_files(request: Request) -> None:
-        if not file_limiter.allow(_client(request)):
+        if not file_limiter.allow(auth.client_address(request)):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many downloads in a minute. Please "
                                                   "wait a moment and try again."})
 
     def limit_pages(request: Request) -> None:
-        if not page_limiter.allow(_client(request)):
+        if not page_limiter.allow(auth.client_address(request)):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many requests in a minute. Please wait "
                                                   "a moment and try again."})
 
     def limit_records(request: Request) -> None:
-        if not records_limiter.allow(_client(request)):
+        if not records_limiter.allow(auth.client_address(request)):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many record downloads in a minute. Please "
                                                   "wait a moment and try again."})

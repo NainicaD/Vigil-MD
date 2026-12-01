@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { failureMessage } from "../api/errors";
-import { useAuth } from "../auth/authStore";
+import { AccountCreatedError, useAuth } from "../auth/authStore";
 import { HISTORY_PRIVACY } from "../auth/privacy";
 import {
   FULL_NAME_MAX_LENGTH,
@@ -30,9 +30,25 @@ export function RegisterPage() {
   const [errors, setErrors] = useState<RegisterErrors>({});
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState(false);
   const [busy, setBusy] = useState(false);
 
   if (user && !busy) return <Navigate to={next} replace />;
+
+  if (created) {
+    return (
+      <div className="page auth-page">
+        <h1>Create an account</h1>
+        <p className="notice" role="status">
+          Your account was created. Please{" "}
+          <Link to={paths.login()} state={location.state}>
+            log in
+          </Link>
+          .
+        </p>
+      </div>
+    );
+  }
 
   const set = (field: keyof RegisterForm) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -53,7 +69,8 @@ export function RegisterPage() {
       await register({ username: form.username.trim(), password: form.password, full_name: form.fullName.trim() || null });
       navigate(next, { replace: true });
     } catch (err) {
-      setError(failureMessage(err));
+      if (err instanceof AccountCreatedError) setCreated(true);
+      else setError(failureMessage(err));
       setBusy(false);
     }
   }

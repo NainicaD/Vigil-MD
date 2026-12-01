@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -149,6 +149,21 @@ describe("RegisterPage", () => {
     expect(login).toHaveBeenCalledWith("emma", "s3cret pass");
     expect(await screen.findByText("Search page")).toBeInTheDocument();
     expect(screen.getByText(/signed in as/i)).toHaveTextContent("Emma W");
+  });
+
+  it("says the account was created when the log-in after sign-up fails, instead of an error", async () => {
+    login.mockRejectedValueOnce(new ApiMessageError(429, "rate_limited", "Too many log-in attempts in a minute."));
+    renderAt("/register");
+    await userEvent.type(field(/^username$/i), "emma");
+    await userEvent.type(field(/^password$/i), "s3cret pass");
+    await userEvent.type(field(/confirm password/i), "s3cret pass");
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Your account was created. Please log in.");
+    expect(screen.queryByText(/too many log-in attempts/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /create account/i })).not.toBeInTheDocument(); // no retry → no 409
+    await userEvent.click(within(screen.getByRole("status")).getByRole("link", { name: /^log in$/i }));
+    expect(await screen.findByRole("button", { name: /^log in$/i })).toBeInTheDocument();
   });
 
   it("sends no full name when it is left empty", async () => {

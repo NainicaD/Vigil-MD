@@ -7,11 +7,17 @@ delete all of it (DELETE /api/history, or with the account).
 
 Where it is kept (the same place as the accounts, see api/auth.py):
 - VIGIL_USER_BUCKET set (online): one private JSON file per event,
-  history/<lower-case username>/<kind>/<newest-first key>.json (GcsHistory). The app's service
+  history/<account uid>/<kind>/<newest-first key>.json (GcsHistory). Kept under the account's
+  random id, not its name, so someone who later registers a deleted user's name never sees what
+  was left of the old account's history. The app's service
   account already has what this needs on the bucket: Storage Object Creator to add entries and
   Storage Object Viewer to list and read them. A bucket lifecycle rule on the prefix history/
   decides how long entries are kept.
 - Otherwise (laptop, tests): SQLite (SqliteHistory), in memory unless VIGIL_USER_DB names a file.
+  Its column is still called username but holds the uid.
+
+Known limitation: an entry still being written when the user deletes their history (a few
+milliseconds after the previous request) can land after the delete and show up again.
 """
 from __future__ import annotations
 
@@ -49,23 +55,25 @@ class SqliteHistory:
             self.db.execute("CREATE INDEX IF NOT EXISTS history_user_kind "
                             "ON history (username, kind, id)")
 
-    def add(self, username: str, kind: str, record: dict) -> None:
+    def add(self, uid: str, kind: str, record: dict) -> None:
         with self.lock, self.db:
             self.db.execute("INSERT INTO history (username, kind, record) VALUES (?, ?, ?)",
-                            (username, kind, json.dumps(record)))
+                            (uid, kind, json.dumps(record)))
 
-    def recent(self, username: str, kind: str, limit: int) -> list[dict]:
+    def recent(self, uid: str, kind: str, limit: int) -> list[dict]:
         with self.lock:
             rows = self.db.execute(
                 "SELECT record FROM history WHERE username = ? AND kind = ? "
-                "ORDER BY id DESC LIMIT ?", (username, kind, limit)).fetchall()
+                "ORDER BY id DESC LIMIT ?", (uid, kind, limit)).fetchall()
         return [json.loads(r[0]) for r in rows]
 
-    def delete_all(self, username: str) -> int:
-        """Deletes every entry of the user; returns how many."""
+    def delete_all(self, uid: str) -> int:
+        """Deletes every entry of the account; returns how many."""
+        if not uid:
+            return 0
         with self.lock, self.db:
             return self.db.execute("DELETE FROM history WHERE username = ?",
-                                   (username,)).rowcount
+                                   (uid,)).rowcount
 
 
 class GcsHistory:
@@ -80,17 +88,19 @@ class GcsHistory:
         self.client = client
         self.bucket = client.bucket(bucket)
 
-    def _prefix(self, username: str, kind: str) -> str:
-        return f"{self.PREFIX}{username.lower()}/{kind}/"
+    DELETE_CHUNK = 100
 
-    def add(self, username: str, kind: str, record: dict) -> None:
+    def _prefix(self, uid: str, kind: str) -> str:
+        return f"{self.PREFIX}{uid}/{kind}/"
+
+    def add(self, uid: str, kind: str, record: dict) -> None:
         key = f"{_MAX_MS - int(time.time() * 1000):015d}-{uuid.uuid4().hex[:8]}"
-        self.bucket.blob(f"{self._prefix(username, kind)}{key}.json").upload_from_string(
+        self.bucket.blob(f"{self._prefix(uid, kind)}{key}.json").upload_from_string(
             json.dumps(record), content_type="application/json", if_generation_match=0)
 
-    def recent(self, username: str, kind: str, limit: int) -> list[dict]:
+    def recent(self, uid: str, kind: str, limit: int) -> list[dict]:
         names = [b.name for b in self.client.list_blobs(
-            self.bucket, prefix=self._prefix(username, kind), max_results=limit)]
+            self.bucket, prefix=self._prefix(uid, kind), max_results=limit)]
         if not names:
             return []
         # Files are small; read them in parallel so a page of 20 takes one round trip or two.
@@ -98,10 +108,14 @@ class GcsHistory:
             data = list(pool.map(lambda n: self.bucket.blob(n).download_as_bytes(), names))
         return [json.loads(d) for d in data]
 
-    def delete_all(self, username: str) -> int:
-        """Deletes every entry of the user (all kinds); returns how many. Needs Storage Object
-        User (or Admin) on the bucket: Object Creator and Viewer cannot delete."""
-        blobs = list(self.client.list_blobs(self.bucket, prefix=f"{self.PREFIX}{username.lower()}/"))
-        if blobs:
-            self.bucket.delete_blobs(blobs)
+    def delete_all(self, uid: str) -> int:
+        """Deletes every entry of the account (all kinds); returns how many. Needs Storage Object
+        User (or Admin) on the bucket: Object Creator and Viewer cannot delete. Files the
+        lifecycle rule removed in the meantime are skipped, not an error."""
+        if not uid:
+            return 0
+        blobs = list(self.client.list_blobs(self.bucket, prefix=f"{self.PREFIX}{uid}/"))
+        for start in range(0, len(blobs), self.DELETE_CHUNK):
+            self.bucket.delete_blobs(blobs[start:start + self.DELETE_CHUNK],
+                                     on_error=lambda blob: None)
         return len(blobs)

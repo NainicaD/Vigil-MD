@@ -38,7 +38,9 @@ from __future__ import annotations
 
 import collections
 import json
+import logging
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -57,6 +59,8 @@ ALGORITHM = "HS256"
 TOKEN_MINUTES = int(os.environ.get("VIGIL_TOKEN_MINUTES", "60"))
 MAX_PASSWORD_BYTES = 72          # bcrypt only reads the first 72 bytes of a password
 BCRYPT_ROUNDS = 12
+USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
+USERNAME_MIN, USERNAME_MAX = 3, 20
 
 
 @dataclass(frozen=True)
@@ -111,12 +115,23 @@ class WindowCounter:
 
 
 def client_address(request: Request) -> str:
-    """The visitor's address, as the rest of the API uses it (see api.app.limited)."""
+    """The visitor's address, for every per-visitor limit in the API. Behind Cloud Run it is the
+    last X-Forwarded-For entry: the visitor can write the earlier ones, Cloud Run adds the last."""
+    # shortcut: Cloud Run (run.app) adds exactly one XFF entry, the client's; behind an external
+    # load balancer (two entries) take the second-to-last instead.
+    forwarded = request.headers.get("x-forwarded-for", "")
+    last = forwarded.rsplit(",", 1)[-1].strip()
+    if last:
+        return last
     return request.client.host if request.client else "unknown"
 
 
+def valid_username(name: str) -> bool:
+    return USERNAME_MIN <= len(name) <= USERNAME_MAX and re.fullmatch(USERNAME_PATTERN, name) is not None
+
+
 class UserCreate(BaseModel):
-    username: str = Field(min_length=3, max_length=20, pattern=r"^[A-Za-z0-9_.-]+$")
+    username: str = Field(min_length=USERNAME_MIN, max_length=USERNAME_MAX, pattern=USERNAME_PATTERN)
     password: str = Field(min_length=8)
     full_name: str | None = Field(default=None, max_length=100)
 
@@ -141,6 +156,7 @@ class Identity(BaseModel):
 class UserPublic(BaseModel):
     username: str
     full_name: str | None = None
+    uid: str = Field(default="", exclude=True)    # history is kept under it; never sent out
 
 
 class Token(BaseModel):
@@ -268,7 +284,7 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
                   on_delete: Callable[[str], None] | None = None,
                   ) -> tuple[APIRouter, Callable[..., UserPublic]]:
     """The /api/auth routes, and the dependency that protects other routes:
-    `def route(user: UserPublic = Depends(current_user))`. on_delete(username) runs before an
+    `def route(user: UserPublic = Depends(current_user))`. on_delete(uid) runs before an
     account is deleted (the app deletes the user's history there)."""
     limits = limits or AuthLimits()
     router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -302,7 +318,9 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         if failures.full(name):
             raise _too_many(f"Too many failed log-ins for this username. Please try again in "
                             f"{wait_minutes} minutes.")
-        user = store.get(form.username)
+        # A name that could never be registered (too long, odd characters) is not looked up:
+        # it would only make a bad storage object name.
+        user = store.get(form.username) if valid_username(form.username) else None
         password = form.password.encode()
         hashed = user["hashed_password"].encode() if user else dummy_hash
         # A password over 72 bytes could never have been registered; still run the check so
@@ -326,7 +344,8 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         user = store.get(claims["sub"])
         if user is None or user.get("uid", "") != claims.get("uid", ""):
             raise _unauthorized("Please log in again.")      # deleted, or a newer account
-        return UserPublic(username=user["username"], full_name=user["full_name"])
+        return UserPublic(username=user["username"], full_name=user["full_name"],
+                          uid=user.get("uid", ""))
 
     @router.get("/me", response_model=UserPublic)
     def me(user: UserPublic = Depends(current_user)):
@@ -349,9 +368,15 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
                 password, record["hashed_password"].encode()):
             failures.hit(name)
             raise _unauthorized("Wrong password.")
-        if on_delete is not None:
-            on_delete(record["username"])     # history first: a failure keeps the account
-        store.delete(record["username"])
+        try:
+            if on_delete is not None:
+                on_delete(record.get("uid", ""))   # history first: a failure keeps the account
+            store.delete(record["username"])
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("account delete failed")
+            raise HTTPException(status_code=503, detail={
+                "status": "error", "text": "Your account can't be deleted right now. "
+                                           "Please try again."}) from None
         return Response(status_code=204)
 
     return router, current_user

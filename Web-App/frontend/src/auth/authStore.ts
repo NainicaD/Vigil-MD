@@ -13,11 +13,20 @@ export interface AuthController {
   token: string | null;
   /** Rejects with the API's error (wrong password, rate limit…); show failureMessage(error). */
   login: (username: string, password: string) => Promise<void>;
-  /** Creates the account, then logs in with it. */
+  /** Creates the account, then logs in with it. Rejects with AccountCreatedError when the
+   * account was made but the log-in failed (rate limit, network): retrying would say "taken". */
   register: (request: RegisterRequest) => Promise<void>;
-  /** Deletes the account and its history (the password again), then logs out. */
-  deleteAccount: (password: string) => Promise<void>;
+  /** Deletes the account and its history (the password again), runs onDeleted, then logs out.
+   * onDeleted runs first so the page can show "deleted" before it sees no user. */
+  deleteAccount: (password: string, onDeleted?: () => void) => Promise<void>;
   logout: () => void;
+}
+
+export class AccountCreatedError extends Error {
+  constructor() {
+    super("Your account was created. Please log in.");
+    this.name = "AccountCreatedError";
+  }
 }
 
 export const AuthContext = createContext<AuthController | null>(null);
@@ -75,13 +84,18 @@ export function useAuthController(): AuthController {
   const register = useCallback(
     async (request: RegisterRequest) => {
       await api.register(request);
-      await login(request.username, request.password);
+      try {
+        await login(request.username, request.password);
+      } catch {
+        throw new AccountCreatedError();
+      }
     },
     [login],
   );
 
-  const deleteAccount = useCallback(async (password: string) => {
+  const deleteAccount = useCallback(async (password: string, onDeleted?: () => void) => {
     await api.deleteAccount(password);
+    onDeleted?.();
     setSession(null);
   }, []);
 

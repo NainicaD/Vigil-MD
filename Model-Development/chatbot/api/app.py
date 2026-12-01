@@ -190,16 +190,12 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     origins = [o.strip() for o in os.environ.get("VIGIL_CORS_ORIGINS", "").split(",") if o.strip()]
     if origins:
         from fastapi.middleware.cors import CORSMiddleware  # pylint: disable=import-outside-toplevel
-        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"],
+        app.add_middleware(CORSMiddleware, allow_origins=origins,
+                           allow_methods=["GET", "POST", "DELETE"],
                            allow_headers=["Content-Type", "Authorization"])
 
     def limited(request: Request) -> None:
-        # Behind Cloud Run's proxy this is the visitor's address only because uvicorn trusts
-        # the proxy's X-Forwarded-For (--forwarded-allow-ips in the Dockerfile). A visitor can
-        # send a false header to get a fresh limit; the per-question cost cap and the daily
-        # BigQuery quota still bound the cost.
-        client = request.client.host if request.client else "unknown"
-        if not limiter.allow(client):
+        if not limiter.allow(auth.client_address(request)):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many questions in a minute. Please wait "
                                                   "a moment and try again."})
@@ -207,8 +203,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     def limited_search(request: Request) -> None:
         # Separate budget from limited(): a search box fires many requests while the visitor
         # types, and those must not use up the allowance for questions and device pages.
-        client = request.client.host if request.client else "unknown"
-        if not search_limiter.allow(client):
+        if not search_limiter.allow(auth.client_address(request)):
             raise HTTPException(status_code=429, detail={
                 "status": "rate_limited", "text": "Too many searches in a minute. Please wait "
                                                   "a moment and try again."})
@@ -254,20 +249,20 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             return None
     app.include_router(auth_router)
 
-    def remember(background: BackgroundTasks, user: auth.Identity | str | None, kind: str,
-                 record: dict) -> None:
-        """Adds a history entry after the reply is sent. A failure is logged, never shown:
-        history must not break the page or the answer. An Identity (from a token on a route
-        anyone may use) is checked first: nothing is saved for a deleted account."""
-        if not user or history is None:
+    def remember(background: BackgroundTasks, user: auth.Identity | auth.UserPublic | None,
+                 kind: str, record: dict) -> None:
+        """Adds a history entry, under the account's uid, after the reply is sent. A failure is
+        logged, never shown: history must not break the page or the answer. An Identity (from a
+        token on a route anyone may use) is checked first: nothing is saved for a deleted
+        account. An account from before uids existed gets no history."""
+        if user is None or not user.uid or history is None:
             return
 
         def write():
             try:
                 if isinstance(user, auth.Identity) and not auth.account_matches(store, user):
                     return
-                name = user.username if isinstance(user, auth.Identity) else user
-                history.add(name, kind, {**record, "created_at": hist.now_iso()})
+                history.add(user.uid, kind, {**record, "created_at": hist.now_iso()})
             except Exception:  # pylint: disable=broad-except
                 logging.warning("could not save %s history", kind, exc_info=True)
         background.add_task(write)
@@ -371,7 +366,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                    user: auth.UserPublic = Depends(current_user)):
         limited(request)
         try:
-            return {kind: history.recent(user.username, kind, limit) for kind in hist.KINDS}
+            return {kind: history.recent(user.uid, kind, limit) for kind in hist.KINDS}
         except Exception:  # pylint: disable=broad-except
             logging.exception("history read failed")
             raise HTTPException(status_code=503, detail={
@@ -379,9 +374,10 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                                            "Please try again."}) from None
 
     @app.post("/api/history/searches", status_code=204)
-    def record_search(body: SearchRecord, background: BackgroundTasks,
+    def record_search(body: SearchRecord, request: Request, background: BackgroundTasks,
                       user: auth.UserPublic = Depends(current_user)):
-        remember(background, user.username, "searches", {"query": body.query.strip()})
+        limited(request)
+        remember(background, user, "searches", {"query": body.query.strip()})
         return Response(status_code=204)
 
     @app.delete("/api/history", status_code=204)
@@ -389,7 +385,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         """Deletes all of the user's history (questions, device pages, searches)."""
         limited(request)
         try:
-            history.delete_all(user.username)
+            history.delete_all(user.uid)
         except Exception:  # pylint: disable=broad-except
             logging.exception("history delete failed")
             raise HTTPException(status_code=503, detail={

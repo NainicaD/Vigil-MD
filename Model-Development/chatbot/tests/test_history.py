@@ -145,12 +145,12 @@ def test_gcs_history_files_are_per_user_create_only_and_read_newest_first(monkey
     clock = iter([1000.0, 1001.0, 1002.0])
     monkeypatch.setattr(history.time, "time", lambda: next(clock))
     for n in range(3):
-        store.add("Alice", "chat", {"question": f"q{n}"})
+        store.add("a1b2c3", "chat", {"question": f"q{n}"})
     names = sorted(fake.objects)
-    assert all(n.startswith("history/alice/chat/") and n.endswith(".json") for n in names)
-    assert [i["question"] for i in store.recent("ALICE", "chat", 2)] == ["q2", "q1"]
-    assert store.recent("bob", "chat", 10) == []
-    assert store.recent("alice", "views", 10) == []
+    assert all(n.startswith("history/a1b2c3/chat/") and n.endswith(".json") for n in names)
+    assert [i["question"] for i in store.recent("a1b2c3", "chat", 2)] == ["q2", "q1"]
+    assert store.recent("d4e5f6", "chat", 10) == []
+    assert store.recent("a1b2c3", "views", 10) == []
 
 
 # --- deleting history -----------------------------------------------------------------------
@@ -184,9 +184,65 @@ def test_deleting_the_account_deletes_its_history_and_saves_nothing_later():
 def test_gcs_history_delete_all_removes_only_that_users_files(monkeypatch):
     fake = ListingGcsClient()
     store = history.GcsHistory("vigil-md-test-users", client=fake)
-    store.add("Alice", "chat", {"question": "q"})
-    store.add("alice", "views", {"title": "t"})
-    store.add("alicia", "chat", {"question": "other user"})   # a name that starts the same
-    assert store.delete_all("ALICE") == 2
-    assert sorted(n.split("/")[1] for n in fake.objects) == ["alicia"]
-    assert store.delete_all("alice") == 0
+    store.add("a1", "chat", {"question": "q"})
+    store.add("a1", "views", {"title": "t"})
+    store.add("a12", "chat", {"question": "other user"})   # an id that starts the same
+    assert store.delete_all("a1") == 2
+    assert sorted(n.split("/")[1] for n in fake.objects) == ["a12"]
+    assert store.delete_all("a1") == 0
+    assert store.delete_all("") == 0 and len(fake.objects) == 1   # never the whole prefix
+
+
+def test_gcs_history_deletes_in_chunks_and_skips_files_already_gone():
+    fake = ListingGcsClient()
+    store = history.GcsHistory("vigil-md-test-users", client=fake)
+    for n in range(250):
+        fake.objects[f"history/a1/chat/{n:04d}.json"] = "{}"
+    real_list = fake.list_blobs
+
+    def list_then_expire(*a, **k):
+        listed = real_list(*a, **k)
+        del fake.objects["history/a1/chat/0007.json"]   # the lifecycle rule got there first
+        return listed
+    fake.list_blobs = list_then_expire
+    assert store.delete_all("a1") == 250
+    assert fake.delete_calls == [100, 100, 50] and fake.objects == {}
+
+
+def test_a_new_account_with_a_deleted_users_name_never_sees_its_history(tmp_path):
+    # History is kept under the account id: whatever was left of the old account's history
+    # (an entry written just after the delete) stays out of reach of the new account.
+    db = str(tmp_path / "users.db")
+    c = TestClient(api.create_app(dataset="vigil_md_test", user_db=db, jwt_secret=SECRET,
+                                  auth_rounds=4, rate_limit=1000,
+                                  auth_limits=auth.AuthLimits(login_per_minute=1000,
+                                                              failed_logins=1000,
+                                                              register_per_hour=1000)))
+    alice = log_in(c)
+    old_uid = auth.jwt.decode(alice["Authorization"].split()[1], SECRET,
+                              algorithms=["HS256"])["uid"]
+    c.request("DELETE", "/api/auth/me", json={"password": "correct horse"}, headers=alice)
+    history.SqliteHistory(db).add(old_uid, "chat", {"question": "left behind"})   # late write
+    again = log_in(c)
+    assert c.get("/api/history", headers=again).json()["chat"] == []
+
+
+def test_saving_searches_is_rate_limited():
+    c = TestClient(api.create_app(dataset="vigil_md_test", user_db=":memory:", jwt_secret=SECRET,
+                                  auth_rounds=4, rate_limit=3,
+                                  auth_limits=auth.AuthLimits(login_per_minute=1000,
+                                                              failed_logins=1000,
+                                                              register_per_hour=1000)))
+    alice = log_in(c)
+    codes = [c.post("/api/history/searches", json={"query": "dreamstation"},
+                    headers=alice).status_code for _ in range(4)]
+    assert codes == [204] * 3 + [429]
+
+
+def test_the_delete_buttons_work_from_another_origin(monkeypatch):
+    monkeypatch.setenv("VIGIL_CORS_ORIGINS", "http://localhost:5173")
+    c = make_client()
+    r = c.options("/api/history", headers={"Origin": "http://localhost:5173",
+                                           "Access-Control-Request-Method": "DELETE",
+                                           "Access-Control-Request-Headers": "authorization"})
+    assert r.status_code == 200 and "DELETE" in r.headers["access-control-allow-methods"]

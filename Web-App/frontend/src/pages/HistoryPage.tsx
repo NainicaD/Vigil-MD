@@ -145,9 +145,10 @@ function DeleteControls({ onHistoryDeleted, onAccountDeleted }: { onHistoryDelet
     setBusy(true);
     setAccountError(null);
     try {
-      await deleteAccount(password);
-      forgetRecentSearches();
-      onAccountDeleted();
+      await deleteAccount(password, () => {
+        forgetRecentSearches();
+        onAccountDeleted();
+      });
     } catch (error) {
       setAccountError(failureMessage(error));
       setBusy(false);

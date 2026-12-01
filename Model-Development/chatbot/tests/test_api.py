@@ -280,7 +280,9 @@ def test_the_image_copies_every_package_the_api_imports():
     assert "manifest.json" in published and "sha256" in published
     assert "COPY --from=web /web/dist web" in dockerfile    # the website, built in the image
     assert "VITE_USE_MOCKS=false" in dockerfile
-    assert "--forwarded-allow-ips" in dockerfile           # per-visitor rate limit on Cloud Run
+    # uvicorn would take the first X-Forwarded-For entry, which the visitor writes
+    cmd = next(l for l in dockerfile.splitlines() if l.startswith("CMD"))
+    assert "--forwarded-allow-ips" not in cmd
     assert "USER app" in dockerfile                       # not root
 
 

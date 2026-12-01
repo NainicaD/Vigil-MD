@@ -286,18 +286,27 @@ class FakeGcsClient:
     def __init__(self):
         self.objects: dict[str, str] = {}
         self.bucket_name = None
+        self.delete_calls: list[int] = []        # how many blobs each delete_blobs call got
 
     def bucket(self, name):
         self.bucket_name = name
-        objects = self.objects
+        objects, calls = self.objects, self.delete_calls
 
         class Bucket:
             def blob(self, blob_name):
                 return FakeBlob(objects, blob_name)
 
-            def delete_blobs(self, blobs):
+            def delete_blobs(self, blobs, on_error=None):
+                # As Cloud Storage: a missing object raises NotFound unless on_error is given.
+                from google.api_core.exceptions import NotFound
+                calls.append(len(blobs))
                 for b in blobs:
-                    objects.pop(b.name, None)
+                    if b.name in objects:
+                        del objects[b.name]
+                    elif on_error is None:
+                        raise NotFound("no such object")
+                    else:
+                        on_error(b)
         return Bucket()
 
 
@@ -435,3 +444,57 @@ def test_an_sqlite_file_from_before_account_ids_still_opens(tmp_path):
     store = auth.UserStore(str(path))
     assert store.get("old")["uid"] == ""
     assert store.add("new", "h", None, uid="abc") and store.get("new")["uid"] == "abc"
+
+
+# --- review fixes: visitor address, odd usernames, delete failures --------------------------
+
+def fake_login(c, real, fake):
+    """A log-in whose X-Forwarded-For starts with a visitor-written address; Cloud Run appends
+    the real one at the end."""
+    return c.post("/api/auth/login", data={"username": "alice", "password": "correct horse"},
+                  headers={"X-Forwarded-For": f"{fake}, {real}"})
+
+
+def test_a_faked_forwarded_address_does_not_get_a_fresh_log_in_limit():
+    c = limited_client(login_per_minute=5)
+    register(c)
+    codes = [fake_login(c, "198.51.100.7", f"203.0.113.{i}").status_code for i in range(6)]
+    assert codes == [200] * 5 + [429]
+    assert fake_login(c, "198.51.100.8", "203.0.113.1").status_code == 200   # another visitor
+
+
+def test_client_address_takes_the_last_forwarded_entry_else_the_socket():
+    from starlette.requests import Request
+
+    def req(headers):
+        return Request({"type": "http", "headers": [(k.encode(), v.encode()) for k, v in headers],
+                        "client": ("10.0.0.1", 1234)})
+    assert auth.client_address(req([("x-forwarded-for", "1.1.1.1, 2.2.2.2")])) == "2.2.2.2"
+    assert auth.client_address(req([("x-forwarded-for", " 3.3.3.3 ")])) == "3.3.3.3"
+    assert auth.client_address(req([])) == "10.0.0.1"
+
+
+@pytest.mark.parametrize("username", ["a" * 2000, "../users/bob", "al", "alice bob"])
+def test_a_username_that_could_never_exist_gets_the_usual_401_and_no_lookup(client, monkeypatch,
+                                                                           username):
+    looked_up = []
+    monkeypatch.setattr(auth.UserStore, "get", lambda self, name: looked_up.append(name))
+    r = login(client, username=username)
+    assert r.status_code == 401 and r.json()["text"] == "Wrong username or password."
+    assert looked_up == []
+
+
+def test_me_never_sends_the_account_id(client):
+    token = token_for(client)
+    assert me(client, token).json() == {"username": "alice", "full_name": "Alice Example"}
+
+
+def test_a_storage_failure_on_account_delete_is_a_503_and_keeps_the_account(monkeypatch):
+    def broken(*_):
+        raise OSError("403 Forbidden")
+    monkeypatch.setattr(history.SqliteHistory, "delete_all", broken)   # before the app binds it
+    c = limited_client()
+    token = token_for(c)
+    r = delete_me(c, token)
+    assert r.status_code == 503 and r.json()["status"] == "error"
+    assert me(c, token).status_code == 200                      # account still there
