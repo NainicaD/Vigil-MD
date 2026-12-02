@@ -259,7 +259,8 @@ export type AnswerStatus =
   | "error"
   | "glossary"
   | "ranking"
-  | "ranking_scope";
+  | "ranking_scope"
+  | "recall_list";
 
 export type SectionKind =
   | "medical_refusal"
@@ -359,6 +360,17 @@ export interface AnswerResponse {
   ranking?: RankingData | null;
   /** Up to three next questions, each checked by the API before it was offered. */
   suggestions?: Suggestion[] | null;
+  /** Set for status "recall_list": the recall finder's filters, or the one device counted. */
+  recall_list?: RecallListData | null;
+}
+
+/** A recall count's data (answer/recall_lists.py): where its recalls can be seen. */
+export interface RecallListData {
+  total: number;
+  /** The finder's URL parameters that show exactly these recalls; null when none can. */
+  finder: Record<string, string | number> | null;
+  /** The one device whose page recalls were counted, or null. */
+  device: { entity_id: string; title: string } | null;
 }
 
 /** An "ambiguous" choice becomes the entity of the re-sent question (handover §5). */

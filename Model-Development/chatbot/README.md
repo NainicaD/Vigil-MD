@@ -99,8 +99,16 @@ in the section as data (`table`) for the website. A comparison without a fact wo
 on the summary (`compare_summary` in rule_hits), so an entry the search cannot settle gets "which
 one?". Known limit: the device search, not the comparison, decides the entries: "AirSense 10" is
 ambiguous between third-party filters, and "Omnipod 5 vs t:slim X2" resolves to product code QFG.
-`ranking` in the answer holds the rows (kind, id, title, value) for links on the website. The
-other kinds are recorded only; their answers are added one by one.
+`ranking` in the answer holds the rows (kind, id, title, value) for links on the website.
+`recall_list` ("How many Class I recalls were there in 2024?", "How many recalls has Hologic had
+since 2017?") is answered from the index too ([`answer/recall_lists.py`](answer/recall_lists.py),
+status `recall_list`): the count with the recall finder's own filters (so it equals the finder's),
+the companies with the most, the categories, the classes when none was asked, and the newest
+three; the scope as for rankings, and words that name neither a device type nor a company are
+looked up with the device search (one device found: the recalls linked to its page). Before,
+the first question got "which device?" and the second the recalls of every year. Words that
+name nothing are answered as before. `recall_list` in the answer holds the finder's filters or
+the one device, for the website's link.
 
 ### Suggested questions
 

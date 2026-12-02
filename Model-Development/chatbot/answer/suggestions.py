@@ -218,6 +218,25 @@ def _glossary_follow_ups(out: dict, today: dt.date) -> list[dict]:
     return items
 
 
+def _recall_list_follow_ups(out: dict, today: dt.date) -> list[dict]:
+    """After a recall count: the companies with the most of them, and what the class means."""
+    r = out.get("recall_list") or {}
+    items = []
+    if not r.get("device"):
+        years = rankings._years_text(intents.Intent(intents.RANKING, year_from=r.get("year_from"),
+                                                    year_to=r.get("year_to")), today)
+        what = " ".join(w for w in (r.get("recall_class"),
+                                    templates.RANKING_CATEGORIES.get(r.get("category") or "")) if w)
+        items.append({**_s(templates.SUGGEST["recall_ranking"].format(what=f"{what} " if what else "", years=years)),
+                      "_kind": intents.RANKING})
+    else:
+        d = r["device"]
+        items.append(_s(templates.SUGGEST["problems"].format(name=d["title"]), ("device", d["entity_id"])))
+    term = {"Class I": "class_1", "Class II": "class_2", "Class III": "class_3"}.get(r.get("recall_class"), "recall_classes")
+    items.append({**_s(templates.SUGGEST_TERMS[term]), "_kind": intents.GLOSSARY})
+    return items
+
+
 def follow_ups(out: dict, index, router=None, today: dt.date | None = None) -> list[dict]:
     """Up to MAX suggested next questions for an answer (chatbot.answer() output)."""
     today = today or dt.date.today()
@@ -248,6 +267,8 @@ def follow_ups(out: dict, index, router=None, today: dt.date | None = None) -> l
         items = _ranking_follow_ups(out, today)
     elif status == "glossary":
         items = _glossary_follow_ups(out, today)
+    elif status == "recall_list":
+        items = _recall_list_follow_ups(out, today)
     else:
         return starters(index, router, today=today)[:2] if status in (
             "help", "unclear", "need_device", "not_found", "ranking_scope", "refused") else []

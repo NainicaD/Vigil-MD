@@ -319,6 +319,18 @@ COMPARE_NOTE = ('Counts are reports, not failure rates: a device used by more pe
                 'more years, gets more reports. A report does not prove that the device caused '
                 'the event.')
 
+# Recall lists (answer/recall_lists.py): a count with the recall finder's filters, and its parts.
+RECALL_LIST_TOTAL = '**{n} {what}{years}**{scope}.'
+RECALL_LIST_COMPANIES = 'Most by company: {items}.'
+RECALL_LIST_CATEGORIES = 'By category: {items}.'
+RECALL_LIST_CLASSES = 'By class: {items}.'
+RECALL_LIST_NEWEST = 'Newest:'
+RECALL_LIST_ITEM = '- {date}, {klass}, {firm}: {product}. Reason: {reason}'
+RECALL_LIST_NO_CLASS = 'class not listed'
+RECALL_LIST_NO_DATE = 'date not listed'
+RECALL_LIST_DEVICE_NOTE = ('A device is linked to a recall by its product code and its brand name '
+                           'in the recall text, as on its device page.')
+
 # Suggested questions (answer/suggestions.py): fixed wording; names come from the index.
 SUGGEST = {
     'counts': 'How many reports does {name} have?',
@@ -329,6 +341,7 @@ SUGGEST = {
     'compare': 'Compare {a} and {b}',
     'ranking_start': 'Which insulin pumps had the most death reports in {year}?',
     'recall_ranking_start': 'Which companies had the most Class I recalls in {year}?',
+    'recall_ranking': 'Which companies had the most {what}recalls{years}?',
     'ranking_other': 'Which {what} had the most {metric}{years}{scope}?',
     'glossary_start': 'What is a Class I recall?',
 }

@@ -1,0 +1,59 @@
+{
+  "status": "recall_list",
+  "text": "**1 Class I recall in 2025**.\nMost by company: Tandem (1).\nBy category: Software (1).\nNewest:\n- 2025-06-01, Class I, Tandem: PumpB. Reason: r\n\nEach recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened.",
+  "sections": [
+    {
+      "kind": "recall_list",
+      "text": "**1 Class I recall in 2025**.\nMost by company: Tandem (1).\nBy category: Software (1).\nNewest:\n- 2025-06-01, Class I, Tandem: PumpB. Reason: r"
+    },
+    {
+      "kind": "note",
+      "text": "Each recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened."
+    }
+  ],
+  "recall_list": {
+    "total": 1,
+    "companies": [
+      {
+        "entity_id": "tandem diabetes care",
+        "title": "Tandem",
+        "value": 1
+      }
+    ],
+    "categories": [
+      {
+        "title": "Software",
+        "value": 1
+      }
+    ],
+    "classes": [],
+    "newest": [
+      {
+        "recall_number": "Z-3",
+        "recall_class": "Class I",
+        "record_date": "2025-06-01",
+        "firm": "Tandem"
+      }
+    ],
+    "finder": {
+      "class": "I",
+      "year_from": 2025,
+      "year_to": 2025
+    },
+    "device": null,
+    "recall_class": "Class I",
+    "category": null,
+    "year_from": 2025,
+    "year_to": 2025
+  },
+  "suggestions": [
+    {
+      "text": "Which companies had the most Class I recalls in 2025?",
+      "entity": null
+    },
+    {
+      "text": "What is a Class I recall?",
+      "entity": null
+    }
+  ]
+}

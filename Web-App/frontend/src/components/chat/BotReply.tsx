@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import type { AnswerResponse, AnswerSection, SearchMatch, Suggestion } from "../../api/types";
 import type { Turn } from "../../chat/chatStore";
 import { sectionsToShow } from "../../lib/answer";
+import { finderPath } from "../../lib/answerLinks";
 import { paths } from "../../routes";
 import { SafeText } from "../SafeText";
 import { CompareSection } from "./CompareSection";
@@ -63,6 +64,19 @@ export function BotReply({ turn, busy, onChoose, onRetry, onNavigate, onSuggest 
         </p>
       )}
       {r.status === "error" && <RetryButton busy={busy} onRetry={onRetry} />}
+      {r.status === "recall_list" && r.recall_list && r.recall_list.total > 0 && (
+        <p className="reply-extra">
+          {r.recall_list.finder ? (
+            <Link className="btn secondary small" to={finderPath(r.recall_list.finder)} onClick={onNavigate}>
+              Open these recalls in the recall finder
+            </Link>
+          ) : r.recall_list.device ? (
+            <Link className="btn secondary small" to={paths.device("device", r.recall_list.device.entity_id)} onClick={onNavigate}>
+              Open the device page
+            </Link>
+          ) : null}
+        </p>
+      )}
       {onSuggest && r.suggestions && r.suggestions.length > 0 && (
         <SuggestionButtons
           suggestions={r.suggestions}

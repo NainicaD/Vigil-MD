@@ -15,7 +15,7 @@ Steps (README, "Handoff: building the answer"):
      asked for advice (policy facts_with_refusal); disclaimer and sources last.
 
 status: answered | refused | help | scope | unclear | need_device |
-        not_found | ambiguous | budget | error | glossary | ranking | ranking_scope
+        not_found | ambiguous | budget | error | glossary | ranking | ranking_scope | recall_list
 """
 
 import logging
@@ -29,6 +29,7 @@ from google.auth import exceptions as auth_exceptions
 from answer import compare
 from answer import intents
 from answer import rankings
+from answer import recall_lists
 from answer import suggestions
 from answer import render
 from answer import templates
@@ -233,6 +234,7 @@ class Chatbot:
                'intent': intent.as_dict() if intent else None,
                'intent_used': False,
                'ranking': None,        # a ranking answer's data (answer/rankings.py), for links
+               'recall_list': None,    # a recall list's data (answer/recall_lists.py), for links
                'intents_fingerprint': intents.intents_fingerprint(),
                # For monitoring (api/events.py); the API removes it before replying.
                ROUTER_SIGNALS: {'scores': route.get('scores') or {},
@@ -273,6 +275,17 @@ class Chatbot:
             out['ranking'] = res['ranking']
             out['intent_used'] = True
             return done(res['status'])
+        # "How many Class I recalls were there in 2024?": a count with the recall finder's filters.
+        # None when its words name no device type, company or single device: answered as before.
+        if (intent and intent.kind == intents.RECALL_LIST and con is not None
+                and route['reply_kind'] is None and not route.get('out_of_scope')
+                and not route.get('rule_hits')):
+            res = recall_lists.answer(intent, con, self.index)
+            if res is not None:
+                sections.extend(res['sections'])
+                out['recall_list'] = res['recall_list']
+                out['intent_used'] = True
+                return done(res['status'])
         # No label passed its threshold ("How many deaths has the HeartMate 3 had?" scored
         # 0.768 for counts against 0.77). Refusals and fixed replies are settled above, so the
         # summary fallback below only ever answers a factual question.

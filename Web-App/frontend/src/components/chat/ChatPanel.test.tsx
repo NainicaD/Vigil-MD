@@ -17,6 +17,8 @@ import compareTable from "../../mocks/answers/compare-table.json";
 import ranking from "../../mocks/answers/ranking.json";
 import rankingRecalls from "../../mocks/answers/ranking-recalls.json";
 import rankingYears from "../../mocks/answers/ranking-years.json";
+import recallList from "../../mocks/answers/recall-list.json";
+import recallListDevice from "../../mocks/answers/recall-list-device.json";
 import error from "../../mocks/answers/error.json";
 import help from "../../mocks/answers/help.json";
 import needDevice from "../../mocks/answers/need_device.json";
@@ -467,5 +469,26 @@ describe("suggested questions", () => {
     expect(screen.queryByRole("group", { name: "Example questions" })).toBeNull();
     await ask("Was the AcmeAir CPAP recalled?");
     await waitFor(() => expect(lastReply()).toHaveTextContent("AcmeAir"));
+  });
+});
+
+
+describe("recall counts (answer data)", () => {
+  it("shows the count and opens the recall finder with the same filters", async () => {
+    reply(recallList);
+    renderPanel();
+    await ask("How many Class I recalls were there in 2025?");
+    const finder = await within(lastReply()).findByRole("link", { name: "Open these recalls in the recall finder" });
+    expect(finder).toHaveAttribute("href", "/recalls?class=I&year_from=2025&year_to=2025");
+    expect(lastReply()).toHaveTextContent("1 Class I recall in 2025");
+  });
+
+  it("links a device's count to its page (the finder has no device filter)", async () => {
+    reply(recallListDevice);
+    renderPanel();
+    await ask("Which SleepBox recalls were Class I?");
+    const page = await within(lastReply()).findByRole("link", { name: "Open the device page" });
+    expect(page).toHaveAttribute("href", "/device/device/dev%3Acpap");
+    expect(within(lastReply()).queryByRole("link", { name: /recall finder/ })).toBeNull();
   });
 });

@@ -128,6 +128,7 @@ Assistant replies, by `status` (handover §5):
 | `error` | The text and a **Try again** button (same question, same entity) |
 | `glossary`, `ranking_scope` | The text (a fixed definition; or a question back when a ranking's device type or company is not known) |
 | `ranking` | The heading and the rows in order from `ranking.rows` (`RankingSection`): each row a link to its device, company or product code page, or for a recall ranking's years and firms to the recall finder with the ranking's filters (`lib/answerLinks.ts`, built from kinds and ids, never from text); rows without a page (companies counted by their devices) are plain. A recall ranking the finder can show exactly (`ranking.finder`) gets **Open these recalls in the recall finder**. The note section follows. Without `ranking` data: the text |
+| `recall_list` | The text (the count, companies, categories or classes, the newest recalls) and **Open these recalls in the recall finder** with the same filters (`recall_list.finder`), or **Open the device page** when one device's recalls were counted |
 | a `compare` section (in `answered`) | `CompareSection`: one table (entries as linked column headings, facts as rows; scrolls sideways inside its box on a narrow screen, row labels stay in view), then the "X has more … than Y" lines and the notes. Without `table` data: the text |
 | HTTP error with `{status, text}` (e.g. 429 rate limit) | That `text`, as given, and **Try again** |
 | no answer in 30 s / network failure | *"Can't reach the service, please try again."* and **Try again** |
