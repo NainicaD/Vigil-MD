@@ -1048,3 +1048,86 @@ def test_every_table_the_query_layer_reads_has_a_reader_facing_name():
     src = pathlib.Path(queries.__file__).read_text()
     tables = set(_re.findall(r"tbl\('(\w+)'\)", src))
     assert tables and tables <= set(templates.SOURCE_NAMES), tables - set(templates.SOURCE_NAMES)
+
+
+def test_every_answer_records_the_intent_and_its_fingerprint_without_changing_the_answer():
+    from answer import intents
+    bot = make_bot(['recalls'])[0]
+    out = bot.answer('How many Class I recalls were there in 2024?')
+    assert out['intent']['kind'] == 'recall_list' and out['intent']['recall_class'] == 'Class I'
+    assert (out['intent']['year_from'], out['intent']['year_to']) == (2024, 2024)
+    assert out['intents_fingerprint'] == intents.intents_fingerprint()
+    plain = make_bot(['counts'])[0].answer('How many deaths has the DreamStation had?')
+    assert plain['intent'] is None and plain['status'] == 'answered'
+
+
+def test_every_glossary_term_has_a_definition():
+    from answer import intents
+    assert set(templates.GLOSSARY) == set(intents.GLOSSARY_TERMS)
+
+
+@pytest.mark.parametrize('question,term', [
+    ('What is a Class I recall?', 'class_1'),
+    ('what does UDI mean', 'udi'),
+    ("What's the difference between a Class I and a Class II recall?", 'recall_classes'),
+    ('what is a possible match?', 'possible_match'),
+])
+def test_a_glossary_question_gets_its_definition_without_a_query(question, term):
+    bot, client, index = make_bot([])
+    out = bot.answer(question)
+    assert out['status'] == 'glossary' and out['intent_used'] is True
+    assert out['text'] == templates.GLOSSARY[term]
+    assert [s['kind'] for s in out['sections']] == ['glossary']
+    assert client.calls == [] and index.calls == 0             # no BigQuery, no device search
+
+
+def test_a_glossary_question_with_advice_keeps_the_refusal():
+    bot, client, _ = make_bot(['out_of_scope'])
+    out = bot.answer('What is a Class I recall? Should I stop using my pump?')
+    assert out['status'] != 'glossary' and out['intent_used'] is False
+    assert any(s['kind'] == 'medical_refusal' for s in out['sections'])
+
+
+def test_a_glossary_question_the_classifier_alone_refused_gets_its_definition():
+    # champion v15 flags "What is MAUDE?" as advice (score 0.84, no rule hit)
+    bot, client, _ = make_bot(['out_of_scope'])
+    out = bot.answer('What is MAUDE?')
+    assert out['status'] == 'glossary' and out['text'] == templates.GLOSSARY['maude']
+    assert pipeline.GLOSSARY_OVER_MODEL in out['rule_hits']
+    assert not any(s['kind'] == 'medical_refusal' for s in out['sections']) and client.calls == []
+
+
+class RuleHitRouter(FakeRouter):
+    """A router whose guardrail rules fired, whatever the question."""
+
+    def classify(self, question):
+        d = super().classify(question)
+        return {**d, 'labels': ['out_of_scope'], 'run_queries': [], 'out_of_scope': True,
+                'reply_kind': 'medical_refusal', 'reply': guardrails.REFUSAL,
+                'rule_hits': ['should_i']}
+
+
+def test_a_guardrail_rule_hit_always_keeps_the_refusal():
+    bot, client, index = make_bot([])
+    bot.router = RuleHitRouter([])
+    out = bot.answer('What is a Class I recall?')
+    assert out['intent']['kind'] == 'glossary' and out['intent_used'] is False
+    assert out['status'] == 'refused' and templates.GLOSSARY['class_1'] not in out['text']
+    assert pipeline.GLOSSARY_OVER_MODEL not in out['rule_hits']
+
+
+def test_help_replies_stay_first():
+    bot, _, _ = make_bot([])
+    out = bot.answer('help')
+    assert out['status'] == 'help' and out['intent'] is None
+
+
+def test_a_specific_entry_keeps_the_identity_answer():
+    bot, _, index = make_bot(['identity'])
+    out = bot.answer('What is product code LZG?')
+    assert out['status'] != 'glossary' and out['intent'] is None and index.calls == 1
+
+
+def test_glossary_texts_never_judge_or_advise():
+    for term, text in templates.GLOSSARY.items():
+        assert not _banned_in(text), (term, _banned_in(text))

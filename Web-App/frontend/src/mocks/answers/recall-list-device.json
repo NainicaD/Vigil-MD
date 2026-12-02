@@ -1,0 +1,61 @@
+{
+  "status": "recall_list",
+  "text": "**2 Class I recalls** (SleepBox).\nBy category: Component or supplier (2).\nNewest:\n- 2021-02-01, Class I, Philips Respironics: SleepBox. Reason: r\n- 2021-01-01, Class I, Philips Respironics: SleepBox. Reason: r\n\nEach recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened.\n\nA device is linked to a recall by its product code and its brand name in the recall text, as on its device page.",
+  "sections": [
+    {
+      "kind": "recall_list",
+      "text": "**2 Class I recalls** (SleepBox).\nBy category: Component or supplier (2).\nNewest:\n- 2021-02-01, Class I, Philips Respironics: SleepBox. Reason: r\n- 2021-01-01, Class I, Philips Respironics: SleepBox. Reason: r"
+    },
+    {
+      "kind": "note",
+      "text": "Each recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened.\n\nA device is linked to a recall by its product code and its brand name in the recall text, as on its device page."
+    }
+  ],
+  "recall_list": {
+    "total": 2,
+    "companies": [],
+    "categories": [
+      {
+        "title": "Component or supplier",
+        "value": 2
+      }
+    ],
+    "classes": [],
+    "newest": [
+      {
+        "recall_number": "Z-5",
+        "recall_class": "Class I",
+        "record_date": "2021-02-01",
+        "firm": "Philips Respironics"
+      },
+      {
+        "recall_number": "Z-4",
+        "recall_class": "Class I",
+        "record_date": "2021-01-01",
+        "firm": "Philips Respironics"
+      }
+    ],
+    "finder": null,
+    "device": {
+      "entity_id": "dev:cpap",
+      "title": "SleepBox"
+    },
+    "recall_class": "Class I",
+    "category": null,
+    "year_from": null,
+    "year_to": null
+  },
+  "suggestions": [
+    {
+      "text": "What problems are reported for SleepBox?",
+      "entity": {
+        "entity_type": "device",
+        "entity_id": "dev:cpap"
+      }
+    },
+    {
+      "text": "What is a Class I recall?",
+      "entity": null
+    }
+  ]
+}

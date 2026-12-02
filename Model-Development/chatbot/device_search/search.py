@@ -49,11 +49,16 @@ stop stopped use using used keep still normal worried trust think
 our ours we us they them their re ve ll
 per each every yearly monthly annually
 associated linked related connected caused due
+recent latest newest oldest highest lowest largest greatest fewest least single
 """.split())   # "our" is 0.86 like "four" (AF541 headgear) and resolved to it; "re" from "we're"
 # "per" in "per year" matched "Professional" (Dexcom G6 Professional System, 24 reports, instead of
 # the G6 Transmitter); "each", "every", "yearly", "monthly" and "annually" are the same kind.
 # "associated" in "any deaths associated to this" matched GORE AND ASSOCIATED INC.; "linked",
 # "related", "connected", "caused" and "due" are the same kind.
+# "recent" in "the most recent recall for the Medtronic MiniMed 670G" left the phrase unresolved, and
+# "highest" and "single" in "the highest number of deaths for the HeartMate 3 in a single year" made
+# it ambiguous with "Heart Assist, Single Use" (#78 review): words that pick within one device's
+# records, not part of a name.
 _UDI = re.compile(r"\b\d{8,14}\b")
 _CODE = re.compile(r"\b[A-Z]{3}\b")
 _SPLIT = re.compile(r"\s+(?:vs\.?|versus|compared (?:to|with)|and|or)\s+|,", re.IGNORECASE)

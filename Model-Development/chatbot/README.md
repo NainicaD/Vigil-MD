@@ -62,6 +62,82 @@ router.classify("How many deaths has the t:slim X2 had? Should I stop using it?"
 `recalls`, `narratives`, `identity`, `out_of_scope`. The router does not find the device; device
 search does.
 
+### Question types beyond the labels (intents)
+
+[`answer/intents.py`](answer/intents.py) recognises, with fixed patterns, questions the five fact
+labels do not cover: `glossary` ("What is a Class I recall?"), `ranking` ("Which manufacturers
+have the most death reports in 2025?"), `recall_list` ("How many Class I recalls were there in
+2024?") and `compare` ("X vs Y"). It runs after the router and the guardrail rules, which still
+decide help, scope and every refusal, and it gives no intent to a judgement ("safest", "best",
+"most dangerous"). It is not part of `guardrails.py` on purpose: the rules are part of the
+router's training (`QueryRouter.load` checks their fingerprint), the intents are not, so changing
+them needs no retraining. Every answer records `intent` and `intents_fingerprint` (also in
+`/api/health` and the `router_decision` event as `intent_kind`, with `intent_used`).
+**Status:** `glossary` is answered: the term's fixed definition (`templates.GLOSSARY`, 17 terms,
+following FDA's definitions in 21 CFR 7.3 and 803.3), status `glossary`, no query. `ranking` is
+answered from the search index, no BigQuery ([`answer/rankings.py`](answer/rankings.py), status
+`ranking`): devices, companies or product codes by reports, deaths, injuries or malfunctions
+(`entity_years`: the device pages' confident counts, optionally by years), and devices, companies,
+product codes or years by recalls (the recall finder's own filters, so the counts equal the
+finder's). A device type in the question becomes product codes (`device_search/device_types.py`)
+and the answer lists them with FDA's names; a company is matched by the start of its name
+(`aliases.json`: philips → respironics). Companies within a device type are counted by the
+reports of their devices with those codes, and the answer says so. A scope that names neither
+gets status `ranking_scope`, a question back, never a guess. An index older than version 5 answers
+all-time rankings of reports, deaths and injuries and says that years and malfunctions need a
+newer index. A device whose GUDID brand is a placeholder ("NA": 289 devices, 113,108 reports on
+PROD) is shown as "Unnamed device" of its company; recall rankings leave out such devices and
+brands made of FDA device words ("VENTILATOR", "Instrument": every word in FDA's product code
+names), because the recall links match brand words in the recall text. Every answer ends with
+what was counted and "report counts are not failure rates". `compare` ("X vs Y", two or three entries found by the
+device search) is answered with one side-by-side table ([`answer/compare.py`](answer/compare.py):
+reports, deaths, injuries, malfunctions, matched, possible matches, recalls, top problem, years)
+from the facts fetched for each entry anyway, so no extra query; it replaces their counts,
+problems and recall sections, and says in fixed words which count is larger, never which device
+is better, with notes on different product codes, kinds of entries and UDI coverage. The table is
+in the section as data (`table`) for the website. A comparison without a fact word is compared
+on the summary (`compare_summary` in rule_hits), so an entry the search cannot settle gets "which
+one?". Known limit: the device search, not the comparison, decides the entries: "AirSense 10" is
+ambiguous between third-party filters, and "Omnipod 5 vs t:slim X2" resolves to product code QFG.
+A question about one device's own extremes ("the most recent recall for the MiniMed 670G", "the
+highest number of deaths for the HeartMate 3 in a single year") is no ranking, and a ranking whose
+words name no device type or company is answered as before (the device search). `ranking` in the
+answer holds the rows (kind, id, title, value) for links on the website.
+`recall_list` ("How many Class I recalls were there in 2024?", "How many recalls has Hologic had
+since 2017?") is answered from the index too ([`answer/recall_lists.py`](answer/recall_lists.py),
+status `recall_list`): the count with the recall finder's own filters (so it equals the finder's),
+the companies with the most, the categories, the classes when none was asked, and the newest
+three; the scope as for rankings, and words that name neither a device type nor a company are
+looked up with the device search (one device found: the recalls linked to its page). Before,
+the first question got "which device?" and the second the recalls of every year. Words that
+name nothing are answered as before. A count that names no entry is FDA-wide; on a device page it
+counts that page's entry, and after an answer it counts the previous entry only when it refers
+back ("How many of its recalls were Class I?"). Years: "in 2020 and 2021" is 2020-2021, a list
+with a gap ("2018 and 2021") gets no count rather than a wrong range, "the past year" is last
+year and this year (counts are by year, the heading says so). `recall_list` in the answer holds the finder's filters or
+the one device, for the website's link.
+
+### Suggested questions
+
+[`answer/suggestions.py`](answer/suggestions.py) offers questions the assistant answers.
+**Starters** (`GET /api/suggestions`, an empty chat): one per kind: a device question about the
+device with the most reports, a ranking, a recall ranking, a comparison, a glossary term; with
+`entity_type`/`entity_id` (a device page) four questions about that entry. **Follow-ups**
+(`suggestions` in every answer, up to three): after a device answer the facts not asked yet and a
+comparison with a similar device (the most shared product codes, at least half: the index lists
+codes alphabetically, so "the first code" paired Alaris with Trilogy); after a comparison each
+entry's problems and recalls; after a ranking the first named row and the same ranking by another
+measure; after a glossary term related terms. Each is `{text, entity}`: an entry goes with the
+question, so a click never depends on the search finding it again. Every suggestion is checked
+before it is shown: the router must answer it the way the pipeline would (no refusal; for a
+glossary question, no rule hit), a ranking or glossary suggestion must be read back by
+`intents.py` as the same kind, and a comparison is offered only when the search resolves exactly
+those two entries. Names come from the search index, never placeholders or generic words. No
+BigQuery; starters are kept per entry for the life of the process; follow-ups add about 0.13 s to
+an answer (measured on a Mac with the PROD index, 2026-12-02). A click sends `suggested: true`,
+counted in the `router_decision` event as `suggested`. Wording: `templates.SUGGEST`,
+`templates.SUGGEST_TERMS`.
+
 ### Medical-advice guardrails
 
 Safety is decided in layers:
@@ -480,6 +556,18 @@ r = index.resolve("How many deaths were reported for the dreamstaton?")
 r.status       # resolved | several ("X vs Y") | ambiguous (bot asks which) | none (bot asks)
 device_summary(backend, **index.query_key(r.matches[0]), budget=budget)
 ```
+
+**For the chatbot's rankings (index version 5):** `entity_years` holds each entry's reports per
+year and event type (from `entity_counts`, the same confident counts as the device pages; about
+0.01 GB more per build), and `product_codes` FDA's name for every product code. The names come from
+[`product_codes.json`](device_search/product_codes.json), a dated snapshot of openFDA's device
+classification (7,106 codes, FDA date 2026-11-30), refreshed with `python
+scripts/fetch_product_codes.py` (public download, no API key). [`device_types.py`](device_search/device_types.py)
+turns a device type in a question into product codes: "product code LZG"; then
+[`device_types.json`](device_search/device_types.json), hand-checked types FDA's names do not
+say word for word (cpap → BZD; cgm → QBJ, MDS, …; hip implant → every "Prosthesis, Hip, …" code);
+then FDA names that contain every word (at most 25 codes). A lone code that is also a type word
+is read as the type: "cgm" and "icd" are FDA codes for an immunology test and a stain.
 
 **Entries:** every device, product code and manufacturer in `entity_catalog`, with the query
 layer's `entity_type` and `entity_id`. Devices also carry their model numbers and UDIs.
