@@ -138,7 +138,7 @@ The summary tables include model links only for the datasets in `MODEL_LINK_SUMM
 **Confident links and possible matches.** s12 writes every MATCH pair, and one reported device (a MAUDE device row, `left_id`) can match several GUDID records. A device on the website is a group of GUDID records with the same company and brand (`device_catalog`). `load_model_links.py` keeps the best link per reported device **and site device**, so:
 
 - all of a reported device's matches fall under one device → one link, a **confident** link: `entity_reports.link_method = 'model'`, in the device's total and in `entity_counts.model_reports`;
-- its matches fall under two or more devices → one link per device, a **possible match** on each: `entity_possible_reports` (with `other_device_ids`) and `entity_counts.possible_reports`. Never in a total, so a report is never counted on two devices. The device page note ends with "Possible matches: N more reports may be about this device, but their details also match another device. They are not counted above."; the chatbot answer has a "Possible matches" line with the same meaning.
+- its matches fall under two or more devices → one link per device, a **possible match** on each: `entity_possible_reports` (with `other_device_ids`) and `entity_counts.possible_reports`. Never in a total, so a report is never counted on two devices. The device page note ends with "Possible matches: N more reports may be about this device, but their details also match PENTAX (HOYA CORPORATION) or 2 other devices. They are not counted above." (up to three devices by name, from the search index); the chatbot answer has a "Possible matches" line with the same meaning.
 
 Why: on the prod check of 2026-11-24 the slice "2 or more model groups" had precision 0.690 against 0.941 overall, and the choice between near-equal matches was close to arbitrary. Matches that differ only in model number under one brand land on the same device page either way, so only matches across devices are kept apart. Possible matches are a separate table, not a new `link_method`, so code that reads `entity_reports` (narratives, exports, the weekly digest) never counts them, whatever was deployed first.
 
@@ -162,7 +162,7 @@ Why: on the prod check of 2026-11-24 the slice "2 or more model groups" had prec
 
 Without `device_catalog` (a dataset whose summaries were never built) `load_model_links.py` keeps one link per reported device, as before, and warns.
 
-**Limits.** The weekly UDI check (`s14`) picks one link per reported device and measures model groups, not site devices: its precision is from before the split into confident links and possible matches. The website shows the number of possible matches; naming the other device and listing the reports (`other_device_ids`) is still to be built.
+**Limits.** The weekly UDI check (`s14`) picks one link per reported device and measures model groups, not site devices: its precision is from before the split into confident links and possible matches. The website names up to three of the other devices; links to their pages and a list of the possible-match reports (`entity_possible_reports`) are still to be built.
 
 To check the wording on dev first: `build_summaries.py --project vigil-md-1792696816 --dataset vigil_md_dev --model-links`, then ask the chatbot (on `vigil_md_dev`) about a device with model links.
 

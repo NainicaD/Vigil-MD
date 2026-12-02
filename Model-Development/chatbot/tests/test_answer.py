@@ -246,6 +246,17 @@ def test_possible_matches_get_their_own_line_after_the_counts():
     assert not any('Possible' in line for line in render.counts(facts()))
 
 
+def test_possible_matches_name_the_other_devices_when_known():
+    f = facts(counts=dict(facts()['counts'], possible_reports=12),
+              possible_others=[{'id': 'dev:a', 'title': 'PENTAX', 'subtitle': 'HOYA CORPORATION', 'reports': 9}],
+              possible_others_total=3)
+    line = render.counts(f)[-1]
+    assert line == ('**Possible matches:** 12 reports may also be about this device: their details '
+                    'match this device and PENTAX (HOYA CORPORATION) or 2 other devices, so they are '
+                    'not counted here.')
+    assert not _banned_in(line)
+
+
 def test_a_device_with_possible_matches_only_says_so_after_no_reports():
     counts = dict(facts()['counts'], total_reports=0, possible_reports=3)
     head = render.headline(facts(counts=counts))

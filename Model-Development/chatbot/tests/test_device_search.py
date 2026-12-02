@@ -477,3 +477,14 @@ def test_a_clause_that_is_no_comparison_is_not_asked_about(index):
     assert with_and.status == index._resolve_phrase(
         " ".join(device_words("How many deaths for the Impella, and breast implants too"))).status
     assert with_and.phrase == "impella breast implants"
+
+
+def test_titles_names_devices_for_possible_matches_and_skips_unknown_ids(index):
+    d = DEVICES[0]
+    dev = dev_id(d["company_norm"], d["brand_key"])
+    titles = index.titles([dev, dev, "dev:000000000000"])
+    assert titles == {dev: (d["name"], d["company"])}          # once, unknown id left out
+    assert index.titles([]) == {}
+    # a manufacturer with the same id text is not a device
+    c = COMPANIES[0]
+    assert c["company_norm"] not in index.titles([c["company_norm"]])

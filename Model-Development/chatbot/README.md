@@ -530,9 +530,15 @@ website next to the total) says the same. Without model links the text is unchan
 UDI"). A report whose details also match another device (the matching model matched one reported
 device to two or more devices) is a **possible match**: never in a total, so it is never counted
 on two devices, but shown apart: "**Possible matches:** 12 reports may also be about this device:
-their details match this device and another one, so they are not counted here." (`counts`
-section and, with no other reports, after the headline), and the same in `counts_note`
-(`entity_counts.possible_reports`, from `entity_possible_reports`). Reports without a UDI also count under the product code and manufacturer. The `counts`
+their details match this device and PENTAX (HOYA CORPORATION) or 2 other devices, so they are not
+counted here." (`counts` section and, with no other reports, after the headline), and the same in
+`counts_note` (`entity_counts.possible_reports`, from `entity_possible_reports`). The other
+devices (up to `POSSIBLE_OTHERS` = 3, most shared reports first) come from one more query, run
+only for a device with possible matches (`queries.possible_devices`, one partition), and their
+names from the search index (`DeviceIndex.titles`, no BigQuery); a device the index does not hold
+is counted in "N other devices", and without any name the text says "another device". The device
+page JSON also has `possible_others` ([{id, title, subtitle, reports}]) and
+`possible_others_total`. Reports without a UDI also count under the product code and manufacturer. The `counts`
 query selects `* EXCEPT (bucket, entity_type, entity_id)`, so it also works on summary tables
 built before `model_reports` existed.
 

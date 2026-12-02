@@ -310,7 +310,8 @@ class Chatbot:
           The headline and the asked sections, in SECTION_ORDER.
         """
         et, eid = key['entity_type'], key['entity_id']
-        facts = summary.device_summary(self.backend, et, eid, budget)
+        facts = summary.device_summary(self.backend, et, eid, budget,
+                                       names=getattr(self.index, 'titles', None))
         has_reports = bool(facts['counts']['total_reports'])
         out['entities'].append({**facts['entity'], 'total_reports':
                                 facts['counts']['total_reports'],

@@ -91,10 +91,12 @@ UDI_NOTE = ('Reports without a UDI are not linked to a device, so the real '
 COUNTS_MATCHED = '{n} matched'
 # Possible matches (device only): a report whose details match this device and another one.
 # Never in a total; {reports} is e.g. "1 report" or "12 reports", {their} "its" or "their",
-# {they} "it is" or "they are".
+# {they} "it is" or "they are", {others} the other devices by name ("PENTAX (HOYA CORPORATION)
+# or 2 other devices") or POSSIBLE_ANOTHER when their names are not known.
 POSSIBLE_MATCHES = ('**Possible matches:** {reports} may also be about this '
-                    'device: {their} details match this device and another '
-                    'one, so {they} not counted here.')
+                    'device: {their} details match this device and {others}, '
+                    'so {they} not counted here.')
+POSSIBLE_ANOTHER = 'another one'
 # When a device's total includes reports matched by device details.
 MODEL_LINK_NOTE = ('Reports without a UDI were matched to devices by their '
                    'details (manufacturer, model and catalog number, product '

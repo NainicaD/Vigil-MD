@@ -192,6 +192,17 @@ class DeviceIndex:
         row = self.con.execute("SELECT * FROM entities WHERE id = ?", (entity_id,)).fetchone()
         return self._hit(row, 1.0) if row else None
 
+    def titles(self, device_ids: list[str]) -> dict[str, tuple[str, str]]:
+        """{device_id: (title, subtitle)} for the devices the index holds (one query, no BigQuery):
+        names for a device page's possible matches. Devices it does not hold are left out."""
+        ids = [f"device|{d}" for d in dict.fromkeys(device_ids)]
+        if not ids:
+            return {}
+        rows = self.con.execute(
+            f"SELECT entity_id, title, subtitle FROM entities WHERE id IN ({','.join('?' * len(ids))})",
+            ids).fetchall()
+        return {r["entity_id"]: (r["title"], r["subtitle"] or "") for r in rows}
+
     def by_udi(self, udi: str) -> Hit | None:
         row = self.con.execute("SELECT entity_id FROM udis WHERE udi_di = ?", (udi,)).fetchone()
         return self.get(row[0]) if row else None

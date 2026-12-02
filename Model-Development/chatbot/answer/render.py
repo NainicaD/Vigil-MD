@@ -111,8 +111,11 @@ def possible_matches(result: dict) -> str | None:
     if result['entity']['type'] != 'device' or not n:
         return None
     one = n == 1
+    others = summary.other_devices_text(result.get('possible_others'),
+                                        result.get('possible_others_total'),
+                                        default=templates.POSSIBLE_ANOTHER)
     return templates.POSSIBLE_MATCHES.format(reports=reports(n), their='its' if one else 'their',
-                                             they='it is' if one else 'they are')
+                                             they='it is' if one else 'they are', others=others)
 
 
 def counts(result: dict) -> list[str]:

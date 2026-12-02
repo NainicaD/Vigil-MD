@@ -313,7 +313,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         budget = (ql_backend.Budget() if bot_.max_gb is None
                   else ql_backend.Budget(max_gb=bot_.max_gb))
         try:
-            page = summary.device_summary(bot_.backend, kind, entity_id, budget)
+            page = summary.device_summary(bot_.backend, kind, entity_id, budget,
+                                          names=getattr(bot_.index, "titles", None))
         except ql_backend.QueryBudgetExceeded:
             raise HTTPException(status_code=413, detail={"status": "budget",
                                                          "text": templates.BUDGET}) from None
