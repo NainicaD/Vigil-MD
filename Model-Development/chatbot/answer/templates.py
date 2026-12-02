@@ -251,6 +251,43 @@ GLOSSARY = {
     ),
 }
 
+# Rankings (answer/rankings.py): "{metric}" e.g. "death reports" or "Class I recalls", "{years}"
+# e.g. " in 2025", "{scope}" e.g. " (insulin pump, Medtronic)". Counts only, never a judgement.
+RANKING_TITLE = {
+    'device': '**Devices with the most {metric}{years}**{scope}:',
+    'manufacturer': '**Companies with the most {metric}{years}**{scope}:',
+    'company_devices': '**Companies with the most {metric}{years}**{scope}, counting the reports '
+                       'of their devices with these product codes:',
+    'product_code': '**Product codes with the most {metric}{years}**{scope}:',
+    'year': '**Years with the most {metric}**{scope}:',
+}
+RANKING_METRICS = {'reports': 'reports', 'deaths': 'death reports', 'injuries': 'injury reports',
+                   'malfunctions': 'malfunction reports'}
+RANKING_CATEGORIES = {'software': 'software', 'design': 'design', 'manufacturing': 'manufacturing',
+                      'component': 'component or supplier', 'labeling': 'labeling'}
+RANKING_NONE = 'No {metric} were found{years}{scope}.'
+RANKING_CODES = 'FDA product codes counted: {codes}.'
+RANKING_NOTES = {
+    'device': ('Device counts are the reports linked to each device page: by UDI, or matched by '
+               'device details. Possible matches are not counted.'),
+    'manufacturer': ('Company counts are the reports that name the company in MAUDE, so one '
+                     'company can appear under more than one spelling.'),
+    'company_devices': ('Each company is counted by the reports linked to its devices with these '
+                        'product codes (by UDI or matched by device details).'),
+    'product_code': 'Product code counts are the reports filed under each FDA product code.',
+    'recalls': ('Each recalled product counts once, as in the recall finder. A recall describes '
+                'a problem the company or FDA found, not how often it happened.'),
+}
+RANKING_SCOPE_UNKNOWN = ('I could not tell which device type or company "{phrase}" is. Try a '
+                         'device type such as insulin pump or CPAP, a company name, or an FDA '
+                         'product code such as LZG.')
+RANKING_UNSUPPORTED = ('I can rank devices within a company or a device type, and companies or '
+                       'product codes within a device type, but not companies or product codes '
+                       'within one company. Try asking about its devices instead.')
+NEEDS_NEWER_INDEX = ('Rankings by year or by malfunction reports need a newer search index than '
+                     'this site has right now. All-time rankings of reports, deaths and injuries '
+                     'work already.')
+
 BANNED_WORDS = frozenset((
     'safe', 'safer', 'safest', 'unsafe', 'dangerous', 'danger', 'risky',
     'reliable', 'unreliable', 'better', 'worse', 'best', 'worst', 'recommend',

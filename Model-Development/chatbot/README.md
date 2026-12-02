@@ -74,8 +74,20 @@ router's training (`QueryRouter.load` checks their fingerprint), the intents are
 them needs no retraining. Every answer records `intent` and `intents_fingerprint` (also in
 `/api/health` and the `router_decision` event as `intent_kind`, with `intent_used`).
 **Status:** `glossary` is answered: the term's fixed definition (`templates.GLOSSARY`, 17 terms,
-following FDA's definitions in 21 CFR 7.3 and 803.3), status `glossary`, no query. The other
-kinds are recorded only; their answers are added one by one.
+following FDA's definitions in 21 CFR 7.3 and 803.3), status `glossary`, no query. `ranking` is
+answered from the search index, no BigQuery ([`answer/rankings.py`](answer/rankings.py), status
+`ranking`): devices, companies or product codes by reports, deaths, injuries or malfunctions
+(`entity_years`: the device pages' confident counts, optionally by years), and devices, companies,
+product codes or years by recalls (the recall finder's own filters, so the counts equal the
+finder's). A device type in the question becomes product codes (`device_search/device_types.py`)
+and the answer lists them with FDA's names; a company is matched by the start of its name
+(`aliases.json`: philips → respironics). Companies within a device type are counted by the
+reports of their devices with those codes, and the answer says so. A scope that names neither
+gets status `ranking_scope`, a question back, never a guess. An index older than version 5 answers
+all-time rankings of reports, deaths and injuries and says that years and malfunctions need a
+newer index. Every answer ends with what was counted and "report counts are not failure rates".
+`ranking` in the answer holds the rows (kind, id, title, value) for links on the website. The
+other kinds are recorded only; their answers are added one by one.
 
 ### Medical-advice guardrails
 

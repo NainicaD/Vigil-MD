@@ -15,7 +15,7 @@ Steps (README, "Handoff: building the answer"):
      asked for advice (policy facts_with_refusal); disclaimer and sources last.
 
 status: answered | refused | help | scope | unclear | need_device |
-        not_found | ambiguous | budget | error | glossary
+        not_found | ambiguous | budget | error | glossary | ranking | ranking_scope
 """
 
 import logging
@@ -27,6 +27,7 @@ from google.api_core import exceptions as api_exceptions
 from google.auth import exceptions as auth_exceptions
 
 from answer import intents
+from answer import rankings
 from answer import render
 from answer import templates
 from device_search import search
@@ -211,9 +212,10 @@ class Chatbot:
                'template_fingerprint': templates.templates_fingerprint(),
                'rules_fingerprint': guardrails.rules_fingerprint(),
                # Question types beyond the router's labels (answer/intents.py), and whether this
-               # answer used it (glossary; the other kinds are recorded only for now).
+               # answer used it (glossary and ranking; the other kinds are recorded only for now).
                'intent': intent.as_dict() if intent else None,
                'intent_used': False,
+               'ranking': None,        # a ranking answer's data (answer/rankings.py), for links
                'intents_fingerprint': intents.intents_fingerprint(),
                # For monitoring (api/events.py); the API removes it before replying.
                ROUTER_SIGNALS: {'scores': route.get('scores') or {},
@@ -243,6 +245,17 @@ class Chatbot:
             return done('glossary')
         if route['reply_kind'] in ('help', 'scope'):
             return done(route['reply_kind'])
+        # "Which insulin pumps had the most deaths in 2025?": a top list from the search index (no
+        # BigQuery). Only for a question with no refusal and no guardrail rule hit at all.
+        con = getattr(self.index, 'con', None)
+        if (intent and intent.kind == intents.RANKING and con is not None
+                and route['reply_kind'] is None and not route.get('out_of_scope')
+                and not route.get('rule_hits')):
+            res = rankings.answer(intent, con)
+            sections.extend(res['sections'])
+            out['ranking'] = res['ranking']
+            out['intent_used'] = True
+            return done(res['status'])
         # No label passed its threshold ("How many deaths has the HeartMate 3 had?" scored
         # 0.768 for counts against 0.77). Refusals and fixed replies are settled above, so the
         # summary fallback below only ever answers a factual question.
