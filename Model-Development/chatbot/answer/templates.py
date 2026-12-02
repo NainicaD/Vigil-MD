@@ -294,6 +294,31 @@ NEEDS_NEWER_INDEX = ('Rankings by year or by malfunction reports need a newer se
                      'this site has right now. All-time rankings of reports, deaths and injuries '
                      'work already.')
 
+# Comparisons (answer/compare.py): counts side by side, and which count is larger. Never which
+# device is better: the notes say why the counts do not answer that.
+COMPARE_TITLE = '**Side by side:**'
+COMPARE_ROWS = {
+    'reports': 'Reports', 'deaths': 'Death reports', 'injuries': 'Injury reports',
+    'malfunctions': 'Malfunction reports', 'matched': 'Matched by device details',
+    'possible': 'Possible matches (not counted)', 'recalls': 'Recalls',
+    'top_problem': 'Most reported device problem', 'years': 'Years with reports',
+}
+COMPARE_METRICS = {'deaths': 'death reports', 'injuries': 'injury reports',
+                   'malfunctions': 'malfunction reports', 'recalls': 'recalls'}
+COMPARE_MORE = '{a} has more {what} than {b} ({x} vs {y}).'
+COMPARE_SAME = '{a} and {b} have the same number of {what} ({n}).'
+COMPARE_MOST = '{a} has the most {what} ({x}), then {rest}.'
+COMPARE_CODES_DIFFER = ('These devices have different FDA product codes, so their reports come '
+                        'from different kinds of devices and use.')
+COMPARE_KINDS_DIFFER = ('These entries are of different kinds (a device, a company or a product '
+                        'code), so their counts cover different sets of reports.')
+COMPARE_DEVICE_LINKS = ('A device counts the reports linked to it, by UDI or matched by device '
+                        'details; a device whose reports seldom carry a UDI or the details to match '
+                        'them shows fewer reports than it has.')
+COMPARE_NOTE = ('Counts are reports, not failure rates: a device used by more people, or for '
+                'more years, gets more reports. A report does not prove that the device caused '
+                'the event.')
+
 BANNED_WORDS = frozenset((
     'safe', 'safer', 'safest', 'unsafe', 'dangerous', 'danger', 'risky',
     'reliable', 'unreliable', 'better', 'worse', 'best', 'worst', 'recommend',

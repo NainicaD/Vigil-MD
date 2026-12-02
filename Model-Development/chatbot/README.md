@@ -89,7 +89,16 @@ newer index. A device whose GUDID brand is a placeholder ("NA": 289 devices, 113
 PROD) is shown as "Unnamed device" of its company; recall rankings leave out such devices and
 brands made of FDA device words ("VENTILATOR", "Instrument": every word in FDA's product code
 names), because the recall links match brand words in the recall text. Every answer ends with
-what was counted and "report counts are not failure rates".
+what was counted and "report counts are not failure rates". `compare` ("X vs Y", two or three entries found by the
+device search) is answered with one side-by-side table ([`answer/compare.py`](answer/compare.py):
+reports, deaths, injuries, malfunctions, matched, possible matches, recalls, top problem, years)
+from the facts fetched for each entry anyway, so no extra query; it replaces their counts,
+problems and recall sections, and says in fixed words which count is larger, never which device
+is better, with notes on different product codes, kinds of entries and UDI coverage. The table is
+in the section as data (`table`) for the website. A comparison without a fact word is compared
+on the summary (`compare_summary` in rule_hits), so an entry the search cannot settle gets "which
+one?". Known limit: the device search, not the comparison, decides the entries: "AirSense 10" is
+ambiguous between third-party filters, and "Omnipod 5 vs t:slim X2" resolves to product code QFG.
 `ranking` in the answer holds the rows (kind, id, title, value) for links on the website. The
 other kinds are recorded only; their answers are added one by one.
 

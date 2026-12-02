@@ -26,6 +26,7 @@ import re
 from google.api_core import exceptions as api_exceptions
 from google.auth import exceptions as auth_exceptions
 
+from answer import compare
 from answer import intents
 from answer import rankings
 from answer import render
@@ -60,6 +61,11 @@ def asked_event_types(question: str) -> tuple[str, ...]:
     """Returns the event types the question names, in the fixed order; all three if none."""
     return named_event_types(question) or tuple(et for et, _ in EVENT_PATTERNS)
 MAX_ENTITIES = 3  # Devices compared in one answer ("X vs Y vs Z").
+# A comparison that names no fact ("X vs Y") is answered with the summary sections' facts.
+# Recorded in rule_hits.
+COMPARE_SUMMARY = 'compare_summary'
+# Sections a comparison's table shows instead (answer/compare.py).
+COMPARE_REPLACES = frozenset({'counts', 'problems', 'recalls'})
 # No label passed its threshold, but the question names deaths, injuries or malfunctions ("are
 # there any deaths associated to this", counts 0.57 against 0.75): it is a counts question. With
 # no device the bot then asks which device instead of "unclear". Recorded in rule_hits.
@@ -262,6 +268,13 @@ class Chatbot:
         fallback = not route['run_queries']
         if fallback and route['reply_kind'] == 'medical_refusal':
             return done('refused')
+        # "DreamStation vs AirSense 10" names no fact: a comparison of their summaries, so an
+        # entry the search cannot settle gets "which one?" (ambiguous), not "unclear".
+        if (fallback and route['reply_kind'] is None and not route.get('rule_hits')
+                and intent is not None and intent.kind == intents.COMPARE):
+            out['run_queries'] = list(SUMMARY_FALLBACK)
+            out['rule_hits'] = [*out['rule_hits'], COMPARE_SUMMARY]
+            fallback = False
         if fallback and route['reply_kind'] is None and named_event_types(question):
             out['run_queries'] = ['counts']
             out['rule_hits'] = [*out['rule_hits'], EVENT_WORD_COUNTS]
@@ -311,9 +324,18 @@ class Chatbot:
         budget = (ql_backend.Budget() if self.max_gb is None
                   else ql_backend.Budget(max_gb=self.max_gb))
         asked = set(out['run_queries'])
+        # "X vs Y": the facts fetched for each entry also give one side-by-side table, which
+        # takes the place of each entry's counts, problems and recalls (no extra query). Only
+        # for two or more entries and a question with no refusal and no rule hit.
+        comparing = (intent is not None and intent.kind == intents.COMPARE and len(keys) >= 2
+                     and route['reply_kind'] is None and not route.get('out_of_scope')
+                     and not route.get('rule_hits'))
+        collected: list[dict] = []
         try:
             for key in keys:
-                sections.extend(self._entity_sections(key, asked, budget, out))
+                sections.extend(self._entity_sections(
+                    key, asked, budget, out, collect=collected,
+                    skip=COMPARE_REPLACES if comparing else frozenset()))
         except ql_backend.QueryBudgetExceeded:
             logging.warning('Over budget (question of %d characters)', len(question))
             sections.append({'kind': 'budget', 'text': templates.BUDGET})
@@ -327,6 +349,22 @@ class Chatbot:
                                 'spent': round(budget.spent_gb, 4)}
 
         found = {e['type'] for e in out['entities'] if e['found']}
+        if comparing:
+            compared = [f for f in collected if f['entity']['found']][:compare.MAX_ENTRIES]
+            if len(compared) >= 2:
+                tbl = compare.table(compared)
+                sections.append({'kind': 'compare', 'table': tbl,
+                                 'text': compare.render(tbl, compared, intent.metric)})
+                out['intent_used'] = True
+            else:   # fewer than two found: the found entry's own sections, as without a table
+                for facts in compared:
+                    eid = facts['entity']['id']
+                    at = next(i for i, sec in enumerate(sections)
+                              if sec['kind'] == 'headline' and sec.get('entity') == eid) + 1
+                    while (at < len(sections) and sections[at].get('entity') == eid
+                           and sections[at]['kind'] == 'identity'):
+                        at += 1                               # after identity, as SECTION_ORDER
+                    sections[at:at] = self._fact_sections(facts, asked, COMPARE_REPLACES)
         model_links = any(e.get('model_reports') for e in out['entities']
                           if e['found'] and e['type'] == 'device')
         sections.append({'kind': 'footer', 'text': '\n'.join(render.footer(
@@ -334,7 +372,8 @@ class Chatbot:
         return done('answered' if found else 'not_found')
 
     def _entity_sections(self, key: dict, asked: set[str],
-                         budget: ql_backend.Budget, out: dict) -> list[dict]:
+                         budget: ql_backend.Budget, out: dict, collect: list | None = None,
+                         skip: frozenset = frozenset()) -> list[dict]:
         """Fetches one entity's facts and renders its sections.
 
         Args:
@@ -342,6 +381,8 @@ class Chatbot:
           asked: The router's run_queries.
           budget: The question's budget, shared by every query.
           out: The answer being built; entities and sources are added to it.
+          collect: If given, the device_summary() result is appended to it (comparisons).
+          skip: Sections not rendered (a comparison's table shows them).
 
         Returns:
           The headline and the asked sections, in SECTION_ORDER.
@@ -349,6 +390,8 @@ class Chatbot:
         et, eid = key['entity_type'], key['entity_id']
         facts = summary.device_summary(self.backend, et, eid, budget,
                                        names=getattr(self.index, 'titles', None))
+        if collect is not None:
+            collect.append(facts)
         has_reports = bool(facts['counts']['total_reports'])
         out['entities'].append({**facts['entity'], 'total_reports':
                                 facts['counts']['total_reports'],
@@ -360,11 +403,11 @@ class Chatbot:
                 ident = summary.identity(self.backend, et, eid, budget)
                 self._cite(ident, out)
                 blocks['identity'] = render.identity(ident)
-            if 'counts' in asked:
+            if 'counts' in asked and 'counts' not in skip:
                 blocks['counts'] = render.counts(facts)
-            if 'problems' in asked and has_reports:
+            if 'problems' in asked and has_reports and 'problems' not in skip:
                 blocks['problems'] = render.problems(facts)
-            if 'recalls' in asked:
+            if 'recalls' in asked and 'recalls' not in skip:
                 blocks['recalls'] = render.recalls(facts)
             if 'narratives' in asked and has_reports:
                 blocks['narratives'] = self._narratives(
@@ -376,6 +419,20 @@ class Chatbot:
                 result.append({'kind': kind, 'entity': eid,
                                'text': '\n'.join(blocks[kind])})
         return result
+
+    @staticmethod
+    def _fact_sections(facts: dict, asked: set[str], kinds: frozenset) -> list[dict]:
+        """The counts / problems / recalls sections of fetched facts, in SECTION_ORDER (no
+        query): for an entry whose comparison did not happen."""
+        has_reports = bool(facts['counts']['total_reports'])
+        render_fn = {'counts': render.counts, 'problems': render.problems, 'recalls': render.recalls}
+        out = []
+        for kind in SECTION_ORDER:
+            if kind in kinds and kind in asked and (kind != 'problems' or has_reports):
+                lines = render_fn[kind](facts)
+                if lines:
+                    out.append({'kind': kind, 'entity': facts['entity']['id'], 'text': '\n'.join(lines)})
+        return out
 
     def _narratives(self, et: str, eid: str, event_types: tuple[str, ...],
                     budget: ql_backend.Budget, out: dict) -> list[str]:
