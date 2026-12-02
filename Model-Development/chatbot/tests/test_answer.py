@@ -1039,3 +1039,12 @@ def test_narrative_texts_over_the_cap_even_for_n_raise():
     client = DateCostClient(months=0, rows=ROWS)
     with pytest.raises(qlb.QueryBudgetExceeded):
         summary.narratives(test_query_layer.backend(client), 'device', DEV, event_types=('Death',))
+
+
+def test_every_table_the_query_layer_reads_has_a_reader_facing_name():
+    # a table missing here is cited by its raw name ("entity_possible_reports") in answers
+    import pathlib, re as _re
+    from query_layer import queries
+    src = pathlib.Path(queries.__file__).read_text()
+    tables = set(_re.findall(r"tbl\('(\w+)'\)", src))
+    assert tables and tables <= set(templates.SOURCE_NAMES), tables - set(templates.SOURCE_NAMES)

@@ -109,6 +109,7 @@ SOURCE_NAMES = {
     'entity_problems': 'MAUDE problem codes',
     'entity_recalls': 'FDA recalls and enforcement',
     'entity_reports': 'FDA MAUDE reports',
+    'entity_possible_reports': 'FDA MAUDE reports',
     'maude_text': 'MAUDE report text',
     'device_catalog': 'FDA GUDID',
 }
