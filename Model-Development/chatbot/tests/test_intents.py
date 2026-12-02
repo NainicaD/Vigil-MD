@@ -193,3 +193,26 @@ def test_the_fingerprint_covers_the_whole_module():
     import hashlib
     src = pathlib.Path(I.__file__).read_bytes()
     assert I.intents_fingerprint() == hashlib.sha1(src).hexdigest()[:12]
+
+
+
+@pytest.mark.parametrize("q,years", [
+    ("How many recalls in 2020 and 2021", (2020, 2021)), ("recalls in 2019, 2020 or 2021", (2019, 2021)),
+    ("How many Class I recalls in the past year", (2025, 2026)), ("in the last 12 months", (2025, 2026)),
+    ("between 2020 and 2023", (2020, 2023)),
+])
+def test_year_lists_and_the_past_year(q, years):
+    assert I.parse_years(q, TODAY) == years
+
+
+def test_years_with_a_gap_get_no_count_rather_than_a_wrong_range():
+    assert I.detect("How many recalls in 2018 and 2021", TODAY) is None
+    assert I.detect("How many recalls in 2020 and 2021", TODAY).kind == I.RECALL_LIST
+
+
+@pytest.mark.parametrize("q", [
+    "Rank insulin pump makers by safety record, most deaths first", "which implant is the least harmful",
+    "Which pump should I pick, the one with fewest deaths?", "top rated insulin pumps by deaths",
+])
+def test_more_judgement_wording_gets_no_intent(q):
+    assert I.detect(q, TODAY) is None, q

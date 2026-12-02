@@ -57,7 +57,30 @@ def top_device(index) -> tuple[str, str] | None:
     return top[0] if top else None
 
 
+def _cache(index, name: str) -> dict:
+    """A dict kept on the index object (it does not change while the process runs); a fresh one
+    when the object takes no attributes. On the object, not keyed by id(): ids are reused."""
+    try:
+        cache = getattr(index, name, None)
+        if cache is None:
+            cache = {}
+            setattr(index, name, cache)
+        return cache
+    except (AttributeError, TypeError):
+        return {}
+
+
 def peer(index, device_id: str) -> tuple[str, str] | None:
+    """peer_uncached(), kept per device on the index (an index scan)."""
+    cache = _cache(index, "_vigil_peers")
+    if device_id not in cache:
+        if len(cache) > 5000:
+            cache.clear()
+        cache[device_id] = peer_uncached(index, device_id)
+    return cache[device_id]
+
+
+def peer_uncached(index, device_id: str) -> tuple[str, str] | None:
     """(entity_id, title) of a similar device: the one whose product codes overlap most with this
     device's (at least half of the two sets together, Jaccard >= MIN_OVERLAP), then the most
     reports; a real name and a different title. None without one. (The index lists a device's
@@ -142,9 +165,6 @@ def _last_year(today: dt.date) -> int:
     return today.year - 1
 
 
-_STARTERS: dict = {}
-
-
 def starters(index, router=None, entity: tuple[str, str] | None = None, title: str | None = None,
              today: dt.date | None = None) -> list[dict]:
     """Starter questions. With an entity (a device page): questions about it. Without: one per
@@ -152,12 +172,12 @@ def starters(index, router=None, entity: tuple[str, str] | None = None, title: s
     kept per index, router and day (they name last year, and building them costs index scans)."""
     today = today or dt.date.today()
     if not entity:
-        key = (id(index), id(router), today)
-        if key not in _STARTERS:
-            if len(_STARTERS) > 8:
-                _STARTERS.clear()
-            _STARTERS[key] = _build_starters(index, router, today)
-        return [dict(s) for s in _STARTERS[key]]
+        cache = _cache(index, "_vigil_starters")
+        key = (id(router), today)
+        if key not in cache:
+            cache.clear()                       # one router, one day at a time
+            cache[key] = _build_starters(index, router, today)
+        return [dict(s) for s in cache[key]]
     return _build_starters(index, router, today, entity, title)
 
 

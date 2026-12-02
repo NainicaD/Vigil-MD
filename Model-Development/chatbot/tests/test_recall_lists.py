@@ -119,10 +119,12 @@ def test_on_a_device_page_a_recall_count_is_for_that_device(con):
     assert company["recall_list"]["finder"] == {"class": "I", "year_from": 2020, "manufacturer": "medtronic minimed"}
 
 
-def test_a_follow_up_without_a_name_counts_the_previous_answers_entry(con):
+def test_a_follow_up_counts_the_previous_entry_only_when_it_refers_back(con):
     from tests.test_rankings import IndexWith
     bot = pipeline.Chatbot(ta.FakeRouter(['recalls']), IndexWith(con), ta.test_query_layer.backend(ta.FakeClient(rows={})))
     ctx = {"previous_question": "Has SleepBox been recalled?", "previous_status": "answered",
            "entity": ("device", "dev:cpap")}
-    out = bot.answer("How many Class I recalls since 2020?", context=ctx)
-    assert out["recall_list"]["total"] == 2 and out["context_used"] == pipeline.CONTEXT_ENTITY
+    plain = bot.answer("How many Class I recalls since 2020?", context=ctx)
+    assert plain["recall_list"]["total"] == 4 and plain["context_used"] is None       # FDA-wide
+    back = bot.answer("How many of its recalls since 2020 were Class I?", context=ctx)
+    assert back["recall_list"]["total"] == 2 and back["context_used"] == pipeline.CONTEXT_ENTITY

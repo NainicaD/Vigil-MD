@@ -99,7 +99,10 @@ in the section as data (`table`) for the website. A comparison without a fact wo
 on the summary (`compare_summary` in rule_hits), so an entry the search cannot settle gets "which
 one?". Known limit: the device search, not the comparison, decides the entries: "AirSense 10" is
 ambiguous between third-party filters, and "Omnipod 5 vs t:slim X2" resolves to product code QFG.
-`ranking` in the answer holds the rows (kind, id, title, value) for links on the website.
+A question about one device's own extremes ("the most recent recall for the MiniMed 670G", "the
+highest number of deaths for the HeartMate 3 in a single year") is no ranking, and a ranking whose
+words name no device type or company is answered as before (the device search). `ranking` in the
+answer holds the rows (kind, id, title, value) for links on the website.
 `recall_list` ("How many Class I recalls were there in 2024?", "How many recalls has Hologic had
 since 2017?") is answered from the index too ([`answer/recall_lists.py`](answer/recall_lists.py),
 status `recall_list`): the count with the recall finder's own filters (so it equals the finder's),
@@ -107,7 +110,11 @@ the companies with the most, the categories, the classes when none was asked, an
 three; the scope as for rankings, and words that name neither a device type nor a company are
 looked up with the device search (one device found: the recalls linked to its page). Before,
 the first question got "which device?" and the second the recalls of every year. Words that
-name nothing are answered as before. `recall_list` in the answer holds the finder's filters or
+name nothing are answered as before. A count that names no entry is FDA-wide; on a device page it
+counts that page's entry, and after an answer it counts the previous entry only when it refers
+back ("How many of its recalls were Class I?"). Years: "in 2020 and 2021" is 2020-2021, a list
+with a gap ("2018 and 2021") gets no count rather than a wrong range, "the past year" is last
+year and this year (counts are by year, the heading says so). `recall_list` in the answer holds the finder's filters or
 the one device, for the website's link.
 
 ### Suggested questions

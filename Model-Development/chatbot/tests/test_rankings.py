@@ -266,3 +266,26 @@ def test_all_time_rankings_use_the_device_pages_totals(con):
                 "('device|dev:old', 'device', 'dev:old', 'OldPump', 'Co', '', '', 30, 8, 0, 'LZG', 'co', '{}')")
     assert "OldPump" in titles(ask(con, "Which insulin pumps had the most death reports?"))
     assert "OldPump" not in titles(ask(con, "Which insulin pumps had the most death reports in 2025?"))
+
+
+
+@pytest.mark.parametrize("q", [
+    "What is the most recent recall for the Medtronic MiniMed 670G?",
+    "What was the highest number of deaths reported for the HeartMate 3 in a single year?",
+])
+def test_one_devices_extremes_are_not_rankings(q):
+    # Hitika's review of #78: these got "I could not tell which device type or company ..."
+    assert intents.detect(q, TODAY) is None
+
+
+def test_a_ranking_whose_scope_names_nothing_is_answered_as_before(con):
+    from tests.test_answer import FakeRouter, test_query_layer, FakeClient, FakeIndex
+    import types as _t
+    class Idx(IndexWith):
+        def resolve(self, question):
+            self.calls += 1
+            return _t.SimpleNamespace(status="none", phrase="wheelchair", matches=[])
+    index = Idx(con)
+    bot = pipeline.Chatbot(FakeRouter(['counts']), index, test_query_layer.backend(FakeClient(rows={})))
+    out = bot.answer("which wheelchair brands have the most deaths")
+    assert out["status"] != "ranking_scope" and out["intent_used"] is False and index.calls >= 1   # the device search ran

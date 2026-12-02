@@ -84,8 +84,9 @@ _DIFFERENCE_TERMS = {
 # Words that make a question a safety judgement, never a ranking or a list ("which pump is the
 # safest", "most dangerous implant"). The router refuses these; this is a second guard.
 _JUDGEMENT = re.compile(
-    r"\b(?:safe(?:st|r)?|unsafe|danger(?:ous)?|risk(?:y|iest)?|reliab(?:le|ility)|trust(?:worthy)?|"
-    r"best|worst|better|worse|recommend\w*|should|good|bad|avoid)\b")
+    r"\b(?:safe(?:st|r|ty)?|unsafe|danger(?:ous)?|risk(?:y|iest)?|reliab(?:le|ility)|trust(?:worthy)?|"
+    r"harm(?:ful|less)?|best|worst|better|worse|recommend\w*|should|good|bad|avoid|pick|choose|"
+    r"choice|prefer\w*|rat(?:ed|ing|ings)|quality)\b")
 _SUPERLATIVE = re.compile(
     r"\b(?:most|highest(?:\s+number\s+of)?|largest\s+number\s+of|greatest\s+number\s+of|"
     r"top(?:\s+(?P<n>\d{1,2}|three|five|ten))?|rank(?:ed|ing|s)?|leading)\b")
@@ -123,7 +124,10 @@ _CATEGORIES: tuple[tuple[str, str], ...] = (
 # ranking across entries.
 _NOT_RANKING = re.compile(
     r"\b(?:problems?|issues?|go(?:es)?\s+wrong|fail(?:s|ed|ing|ures?)?|reasons?|causes?|why|often|"
-    r"common(?:ly)?|frequent(?:ly)?|happen\w*|describe\w*|summar\w*|kinds?\s+of\s+(?:problems|failures))\b")
+    r"common(?:ly)?|frequent(?:ly)?|happen\w*|describe\w*|summar\w*|kinds?\s+of\s+(?:problems|failures)|"
+    # one device's own extremes ("the most recent recall for X", "the highest number of deaths for
+    # X in a single year") are questions about that device, not rankings across devices
+    r"recent|latest|newest|single\s+year|per\s+year|in\s+a\s+year|each\s+year)\b")
 _RECALL_WORD = re.compile(r"\brecall(?:s|ed)?\b")
 _COUNT_ASK = re.compile(r"\b(?:how\s+many|number\s+of|count\s+of|list|show|which|what)\b")
 
@@ -175,14 +179,40 @@ def _norm(question: str) -> str:
     return re.sub(r"\s+", " ", q).strip()
 
 
+_YEAR_LIST = re.compile(rf"\b{_YEAR}(?:\s*(?:,|and|or|&)\s*{_YEAR})+(?:\s*(?:,|and|or|&)\s*{_YEAR})*\b")
+
+
+def years_listed(q: str) -> list[int]:
+    """The years of a list ("2020 and 2021", "2019, 2020 or 2021"), sorted; [] without one. "between
+    2020 and 2023" is a range, not a list. Pure."""
+    m = _YEAR_LIST.search(q)
+    if not m or re.search(rf"\bbetween\s+{_YEAR}\s+and\s+{_YEAR}", q):
+        return []
+    return sorted({int(y) for y in re.findall(_YEAR, m.group(0))})
+
+
+def _years_ok(q: str) -> bool:
+    """False for a list of years with a gap ("2018 and 2021"): a year range would count the years
+    between, so the question gets no ranking or count (answered as before)."""
+    ys = years_listed(q)
+    return not ys or ys == list(range(ys[0], ys[-1] + 1))
+
+
 def parse_years(q: str, today: dt.date) -> tuple[int | None, int | None]:
-    """The year range a question names: "in 2025", "since 2020", "before 2019", "from 2020 to
-    2023", "between 2020 and 2023", "this year", "last year", "the last 3 years". (None, None)
-    without one. A year outside FIRST_YEAR..today's year is ignored. Pure."""
+    """The year range a question names: "in 2025", "in 2020 and 2021", "since 2020", "before 2019",
+    "from 2020 to 2023", "between 2020 and 2023", "this year", "last year", "the past year" (last
+    year and this year: counts are by year), "the last 3 years". (None, None) without one. A year
+    outside FIRST_YEAR..today's year is ignored. Pure."""
     now = today.year
 
     def ok(y: int) -> bool:
         return FIRST_YEAR <= y <= now
+    listed = years_listed(q)
+    if len(listed) >= 2:                        # "in 2020 and 2021": consecutive years as one range
+        return (listed[0], listed[-1]) if all(ok(y) for y in listed) else (None, None)
+    m = re.search(r"\b(?:in\s+)?the\s+(?:past|last)\s+(?:year|12\s+months|twelve\s+months)\b", q)
+    if m:                                       # year granularity: last year and this year
+        return (now - 1, now)
     m = re.search(rf"\b(?:from|between)\s+{_YEAR}\s*(?:to|and|-|–|through|until)\s*{_YEAR}\b", q)
     if m:
         a, b = sorted((int(m.group(1)), int(m.group(2))))
@@ -304,6 +334,8 @@ def detect(question: str, today: dt.date | None = None) -> Intent | None:
         return None
     if _COMPARE.search(q):
         return Intent(COMPARE, metric=_first(_METRICS, q), rule="compare")
+    if not _years_ok(q):
+        return None
     return _ranking(q, today) or _recall_list(q, today)
 
 

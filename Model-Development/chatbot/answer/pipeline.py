@@ -63,6 +63,9 @@ def asked_event_types(question: str) -> tuple[str, ...]:
     """Returns the event types the question names, in the fixed order; all three if none."""
     return named_event_types(question) or tuple(et for et, _ in EVENT_PATTERNS)
 MAX_ENTITIES = 3  # Devices compared in one answer ("X vs Y vs Z").
+# A recall count that names no entry refers to the previous answer's entry only with one of
+# these words ("How many of its recalls were Class I?"); without them it is FDA-wide.
+REFERS_BACK = re.compile(r"\b(?:its|it|this|that|these|those|them|they|their|same)\b", re.I)
 # A comparison that names no fact ("X vs Y") is answered with the summary sections' facts.
 # Recorded in rule_hits.
 COMPARE_SUMMARY = 'compare_summary'
@@ -265,28 +268,33 @@ class Chatbot:
         if route['reply_kind'] in ('help', 'scope'):
             return done(route['reply_kind'])
         # "Which insulin pumps had the most deaths in 2025?": a top list from the search index (no
-        # BigQuery). Only for a question with no refusal and no guardrail rule hit at all.
+        # BigQuery). Only for a question with no refusal and no guardrail rule hit at all. When its
+        # words name no device type or company (ranking_scope), the question is answered as
+        # before: "the most recent recall for the MiniMed 670G" is about one device.
         con = getattr(self.index, 'con', None)
         if (intent and intent.kind == intents.RANKING and con is not None
                 and route['reply_kind'] is None and not route.get('out_of_scope')
                 and not route.get('rule_hits')):
             res = rankings.answer(intent, con)
-            sections.extend(res['sections'])
-            out['ranking'] = res['ranking']
-            out['intent_used'] = True
-            return done(res['status'])
+            if res['status'] != 'ranking_scope':
+                sections.extend(res['sections'])
+                out['ranking'] = res['ranking']
+                out['intent_used'] = True
+                return done(res['status'])
         # "How many Class I recalls were there in 2024?": a count with the recall finder's filters.
         # None when its words name no device type, company or single device: answered as before.
         if (intent and intent.kind == intents.RECALL_LIST and con is not None
                 and route['reply_kind'] is None and not route.get('out_of_scope')
                 and not route.get('rule_hits')):
-            # a device page's entry, or the previous answer's, when the question names none
-            res = recall_lists.answer(intent, con, self.index, entry=entity or carry)
+            # a device page's entry when the question names none; the previous answer's entry only
+            # when the question refers back to it ("its recalls"): otherwise a count is FDA-wide
+            back = carry if carry and REFERS_BACK.search(question) else None
+            res = recall_lists.answer(intent, con, self.index, entry=entity or back)
             if res is not None:
                 sections.extend(res['sections'])
                 out['recall_list'] = res['recall_list']
                 out['intent_used'] = True
-                if not entity and carry and not intent.scope:
+                if not entity and back and not intent.scope:
                     out['context_used'] = CONTEXT_ENTITY     # rule 4: the previous answer's entry
                 return done(res['status'])
         # No label passed its threshold ("How many deaths has the HeartMate 3 had?" scored
