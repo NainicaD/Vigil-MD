@@ -10,6 +10,8 @@ Rules (README, "Handoff: building the answer"):
     matching model), say how many, also per event type, and that a match can
     be wrong. The text says "matched by device details", not "model": what
     matters to the reader is that these reports carry no UDI.
+  - A possible match (a report whose details match the device and another
+    one) is never in a total: it gets its own line, "Possible matches".
   - (b)(4) and (b)(6) in report text mark text the FDA withheld.
 
 The medical refusal, scope and help replies are in query_router/guardrails.py.
@@ -87,6 +89,14 @@ UDI_NOTE = ('Reports without a UDI are not linked to a device, so the real '
             'number can be higher.')
 # Per event type, when some of that type's reports were matched by device details.
 COUNTS_MATCHED = '{n} matched'
+# Possible matches (device only): a report whose details match this device and another one.
+# Never in a total; {reports} is e.g. "1 report" or "12 reports", {their} "its" or "their",
+# {they} "it is" or "they are", {others} the other devices by name ("PENTAX (HOYA CORPORATION)
+# or 2 other devices") or POSSIBLE_ANOTHER when their names are not known.
+POSSIBLE_MATCHES = ('**Possible matches:** {reports} may also be about this '
+                    'device: {their} details match this device and {others}, '
+                    'so {they} not counted here.')
+POSSIBLE_ANOTHER = 'another one'
 # When a device's total includes reports matched by device details.
 MODEL_LINK_NOTE = ('Reports without a UDI were matched to devices by their '
                    'details (manufacturer, model and catalog number, product '
@@ -99,6 +109,7 @@ SOURCE_NAMES = {
     'entity_problems': 'MAUDE problem codes',
     'entity_recalls': 'FDA recalls and enforcement',
     'entity_reports': 'FDA MAUDE reports',
+    'entity_possible_reports': 'FDA MAUDE reports',
     'maude_text': 'MAUDE report text',
     'device_catalog': 'FDA GUDID',
 }

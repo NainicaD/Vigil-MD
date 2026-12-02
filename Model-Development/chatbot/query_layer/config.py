@@ -23,6 +23,7 @@ MAX_GB_PER_QUESTION = float(os.environ.get("VIGIL_MAX_GB_PER_QUESTION", "0.5"))
 
 TOP_PROBLEMS = 10              # per problem type (device, patient); the tables keep 25
 MAX_RECALLS = 50               # newest first; the total count is always returned
+POSSIBLE_OTHERS = 3            # other devices named for a device's possible matches
 
 NARRATIVES_PER_QUESTION = 5    # PLACEHOLDER
 NARRATIVE_MAX_CHARS = 600      # PLACEHOLDER; cut at a word boundary, marked with "…"

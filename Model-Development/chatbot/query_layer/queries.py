@@ -12,6 +12,7 @@ The summary tables (built daily by Data-Pipeline/scripts/warehouse/build_summari
   entity_recalls   entity × recall, with class, reason, root cause, action
   entity_catalog   entity: title, company, product codes, top brand names, totals
   entity_reports   entity × report (for narratives)
+  entity_possible_reports  device × report for possible matches, with the other devices
   device_catalog   device: name, company, product codes, model numbers, UDIs
 Device reports are exact UDI links (MAUDE udi_di = one of the device's GUDID DIs).
 """
@@ -74,6 +75,21 @@ FROM {tbl('entity_counts')}
 WHERE {ENTITY_FILTER}
 ORDER BY year, event_type"""
     return Query("counts", sql, entity_params(entity_type, entity_id), ("entity_counts",))
+
+
+def possible_devices(tbl: Table, entity_type: str, entity_id: str,
+                     limit: int = config.POSSIBLE_OTHERS) -> Query:
+    """For a device's possible matches: the other devices those reports also match, most shared
+    reports first, with how many other devices there are in all (total_devices on every row)."""
+    sql = f"""\
+SELECT other AS device_id, COUNT(*) AS reports, COUNT(*) OVER () AS total_devices
+FROM {tbl('entity_possible_reports')}, UNNEST(other_device_ids) AS other
+WHERE {ENTITY_FILTER}
+GROUP BY other
+ORDER BY reports DESC, device_id
+LIMIT @limit"""
+    return Query("possible_devices", sql, {**entity_params(entity_type, entity_id),
+                                           "limit": ("INT64", int(limit))}, ("entity_possible_reports",))
 
 
 def problems(tbl: Table, entity_type: str, entity_id: str, top_n: int = config.TOP_PROBLEMS) -> Query:

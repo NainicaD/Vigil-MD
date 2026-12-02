@@ -447,19 +447,22 @@ def test_summaries_run_after_every_chain_even_if_one_failed(dagbag, dag_id):
 
 def test_summary_args(load, full):
     from vigil_checks import summary_args
-    assert summary_args("p") == ["scripts/warehouse/build_summaries.py", "--project", "p", "--if-changed"]
+    assert summary_args("p") == ["scripts/warehouse/build_summaries.py", "--project", "p", "--if-changed",
+                                 "--model-links"]
     assert "--if-changed" not in summary_args("p", if_changed=False)
     r = run_print_only(summary_args("vigil-md-1792696816"))
-    assert r.returncode == 0 and r.stdout.count("CREATE OR REPLACE TABLE") == 6, r.stderr[-300:]
-    assert "link_maude_gudid_model" not in r.stdout
+    assert r.returncode == 0 and r.stdout.count("CREATE OR REPLACE TABLE") == 7, r.stderr[-300:]
+    assert "vigil_md_prod.link_maude_gudid_model" in r.stdout
 
 
 def test_model_links_in_summaries_only_for_switched_on_datasets(load, full):
-    # Prod stays UDI-only until the chatbot that labels model links is deployed (vigil_checks).
+    # A dataset gets model links only once the chatbot that labels them is deployed for it
+    # (vigil_checks): prod since 2026-12-02, dev from the start; any other dataset stays UDI-only.
     from vigil_checks import MODEL_LINK_SUMMARY_DATASETS, summary_args
-    assert "vigil_md_prod" not in MODEL_LINK_SUMMARY_DATASETS
-    assert "--model-links" not in summary_args("p")                          # daily / full load
-    assert "--model-links" not in summary_args("p", dataset="vigil_md_prod")  # matching on prod
+    assert MODEL_LINK_SUMMARY_DATASETS == {"vigil_md_dev", "vigil_md_prod"}
+    assert summary_args("p")[-1] == "--model-links"                            # daily / full load
+    assert summary_args("p", dataset="vigil_md_prod")[-1] == "--model-links"   # matching on prod
+    assert "--model-links" not in summary_args("p", dataset="vigil_md_dev_small")
     assert summary_args("p", dataset="vigil_md_dev")[-1] == "--model-links"
     r = run_print_only(summary_args("vigil-md-1792696816", dataset="vigil_md_dev"))
     assert r.returncode == 0 and "vigil_md_dev.link_maude_gudid_model" in r.stdout, r.stderr[-300:]
