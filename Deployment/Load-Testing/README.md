@@ -289,12 +289,12 @@ across instances, per minute). Locust gave no high-CPU warning in any run.
 **BigQuery for the day:** 3.16 GB up to the end of run B (limit 20 GB); runs A, C and D read
 none.
 
-## Open points
+## Changes after the test day
 
-The results above are from the test day (code of 29 Nov). Since then (2026-11-30):
+The results above are from the test day (code of 29 Nov). Changed since (2026-11-30):
 
-1. **Run D's CSV:** done. `ColdStart` waits 5 s before it stops Locust, so the CSV is written.
-2. **The file check:** done. A recall Excel file must hold exactly as many recall rows as
+1. **Run D's CSV:** `ColdStart` waits 5 s before it stops Locust, so the CSV is written.
+2. **The file check:** a recall Excel file must hold exactly as many recall rows as
    `/api/recalls` reports for the same filters (its last sheet, read with the standard library);
    one count request per filter set, made after the file so a cold start still falls on the file.
    File sizes are no measure (they compress well when recalls share their texts). PDFs keep the
@@ -305,5 +305,5 @@ The results above are from the test day (code of 29 Nov). Since then (2026-11-30
    fix 3 failures (500s and dropped connections), after it 0 of 1,237 requests; a 24-thread script
    (1,200 requests) gave 8 errors and one class III Excel file with about half its rows before,
    none after. A unit test reproduces the bug with 16 threads (`tests/test_export.py`).
-   Not yet repeated on Cloud Run.
-4. Repeat runs B and D on the live router B, and run A or C after the fix is deployed.
+
+Repeat runs on Cloud Run are listed in [`ISSUES.md`](../../ISSUES.md).
