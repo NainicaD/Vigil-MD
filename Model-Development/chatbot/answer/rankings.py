@@ -168,7 +168,12 @@ def rank_reports(con: sqlite3.Connection, intent: intents.Intent, scope: Scope) 
     if target == "product_code" and scope.company_words:
         return Result(problem="RANKING_UNSUPPORTED")
     years = bool(intent.year_from or intent.year_to)
-    if not _has_table(con, "entity_years"):
+    has_years = _has_table(con, "entity_years")
+    # All-time reports, deaths and injuries come from the entities totals: exactly the device
+    # pages' numbers (entity_years has no row for a report without a date). Years, malfunctions
+    # and companies within a device type need entity_years.
+    use_totals = not years and m != "malfunctions" and not (target == "manufacturer" and scope.codes)
+    if use_totals or not has_years:
         if years or m == "malfunctions":
             return Result(problem="NEEDS_NEWER_INDEX")
         if target == "manufacturer" and scope.codes:

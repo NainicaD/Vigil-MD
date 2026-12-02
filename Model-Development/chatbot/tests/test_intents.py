@@ -181,3 +181,10 @@ def test_e2e_questions_keep_their_answers():
 
 def test_fingerprint_is_stable_and_short():
     assert I.intents_fingerprint() == I.intents_fingerprint() and len(I.intents_fingerprint()) == 12
+
+
+
+def test_the_fingerprint_covers_the_whole_module():
+    import hashlib
+    src = pathlib.Path(I.__file__).read_bytes()
+    assert I.intents_fingerprint() == hashlib.sha1(src).hexdigest()[:12]

@@ -83,8 +83,10 @@ def _find(seq: list[str], sub: tuple[str, ...]) -> int:
 
 
 def match(phrase: str | None) -> DeviceType | None:
-    """The product codes a phrase names, or None. Pure but for the two files."""
-    ws = [w for w in words(phrase or "") if w not in _IGNORE]
+    """The product codes a phrase names, or None. `rest` keeps the other words as written ("philips",
+    not the singular "philip": a company name). Pure but for the two files."""
+    raw = [w for w in re.findall(r"[a-z0-9]+", (phrase or "").lower()) if _singular(w) not in _IGNORE]
+    ws = [_singular(w) for w in raw]
     if not ws:
         return None
     names = product_codes()
@@ -93,13 +95,13 @@ def match(phrase: str | None) -> DeviceType | None:
     if m and m.group(1).upper() in names:
         rest = re.sub(r"\bproduct\s+codes?\s+[a-z0-9]{3}\b", " ", (phrase or "").lower())
         return DeviceType((m.group(1).upper(),), "code", m.group(1).upper(),
-                          " ".join(w for w in words(rest) if w not in _IGNORE))
+                          " ".join(w for w in re.findall(r"[a-z0-9]+", rest) if _singular(w) not in _IGNORE))
     # 2. an alias inside the phrase (longest first). Before a lone code: "cgm" and "icd" are
     # also FDA product codes (CGM: an immunology test method, ICD: a stain).
     for alias, codes in aliases():
         i = _find(ws, alias)
         if i >= 0:
-            return DeviceType(codes, "alias", " ".join(alias), " ".join(ws[:i] + ws[i + len(alias):]))
+            return DeviceType(codes, "alias", " ".join(alias), " ".join(raw[:i] + raw[i + len(alias):]))
     # 1b. a product code alone: "LZG"
     if len(ws) == 1 and ws[0].upper() in names and len(ws[0]) == 3:
         return DeviceType((ws[0].upper(),), "code", ws[0].upper())

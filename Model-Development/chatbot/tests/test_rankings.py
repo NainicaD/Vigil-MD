@@ -250,3 +250,19 @@ def test_rows_carry_what_the_website_shows_and_links_by(con):
 ])
 def test_recall_rankings_name_the_recall_finders_filters(con, q, finder):
     assert ask(con, q)["ranking"]["finder"] == finder
+
+
+
+def test_a_company_name_ending_in_s_is_found(con):
+    # "philips" is an alias of respironics (aliases.json); made singular it would be "philip"
+    out = ask(con, "Which Philips CPAP devices had the most death reports?")
+    assert out["status"] == "ranking" and titles(out) == ["SleepBox"]
+
+
+def test_all_time_rankings_use_the_device_pages_totals(con):
+    # a device with reports but no dated rows: counted all-time (as on its page), not in a year
+    con.execute("INSERT INTO entities (id, kind, entity_id, title, subtitle, title_words, other_words, reports, "
+                "deaths, injuries, product_codes, company_norm, data) VALUES "
+                "('device|dev:old', 'device', 'dev:old', 'OldPump', 'Co', '', '', 30, 8, 0, 'LZG', 'co', '{}')")
+    assert "OldPump" in titles(ask(con, "Which insulin pumps had the most death reports?"))
+    assert "OldPump" not in titles(ask(con, "Which insulin pumps had the most death reports in 2025?"))

@@ -142,11 +142,27 @@ def _last_year(today: dt.date) -> int:
     return today.year - 1
 
 
+_STARTERS: dict = {}
+
+
 def starters(index, router=None, entity: tuple[str, str] | None = None, title: str | None = None,
              today: dt.date | None = None) -> list[dict]:
     """Starter questions. With an entity (a device page): questions about it. Without: one per
-    kind the assistant answers (device facts, ranking, recall ranking, comparison, glossary)."""
+    kind the assistant answers (device facts, ranking, recall ranking, comparison, glossary),
+    kept per index, router and day (they name last year, and building them costs index scans)."""
     today = today or dt.date.today()
+    if not entity:
+        key = (id(index), id(router), today)
+        if key not in _STARTERS:
+            if len(_STARTERS) > 8:
+                _STARTERS.clear()
+            _STARTERS[key] = _build_starters(index, router, today)
+        return [dict(s) for s in _STARTERS[key]]
+    return _build_starters(index, router, today, entity, title)
+
+
+def _build_starters(index, router, today: dt.date, entity: tuple[str, str] | None = None,
+                    title: str | None = None) -> list[dict]:
     items: list[dict] = []
     if entity:
         name = title or entity[1]
@@ -169,10 +185,18 @@ def starters(index, router=None, entity: tuple[str, str] | None = None, title: s
     return _checked(items, router, today, limit=5)
 
 
-def _ranking_follow_ups(out: dict, today: dt.date) -> list[dict]:
+def _has_entry(index, kind: str, entity_id: str | None) -> bool:
+    """Whether the index holds the entry (a recall firm need not be a MAUDE company)."""
+    con = _con(index)
+    if con is None or not entity_id:
+        return False
+    return con.execute("SELECT 1 FROM entities WHERE id = ?", (f"{kind}|{entity_id}",)).fetchone() is not None
+
+
+def _ranking_follow_ups(out: dict, today: dt.date, index=None) -> list[dict]:
     r = out.get("ranking") or {}
     rows = [row for row in r.get("rows") or [] if row.get("kind") in ("device", "manufacturer", "product_code")
-            and _ok_name(row.get("title"))]
+            and _ok_name(row.get("title")) and _has_entry(index, row["kind"], row.get("entity_id"))]
     items = []
     if rows:
         first = rows[0]
@@ -264,7 +288,7 @@ def follow_ups(out: dict, index, router=None, today: dt.date | None = None) -> l
         items.append(_s(templates.SUGGEST["recalls"].format(name=found[0].get("title") or found[0]["id"]),
                         (found[0]["type"], found[0]["id"])))
     elif status == "ranking":
-        items = _ranking_follow_ups(out, today)
+        items = _ranking_follow_ups(out, today, index)
     elif status == "glossary":
         items = _glossary_follow_ups(out, today)
     elif status == "recall_list":

@@ -138,7 +138,6 @@ BUDGET = ('That question needs more data than I can read for one question. '
 SERVICE_DOWN = ("I can't reach the FDA data right now. Please try again in a "
                 'few minutes.')
 
-# Words no template may contain: they would judge a device or advise the user.
 # Report texts and recall reasons are quoted from the FDA and may contain them.
 # Glossary answers (answer/intents.py GLOSSARY_TERMS keys). Definitions follow FDA's: recall
 # classes 21 CFR 7.3, MAUDE event types 21 CFR 803.3. No counts here: numbers would go stale.
@@ -358,6 +357,7 @@ SUGGEST_TERMS = {
     'matched': 'What does "matched by device details" mean?', 'possible_match': 'What is a possible match?',
 }
 
+# Words no template may contain: they would judge a device or advise the user.
 BANNED_WORDS = frozenset((
     'safe', 'safer', 'safest', 'unsafe', 'dangerous', 'danger', 'risky',
     'reliable', 'unreliable', 'better', 'worse', 'best', 'worst', 'recommend',

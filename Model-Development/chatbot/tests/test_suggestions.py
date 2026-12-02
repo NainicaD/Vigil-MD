@@ -175,3 +175,23 @@ def test_a_glossary_suggestion_follows_the_pipelines_rule():
     assert SG._router_ok(flagged, "What is MAUDE?", intents.GLOSSARY) is True     # classifier alone
     assert SG._router_ok(ruled, "What is MAUDE?", intents.GLOSSARY) is False      # a rule hit
     assert SG._router_ok(flagged, "How many reports does X have?") is False
+
+
+
+def test_a_recall_firm_without_a_company_page_is_not_suggested(con):
+    # recall rankings list recall firms; "tandem diabetes care" has no manufacturer entry here
+    out = tr.ask(con, "Rank insulin pump makers by number of recalls.")
+    assert [r["entity_id"] for r in out["ranking"]["rows"]] == ["medtronic minimed", "tandem diabetes care"]
+    got = SG.follow_ups(out, Index(con), Router(), TODAY)
+    assert all((s["entity"] or {}).get("entity_id") != "tandem diabetes care" for s in got)
+    assert got[0]["entity"] == {"entity_type": "manufacturer", "entity_id": "medtronic minimed"}
+
+
+def test_starters_are_built_once_per_index_and_day(con):
+    index, router = Index(con), Router()
+    SG.starters(index, router, today=TODAY)
+    n = len(router.seen)
+    SG.starters(index, router, today=TODAY)
+    assert len(router.seen) == n                                      # kept, not rebuilt
+    SG.starters(index, router, today=dt.date(2027, 1, 2))
+    assert len(router.seen) > n                                       # a new day: rebuilt (names 2026)

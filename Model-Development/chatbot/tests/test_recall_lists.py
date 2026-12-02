@@ -105,3 +105,24 @@ def test_after_a_recall_count_the_companies_with_the_most_and_the_class():
     got = SG.follow_ups(out, None, None, TODAY)
     assert [s["text"] for s in got] == ["Which companies had the most Class I recalls in 2024?", "What is a Class I recall?"]
     assert intents.detect(got[0]["text"], TODAY).kind == intents.RANKING
+
+
+
+def test_on_a_device_page_a_recall_count_is_for_that_device(con):
+    from tests.test_rankings import IndexWith
+    bot = pipeline.Chatbot(ta.FakeRouter(['recalls']), IndexWith(con), ta.test_query_layer.backend(ta.FakeClient(rows={})))
+    out = bot.answer("How many Class I recalls since 2020?", entity=("device", "dev:cpap"))
+    assert out["status"] == "recall_list" and out["recall_list"]["total"] == 2      # not all 4 Class I
+    assert out["recall_list"]["device"]["title"] == "SleepBox"
+    company = bot.answer("How many Class I recalls since 2020?", entity=("manufacturer", "medtronic minimed"))
+    assert company["recall_list"]["total"] == 1
+    assert company["recall_list"]["finder"] == {"class": "I", "year_from": 2020, "manufacturer": "medtronic minimed"}
+
+
+def test_a_follow_up_without_a_name_counts_the_previous_answers_entry(con):
+    from tests.test_rankings import IndexWith
+    bot = pipeline.Chatbot(ta.FakeRouter(['recalls']), IndexWith(con), ta.test_query_layer.backend(ta.FakeClient(rows={})))
+    ctx = {"previous_question": "Has SleepBox been recalled?", "previous_status": "answered",
+           "entity": ("device", "dev:cpap")}
+    out = bot.answer("How many Class I recalls since 2020?", context=ctx)
+    assert out["recall_list"]["total"] == 2 and out["context_used"] == pipeline.CONTEXT_ENTITY

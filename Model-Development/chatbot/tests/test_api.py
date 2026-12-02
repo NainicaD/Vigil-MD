@@ -443,3 +443,14 @@ def test_answers_carry_follow_up_suggestions():
     body = c.post("/api/answer", json={"question": "How many deaths for the DreamStation?"}).json()
     assert isinstance(body["suggestions"], list) and body["suggestions"]
     assert all(s["entity"] in (None,) or set(s["entity"]) == {"entity_type", "entity_id"} for s in body["suggestions"])
+
+
+def test_the_starters_cache_never_loses_the_answer_it_just_built(monkeypatch):
+    # the review's case: storing, then clearing at the limit, then reading the key raised KeyError
+    monkeypatch.setattr(api, "STARTERS_CACHE_MAX", 2)
+    bot, _, _ = test_answer.make_bot(["counts"])
+    bot.index = SuggestIndex(search.Resolution("resolved", [test_answer.hit()], "dreamstation"))
+    c = TestClient(api.create_app(bot=bot, dataset="vigil_md_test"))
+    for _ in range(3):
+        assert c.get("/api/suggestions").status_code == 200
+        assert c.get("/api/suggestions", params={"entity_type": "device", "entity_id": test_answer.DEV}).status_code == 200

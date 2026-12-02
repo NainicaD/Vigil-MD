@@ -280,11 +280,14 @@ class Chatbot:
         if (intent and intent.kind == intents.RECALL_LIST and con is not None
                 and route['reply_kind'] is None and not route.get('out_of_scope')
                 and not route.get('rule_hits')):
-            res = recall_lists.answer(intent, con, self.index)
+            # a device page's entry, or the previous answer's, when the question names none
+            res = recall_lists.answer(intent, con, self.index, entry=entity or carry)
             if res is not None:
                 sections.extend(res['sections'])
                 out['recall_list'] = res['recall_list']
                 out['intent_used'] = True
+                if not entity and carry and not intent.scope:
+                    out['context_used'] = CONTEXT_ENTITY     # rule 4: the previous answer's entry
                 return done(res['status'])
         # No label passed its threshold ("How many deaths has the HeartMate 3 had?" scored
         # 0.768 for counts against 0.77). Refusals and fixed replies are settled above, so the

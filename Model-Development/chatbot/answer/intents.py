@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import pathlib
 import re
 from dataclasses import dataclass, field
 
@@ -38,7 +39,7 @@ FIRST_YEAR = 1990            # earliest year a question can name (MAUDE starts i
 
 # ── glossary ──────────────────────────────────────────────────────────────────
 
-# Term key -> pattern for the term itself. The texts are in answer/glossary.py.
+# Term key -> pattern for the term itself. The texts are in answer/templates.py GLOSSARY.
 GLOSSARY_TERMS: dict[str, str] = {
     "class_1": r"class\s+(?:i|1|one)(?:\s+recall)?",
     "class_2": r"class\s+(?:ii|2|two)(?:\s+recall)?",
@@ -307,10 +308,7 @@ def detect(question: str, today: dt.date | None = None) -> Intent | None:
 
 
 def intents_fingerprint() -> str:
-    """12 hex of a hash over every pattern and setting above: recorded in each answer."""
-    parts = [repr(sorted(GLOSSARY_TERMS.items())), _ASK, _ARTICLE, _TAIL, _DIFFERENCE,
-             repr(sorted((tuple(sorted(k)), v) for k, v in _DIFFERENCE_TERMS.items())),
-             _JUDGEMENT.pattern, _NOT_RANKING.pattern, _SUPERLATIVE.pattern, repr(_METRICS), repr(_TARGETS), _CLASS.pattern,
-             repr(_CATEGORIES), _RECALL_WORD.pattern, _COUNT_ASK.pattern, _COMPARE.pattern,
-             repr(sorted(_FILLER)), repr((DEFAULT_TOP, MAX_TOP, FIRST_YEAR))]
-    return hashlib.sha1("\n".join(parts).encode()).hexdigest()[:12]
+    """12 hex of a hash over this module's source: every pattern, table and rule above (also the
+    year parsing and the scope words), so any change to what is detected changes it. Recorded in
+    each answer."""
+    return hashlib.sha1(pathlib.Path(__file__).read_bytes()).hexdigest()[:12]

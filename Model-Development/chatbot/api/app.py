@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import datetime as dt
 import json
 import logging
 import os
@@ -114,6 +115,9 @@ class AnswerContext(BaseModel):
     previous_question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     previous_status: str = Field(min_length=1, max_length=40)
     entity: EntityKey | None = None
+
+
+STARTERS_CACHE_MAX = 2000      # /api/suggestions results kept (device pages); then cleared
 
 
 class AnswerRequest(BaseModel):
@@ -302,17 +306,20 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         if entity_type is not None and entity_type not in config.ENTITY_TYPES:
             raise HTTPException(status_code=404, detail={"status": "not_found", "text": "Unknown kind."})
         key = (entity_type, entity_id) if entity_type and entity_id else None
-        if key not in starters_cache:
+        cache_key = (key, dt.date.today())           # starters name last year: new each day
+        cached = starters_cache.get(cache_key)
+        if cached is None:
             title = None
             if key:
                 hit = bot_.index.get(f"{key[0]}|{key[1]}") if hasattr(bot_.index, "get") else None
                 if hit is None:
                     raise HTTPException(status_code=404, detail={"status": "not_found", "text": "Unknown entry."})
                 title = hit.title if key[0] != "product_code" else f"product code {key[1]}"
-            starters_cache[key] = suggestions.starters(bot_.index, bot_.router, entity=key, title=title)
-            if len(starters_cache) > 2000:           # device pages: keep memory bounded
+            cached = suggestions.starters(bot_.index, bot_.router, entity=key, title=title)
+            if len(starters_cache) >= STARTERS_CACHE_MAX:   # device pages: keep memory bounded
                 starters_cache.clear()
-        return {"suggestions": starters_cache[key]}
+            starters_cache[cache_key] = cached
+        return {"suggestions": cached}
 
     @app.get("/api/search")
     def search(request: Request,
