@@ -294,7 +294,8 @@ def test_unsubscribe_with_the_digest_link_removes_the_address(outbox):
     c.post("/api/watchlist/confirm", json={"token": link_token(outbox)})
     uid = link_token(outbox).split(".")[0]
     stop = watch.unsubscribe_token(SECRET, uid, "alice@example.com")
-    assert c.post("/api/watchlist/unsubscribe", json={"token": stop[:-1] + "0"}).status_code == 400
+    tampered = stop[:-1] + ("1" if stop[-1] == "0" else "0")       # never the real token
+    assert c.post("/api/watchlist/unsubscribe", json={"token": tampered}).status_code == 400
     assert c.post("/api/watchlist/unsubscribe", json={"token": stop}).json() == {"status": "none"}
     after = c.get("/api/watchlist", headers=alice).json()
     assert after["status"] == "none" and after["email"] is None
