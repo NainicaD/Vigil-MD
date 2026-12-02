@@ -152,22 +152,27 @@ def test_parse_years(q, years):
 # ── whole question sets ───────────────────────────────────────────────────────
 
 def _questions():
-    for f in sorted(glob.glob(str(DATA / "test" / "*.jsonl"))) + sorted(glob.glob(str(DATA / "generated" / "*.jsonl"))):
+    """Every test question: the committed sets (marked _committed) and, if generated, the rest."""
+    committed = sorted(glob.glob(str(DATA / "test" / "*.jsonl")))
+    for f in committed + sorted(glob.glob(str(DATA / "generated" / "*.jsonl"))):
         for line in open(f, encoding="utf-8"):
             if line.strip():
-                yield json.loads(line)
+                yield {**json.loads(line), "_committed": f in committed}
 
 
 def test_every_existing_question_is_handled_without_error_and_judgements_get_none():
-    n = 0
+    # data/test/*.jsonl is in git (776 questions on 2026-12-02); data/generated/ is not (made by
+    # query_router.generate, which CI runs after the tests), so it is swept only when present
+    n = n_committed = 0
     for row in _questions():
         n += 1
+        n_committed += row.get("_committed", False)
         i = detect(row["text"])
         if i is not None:
             assert i.kind in I.KINDS and i.top_n <= I.MAX_TOP
             if i.kind != I.GLOSSARY:
                 assert not I._JUDGEMENT.search(I._norm(row["text"])), row["text"]
-    assert n > 6000
+    assert n_committed >= 700 and n >= n_committed
 
 
 def test_e2e_questions_keep_their_answers():
