@@ -26,6 +26,7 @@ import re
 from google.api_core import exceptions as api_exceptions
 from google.auth import exceptions as auth_exceptions
 
+from answer import intents
 from answer import render
 from answer import templates
 from device_search import search
@@ -203,6 +204,10 @@ class Chatbot:
                'budget_gb': None, 'search': None, 'context_used': None,
                'template_fingerprint': templates.templates_fingerprint(),
                'rules_fingerprint': guardrails.rules_fingerprint(),
+               # Question types beyond the router's labels (answer/intents.py). Recorded only:
+               # no answer depends on it yet.
+               'intent': (lambda i: i.as_dict() if i else None)(intents.detect(question)),
+               'intents_fingerprint': intents.intents_fingerprint(),
                # For monitoring (api/events.py); the API removes it before replying.
                ROUTER_SIGNALS: {'scores': route.get('scores') or {},
                                 'unclear': route.get('unclear'),

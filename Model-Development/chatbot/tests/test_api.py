@@ -45,6 +45,8 @@ def test_health_reports_fingerprints_and_runs_no_query():
     assert body["status"] == "ok" and body["dataset"] == "vigil_md_test"
     assert body["rules_fingerprint"] == guardrails.rules_fingerprint()
     assert body["template_fingerprint"] == templates.templates_fingerprint()
+    from answer import intents
+    assert body["intents_fingerprint"] == intents.intents_fingerprint()
     assert "model_version" in body
     assert not bq.calls
 
@@ -323,6 +325,7 @@ def test_each_answer_writes_one_event_without_the_question_text():
     assert r.status_code == 200
     (event,) = events
     assert event["event"] == "router_decision" and event["schema_version"] == 1
+    assert "intent_kind" in event and len(event["intents_fingerprint"]) == 12
     assert event["status"] == "answered" and event["dataset"] == "vigil_md_test"
     assert event["labels"] == ["counts"] and event["entity_types_found"] == ["device"]
     assert event["question_chars"] == len(SECRET_QUESTION)

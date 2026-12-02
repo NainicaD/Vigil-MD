@@ -1048,3 +1048,14 @@ def test_every_table_the_query_layer_reads_has_a_reader_facing_name():
     src = pathlib.Path(queries.__file__).read_text()
     tables = set(_re.findall(r"tbl\('(\w+)'\)", src))
     assert tables and tables <= set(templates.SOURCE_NAMES), tables - set(templates.SOURCE_NAMES)
+
+
+def test_every_answer_records_the_intent_and_its_fingerprint_without_changing_the_answer():
+    from answer import intents
+    bot = make_bot(['recalls'])[0]
+    out = bot.answer('How many Class I recalls were there in 2024?')
+    assert out['intent']['kind'] == 'recall_list' and out['intent']['recall_class'] == 'Class I'
+    assert (out['intent']['year_from'], out['intent']['year_to']) == (2024, 2024)
+    assert out['intents_fingerprint'] == intents.intents_fingerprint()
+    plain = make_bot(['counts'])[0].answer('How many deaths has the DreamStation had?')
+    assert plain['intent'] is None and plain['status'] == 'answered'

@@ -15,12 +15,16 @@ deletable by the user, with a notice on the sign-up and History pages), never in
 Fields (SCHEMA_VERSION 1):
   event, schema_version, request_id, ts            "router_decision", 1, uuid4 hex, UTC ISO time
   model_version, rules_fingerprint,                which router / rules / templates answered;
-  template_fingerprint, dataset                    model_version is None for a router trained
+  template_fingerprint, intents_fingerprint,       model_version is None for a router trained
+  dataset
                                                    at build time (not from Artifact Registry)
   status                                           answer status ("answered", "refused", "help",
                                                    "unclear", "budget", "error", ...) or
                                                    "exception" if answer() raised
   reply_kind, labels, rule_hits                    router decision; rule_hits are pattern names
+  intent_kind                                      answer/intents.py: glossary, ranking,
+                                                   recall_list, compare or None (added later in
+                                                   version 1: optional, absent in older events)
   scores, top_score, unclear                       router scores per label (6 labels)
   unknown_word_share                               share of words not in the router's vocabulary
   question_chars, question_words                   size of the question, not its content
@@ -90,6 +94,8 @@ def build_event(out: dict | None, question: str, *, latency_ms: float, model_ver
         "model_version": model_version,
         "rules_fingerprint": out.get("rules_fingerprint"),
         "template_fingerprint": out.get("template_fingerprint"),
+        "intents_fingerprint": out.get("intents_fingerprint"),
+        "intent_kind": (out.get("intent") or {}).get("kind"),
         "dataset": dataset,
         "status": status or out.get("status"),
         "reply_kind": out.get("reply_kind"),

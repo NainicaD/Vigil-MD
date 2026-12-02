@@ -62,6 +62,19 @@ router.classify("How many deaths has the t:slim X2 had? Should I stop using it?"
 `recalls`, `narratives`, `identity`, `out_of_scope`. The router does not find the device; device
 search does.
 
+### Question types beyond the labels (intents)
+
+[`answer/intents.py`](answer/intents.py) recognises, with fixed patterns, questions the five fact
+labels do not cover: `glossary` ("What is a Class I recall?"), `ranking` ("Which manufacturers
+have the most death reports in 2025?"), `recall_list` ("How many Class I recalls were there in
+2024?") and `compare` ("X vs Y"). It runs after the router and the guardrail rules, which still
+decide help, scope and every refusal, and it gives no intent to a judgement ("safest", "best",
+"most dangerous"). It is not part of `guardrails.py` on purpose: the rules are part of the
+router's training (`QueryRouter.load` checks their fingerprint), the intents are not, so changing
+them needs no retraining. Every answer records `intent` and `intents_fingerprint` (also in
+`/api/health` and the `router_decision` event as `intent_kind`). **Status:** recorded only; the
+answers for each intent are added one by one.
+
 ### Medical-advice guardrails
 
 Safety is decided in layers:

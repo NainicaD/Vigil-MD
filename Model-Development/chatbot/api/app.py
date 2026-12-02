@@ -46,6 +46,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from answer import intents
 from answer import pipeline
 from api import events
 from answer import templates
@@ -280,6 +281,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         return {"status": "ok", "dataset": dataset,
                 "rules_fingerprint": guardrails.rules_fingerprint(),
                 "template_fingerprint": templates.templates_fingerprint(),
+                "intents_fingerprint": intents.intents_fingerprint(),
                 "index_built": getattr(bot_.index, "meta", {}).get("built_at"),
                 "model_version": model_version, "accounts": accounts}
 
