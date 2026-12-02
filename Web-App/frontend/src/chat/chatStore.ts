@@ -17,6 +17,7 @@ import {
   type AnswerEntity,
   type AnswerResponse,
   type SearchMatch,
+  type Suggestion,
 } from "../api/types";
 
 export interface TurnBase {
@@ -77,6 +78,8 @@ export interface ChatController {
   retry: (turn: Turn) => void;
   /** Re-ask an "ambiguous" question about the chosen entry. */
   choose: (turn: Turn, match: SearchMatch) => void;
+  /** Send a suggested question, with its own entry (never the page's: a comparison has none). */
+  suggest: (suggestion: Suggestion) => void;
   clear: () => void;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -107,7 +110,13 @@ export function useChatController(): ChatController {
   const lastFinished = useRef<FinishedTurn | null>(null);
 
   const ask = useCallback(
-    (question: string, entity: AnswerEntity | null, about: string | null, context: AnswerContext | null) => {
+    (
+      question: string,
+      entity: AnswerEntity | null,
+      about: string | null,
+      context: AnswerContext | null,
+      suggested = false,
+    ) => {
       const q = question.trim();
       if (!q || busy.current) return;
       busy.current = true;
@@ -117,7 +126,7 @@ export function useChatController(): ChatController {
       const settle = (update: Turn) => setTurns((t) => t.map((x) => (x.id === id ? update : x)));
       api
         // context: short-term memory; about: the entity's title, kept only in a logged-in user's history
-        .answer(q, entity, { ...(context ? { context } : {}), ...(about ? { about } : {}) })
+        .answer(q, entity, { ...(context ? { context } : {}), ...(about ? { about } : {}), ...(suggested ? { suggested } : {}) })
         .then((response) => {
           lastFinished.current = { question: q, response };
           settle({ ...base, state: "done", response });
@@ -146,6 +155,11 @@ export function useChatController(): ChatController {
     [send],
   );
 
+  const suggest = useCallback(
+    (s: Suggestion) => ask(s.text, s.entity, null, s.entity ? null : contextFrom(lastFinished.current), true),
+    [ask],
+  );
+
   const clear = useCallback(() => {
     if (busy.current) return;
     setTurns([]);
@@ -158,6 +172,7 @@ export function useChatController(): ChatController {
     send,
     retry,
     choose,
+    suggest,
     clear,
     open,
     setOpen,

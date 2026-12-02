@@ -29,6 +29,7 @@ from google.auth import exceptions as auth_exceptions
 from answer import compare
 from answer import intents
 from answer import rankings
+from answer import suggestions
 from answer import render
 from answer import templates
 from device_search import search
@@ -176,9 +177,19 @@ class Chatbot:
         if context:
             out = self._answer_pending(question, route, context)   # rule 3
             if out is not None:
-                return out
+                return self._with_suggestions(out)
         carry = tuple(context['entity']) if context and context.get('entity') else None
-        return self._answer(question, route, entity, carry)
+        return self._with_suggestions(self._answer(question, route, entity, carry))
+
+    def _with_suggestions(self, out: dict) -> dict:
+        """Adds `suggestions`: up to three next questions, each checked by the router
+        (answer/suggestions.py). Never fails an answer: on any error, none."""
+        try:
+            out['suggestions'] = suggestions.follow_ups(out, self.index, self.router)
+        except Exception:                      # pylint: disable=broad-except
+            logging.exception('Suggestions failed')
+            out['suggestions'] = []
+        return out
 
     def _answer_pending(self, question: str, route: dict, context: dict) -> dict | None:
         """Rule 3: the new message only names the entry the bot asked for. Returns the

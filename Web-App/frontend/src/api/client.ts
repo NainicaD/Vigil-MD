@@ -17,6 +17,7 @@ import type {
   HistoryResponse,
   RegisterRequest,
   SearchResponse,
+  Suggestion,
   TokenResponse,
   User,
   Watchlist,
@@ -35,8 +36,10 @@ export interface Api {
   answer(
     question: string,
     entity: AnswerEntity | null,
-    options?: CallOptions & { context?: AnswerContext | null; about?: string | null },
+    options?: CallOptions & { context?: AnswerContext | null; about?: string | null; suggested?: boolean },
   ): Promise<AnswerResponse>;
+  /** Starter questions; for a device page's entry, questions about it. */
+  suggestions(entity: AnswerEntity | null, options?: CallOptions): Promise<{ suggestions: Suggestion[] }>;
   /** Recall finder and exports (api/export.ts builds the addresses). */
   recalls(filters: URLSearchParams, page: number, options?: CallOptions): Promise<RecallPage>;
   entityFiltered(kind: EntityKind, entityId: string, filters: URLSearchParams, options?: CallOptions): Promise<FilteredEntity>;
@@ -159,10 +162,22 @@ export function createHttpApi(
     entity(kind, entityId, { signal } = {}) {
       return request<EntityResponse>(entityPath(kind, entityId), { method: "GET", signal });
     },
-    answer(question, entity, { signal, context, about } = {}) {
-      // context and about only when there is one: without them the request is exactly as before.
-      const body: AnswerRequest = { question, entity, ...(context ? { context } : {}), ...(about ? { about } : {}) };
+    answer(question, entity, { signal, context, about, suggested } = {}) {
+      // context, about and suggested only when set: without them the request is exactly as before.
+      const body: AnswerRequest = {
+        question,
+        entity,
+        ...(context ? { context } : {}),
+        ...(about ? { about } : {}),
+        ...(suggested ? { suggested } : {}),
+      };
       return request<AnswerResponse>("/answer", { method: "POST", body: JSON.stringify(body), signal });
+    },
+    suggestions(entity, { signal } = {}) {
+      const params = entity
+        ? `?${new URLSearchParams({ entity_type: entity.entity_type, entity_id: entity.entity_id })}`
+        : "";
+      return request<{ suggestions: Suggestion[] }>(`/suggestions${params}`, { method: "GET", signal });
     },
     recalls(filters, page, { signal } = {}) {
       const params = new URLSearchParams(filters);
@@ -245,6 +260,7 @@ export const api: Api = {
   search: async (...args) => (await apiPromise).search(...args),
   entity: async (...args) => (await apiPromise).entity(...args),
   answer: async (...args) => (await apiPromise).answer(...args),
+  suggestions: async (...args) => (await apiPromise).suggestions(...args),
   recalls: async (...args) => (await apiPromise).recalls(...args),
   entityFiltered: async (...args) => (await apiPromise).entityFiltered(...args),
   download: async (...args) => (await apiPromise).download(...args),

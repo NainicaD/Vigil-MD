@@ -48,6 +48,7 @@ from pydantic import BaseModel, Field
 
 from answer import intents
 from answer import pipeline
+from answer import suggestions
 from api import events
 from answer import templates
 from api import export
@@ -121,6 +122,8 @@ class AnswerRequest(BaseModel):
     context: AnswerContext | None = None        # optional: omitted = answered on its own
     # The entity's title as the site showed it; only kept in the user's history.
     about: str | None = Field(default=None, max_length=300)
+    # The question was one of the suggested ones (a click): counted in the monitoring event.
+    suggested: bool = False
 
 
 class SearchRecord(BaseModel):
@@ -285,6 +288,32 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                 "index_built": getattr(bot_.index, "meta", {}).get("built_at"),
                 "model_version": model_version, "accounts": accounts}
 
+    starters_cache: dict = {}
+
+    @app.get("/api/suggestions")
+    def suggested(request: Request,
+                  entity_type: str | None = Query(None, max_length=20),
+                  entity_id: str | None = Query(None, min_length=1, max_length=200)):
+        """Starter questions: one per kind the assistant answers, or, for a device page's entry,
+        questions about it. Built from the search index and checked by the router (no
+        BigQuery); kept per entry for the life of the process (they change with the index)."""
+        limited_search(request)
+        bot_ = chatbot()
+        if entity_type is not None and entity_type not in config.ENTITY_TYPES:
+            raise HTTPException(status_code=404, detail={"status": "not_found", "text": "Unknown kind."})
+        key = (entity_type, entity_id) if entity_type and entity_id else None
+        if key not in starters_cache:
+            title = None
+            if key:
+                hit = bot_.index.get(f"{key[0]}|{key[1]}") if hasattr(bot_.index, "get") else None
+                if hit is None:
+                    raise HTTPException(status_code=404, detail={"status": "not_found", "text": "Unknown entry."})
+                title = hit.title if key[0] != "product_code" else f"product code {key[1]}"
+            starters_cache[key] = suggestions.starters(bot_.index, bot_.router, entity=key, title=title)
+            if len(starters_cache) > 2000:           # device pages: keep memory bounded
+                starters_cache.clear()
+        return {"suggestions": starters_cache[key]}
+
     @app.get("/api/search")
     def search(request: Request,
                q: str = Query(min_length=2, max_length=MAX_QUERY_CHARS),
@@ -359,7 +388,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             events.emit(event_sink, out=out, question=body.question,
                         latency_ms=(time.perf_counter() - started) * 1000,
                         model_version=model_version, dataset=dataset,
-                        entity_given=entity is not None,
+                        entity_given=entity is not None, suggested=body.suggested,
                         trace=events.trace_id(request.headers),
                         status=None if out is not None else "exception")
         out.pop("question", None)            # the client sent it; nothing personal echoed back

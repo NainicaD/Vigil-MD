@@ -30,6 +30,8 @@ Fields (SCHEMA_VERSION 1):
   unknown_word_share                               share of words not in the router's vocabulary
   question_chars, question_words                   size of the question, not its content
   entity_given                                     the question came with an entity (device page)
+  suggested                                        the question was a suggested one (a click; added
+                                                   later in version 1, absent in older events)
   context_used                                     short-term memory: None, "previous_question"
                                                    or "entity" (which rule; never the previous
                                                    question's text)
@@ -74,7 +76,7 @@ def trace_id(headers) -> str | None:
 def build_event(out: dict | None, question: str, *, latency_ms: float, model_version: str | None,
                 dataset: str, entity_given: bool, status: str | None = None,
                 request_id: str | None = None, now: datetime | None = None,
-                trace: str | None = None) -> dict:
+                trace: str | None = None, suggested: bool = False) -> dict:
     """The event for one answer. Pure function.
 
     Args:
@@ -110,6 +112,7 @@ def build_event(out: dict | None, question: str, *, latency_ms: float, model_ver
         "question_chars": len(question),
         "question_words": len(question.split()),
         "entity_given": entity_given,
+        "suggested": bool(suggested),
         "context_used": out.get("context_used") if out.get("context_used") in CONTEXT_USED else None,
         "entity_types_found": sorted({e.get("type") for e in found if e.get("type")}),
         "n_entities": len(found),

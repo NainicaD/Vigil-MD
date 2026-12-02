@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { MAX_QUESTION_LENGTH } from "../../api/types";
+import { api } from "../../api/client";
+import { MAX_QUESTION_LENGTH, type Suggestion } from "../../api/types";
 import { contextAbout, useChat } from "../../chat/chatStore";
 import { BotReply } from "./BotReply";
+import { SuggestionButtons } from "./SuggestionButtons";
 
 export const CHAT_TOGGLE_ID = "chat-toggle";
 
@@ -18,6 +20,23 @@ export function ChatPanel() {
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const [starters, setStarters] = useState<Suggestion[]>([]);
+
+  // Starter questions for an empty chat (about the page's entry on a device page). Without
+  // them (an error, an older API) the panel shows its usual text only.
+  const empty = turns.length === 0;
+  const pageKind = pageEntity?.entity?.entity_type ?? null;
+  const pageId = pageEntity?.entity?.entity_id ?? null;
+  useEffect(() => {
+    if (!empty) return;
+    const controller = new AbortController();
+    const entity = pageKind && pageId ? { entity_type: pageKind, entity_id: pageId } : null;
+    api
+      .suggestions(entity, { signal: controller.signal })
+      .then((r) => setStarters(Array.isArray(r?.suggestions) ? r.suggestions : []))
+      .catch(() => setStarters([]));
+    return () => controller.abort();
+  }, [empty, pageKind, pageId]);
 
   // Focus the input when the panel opens; give focus back to the toggle when it closes.
   useEffect(() => {
@@ -107,9 +126,22 @@ export function ChatPanel() {
 
       <div className="chat-log" aria-live="polite" aria-relevant="additions">
         {turns.length === 0 && (
-          <p className="chat-empty">
-            The assistant reports what FDA adverse-event reports and recalls say. It does not give medical advice.
-          </p>
+          <>
+            <p className="chat-empty">
+              The assistant reports what FDA adverse-event reports and recalls say. It does not give medical advice.
+            </p>
+            {starters.length > 0 && (
+              <>
+                <p className="chat-starters-title">You can ask, for example:</p>
+                <SuggestionButtons
+                  suggestions={starters}
+                  onPick={chat.suggest}
+                  busy={pending}
+                  label="Example questions"
+                />
+              </>
+            )}
+          </>
         )}
         {turns.map((turn) => {
           const about = turn.about ?? contextAbout(turn);
@@ -125,6 +157,7 @@ export function ChatPanel() {
                 onChoose={(m) => chat.choose(turn, m)}
                 onRetry={() => chat.retry(turn)}
                 onNavigate={closeOnPhone}
+                onSuggest={turn.id === turns[turns.length - 1]?.id ? chat.suggest : undefined}
               />
             </div>
           );

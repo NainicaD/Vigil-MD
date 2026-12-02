@@ -234,6 +234,23 @@ export function createMockApi(
       return { ...copy(found), source_summary: mockPageSourceSummary(found, false) };
     },
 
+    async suggestions(entity, { signal } = {}) {
+      await sleep(delays.search, signal);
+      const about = entity ? { entity_type: entity.entity_type, entity_id: entity.entity_id } : null;
+      return {
+        suggestions: entity
+          ? [
+              { text: "How many reports does it have?", entity: about },
+              { text: "What problems are reported?", entity: about },
+              { text: "Has it been recalled?", entity: about },
+            ]
+          : MOCK_QUESTIONS.filter((q) => ["answered", "answered-compare", "help"].includes(q.answer)).map((q) => ({
+              text: q.example,
+              entity: null,
+            })),
+      };
+    },
+
     async answer(question, entity, { signal, about } = {}) {
       await sleep(delays.answer, signal);
       const name = pickMockAnswer(question, entity);

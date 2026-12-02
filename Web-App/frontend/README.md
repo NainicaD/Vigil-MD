@@ -214,6 +214,11 @@ From handover sections 4 and 7:
   not failure rates, and use the same neutral style as the rest of the page; search
   cards show only kind, title, company and report count; one neutral accent colour, no red or
   green. Device-page numbers are always called **reports**, with `counts_note` beside them.
+- **Suggested questions:** an empty chat shows the API's starters (`GET /api/suggestions`, for a
+  device page about its entry) as buttons under "You can ask, for example:"; the newest reply
+  shows its `suggestions` as buttons. A click sends that question with its own entry (never the
+  page's: a comparison has none) and `suggested: true`; buttons are plain text and disabled while
+  an answer is awaited. Without suggestions (an error, an older API) the panel works as before.
 - **Assistant width:** on screens wider than 840px a tab in the middle of the assistant's left
   edge (‹ / ›) switches between the normal panel (420px) and half the screen
   (`chat-panel-wide`); the page

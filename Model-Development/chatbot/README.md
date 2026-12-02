@@ -102,6 +102,27 @@ ambiguous between third-party filters, and "Omnipod 5 vs t:slim X2" resolves to 
 `ranking` in the answer holds the rows (kind, id, title, value) for links on the website. The
 other kinds are recorded only; their answers are added one by one.
 
+### Suggested questions
+
+[`answer/suggestions.py`](answer/suggestions.py) offers questions the assistant answers.
+**Starters** (`GET /api/suggestions`, an empty chat): one per kind: a device question about the
+device with the most reports, a ranking, a recall ranking, a comparison, a glossary term; with
+`entity_type`/`entity_id` (a device page) four questions about that entry. **Follow-ups**
+(`suggestions` in every answer, up to three): after a device answer the facts not asked yet and a
+comparison with a similar device (the most shared product codes, at least half: the index lists
+codes alphabetically, so "the first code" paired Alaris with Trilogy); after a comparison each
+entry's problems and recalls; after a ranking the first named row and the same ranking by another
+measure; after a glossary term related terms. Each is `{text, entity}`: an entry goes with the
+question, so a click never depends on the search finding it again. Every suggestion is checked
+before it is shown: the router must answer it the way the pipeline would (no refusal; for a
+glossary question, no rule hit), a ranking or glossary suggestion must be read back by
+`intents.py` as the same kind, and a comparison is offered only when the search resolves exactly
+those two entries. Names come from the search index, never placeholders or generic words. No
+BigQuery; starters are kept per entry for the life of the process; follow-ups add about 0.13 s to
+an answer (measured on a Mac with the PROD index, 2026-12-02). A click sends `suggested: true`,
+counted in the `router_decision` event as `suggested`. Wording: `templates.SUGGEST`,
+`templates.SUGGEST_TERMS`.
+
 ### Medical-advice guardrails
 
 Safety is decided in layers:

@@ -397,3 +397,49 @@ def test_an_exception_in_the_chatbot_is_an_event_and_still_an_error():
     assert r.status_code == 500
     (event,) = events
     assert event["status"] == "exception" and event["labels"] == [] and event["scores"] == {}
+
+
+# ── suggested questions ───────────────────────────────────────────────────────
+
+class SuggestIndex(FakeSearchIndex):
+    """FakeSearchIndex plus get() for a device page's entry."""
+
+    def get(self, entry):
+        return test_answer.hit() if entry == f"device|{test_answer.DEV}" else None
+
+
+def test_starters_are_served_without_a_query_and_kept():
+    c, bq = client()
+    r = c.get("/api/suggestions")
+    assert r.status_code == 200
+    got = r.json()["suggestions"]
+    texts = [s["text"] for s in got]
+    assert "What is a Class I recall?" in texts and all(set(s) == {"text", "entity"} for s in got)
+    assert c.get("/api/suggestions").json()["suggestions"] == got
+    assert bq.calls == []
+
+
+def test_a_device_pages_starters_name_it_and_carry_its_entry():
+    bot, _, _ = test_answer.make_bot(["counts"])
+    bot.index = SuggestIndex(search.Resolution("resolved", [test_answer.hit()], "dreamstation"))
+    c = TestClient(api.create_app(bot=bot, dataset="vigil_md_test"))
+    got = c.get("/api/suggestions", params={"entity_type": "device", "entity_id": test_answer.DEV}).json()["suggestions"]
+    assert got and got[0]["text"] == "How many reports does DreamStation have?"
+    assert all(s["entity"] == {"entity_type": "device", "entity_id": test_answer.DEV} for s in got)
+    assert c.get("/api/suggestions", params={"entity_type": "device", "entity_id": "dev:nope"}).status_code == 404
+    assert c.get("/api/suggestions", params={"entity_type": "planet", "entity_id": "x"}).status_code == 404
+
+
+def test_a_suggested_question_is_counted_in_the_event():
+    events = []
+    c, _ = client(event_sink=events.append)
+    c.post("/api/answer", json={"question": "How many deaths for the DreamStation?", "suggested": True})
+    c.post("/api/answer", json={"question": "How many deaths for the DreamStation?"})
+    assert [e["suggested"] for e in events] == [True, False]
+
+
+def test_answers_carry_follow_up_suggestions():
+    c, _ = client()
+    body = c.post("/api/answer", json={"question": "How many deaths for the DreamStation?"}).json()
+    assert isinstance(body["suggestions"], list) and body["suggestions"]
+    assert all(s["entity"] in (None,) or set(s["entity"]) == {"entity_type", "entity_id"} for s in body["suggestions"])

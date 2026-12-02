@@ -407,6 +407,7 @@ def answer(intent: intents.Intent, con: sqlite3.Connection, today: dt.date | Non
     data = {"target": intent.target, "metric": intent.metric, "year_from": intent.year_from,
             "year_to": intent.year_to, "recall_class": intent.recall_class, "category": intent.category,
             "codes": list(scope.codes), "company": list(scope.company_words),
+            "type_label": scope.type_label, "company_label": scope.company_label,
             "problem": result.problem, "heading": heading(intent, scope, result, today) if rows else None,
             "finder": finder_filters(intent, scope), "rows": rows}
     return {"status": "ranking", "ranking": data, "sections": render(intent, scope, result, today)}

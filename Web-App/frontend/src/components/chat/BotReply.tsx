@@ -1,11 +1,12 @@
 import { Link } from "react-router-dom";
-import type { AnswerResponse, AnswerSection, SearchMatch } from "../../api/types";
+import type { AnswerResponse, AnswerSection, SearchMatch, Suggestion } from "../../api/types";
 import type { Turn } from "../../chat/chatStore";
 import { sectionsToShow } from "../../lib/answer";
 import { paths } from "../../routes";
 import { SafeText } from "../SafeText";
 import { CompareSection } from "./CompareSection";
 import { RankingSection } from "./RankingSection";
+import { SuggestionButtons } from "./SuggestionButtons";
 
 export const LOOKING_UP_MESSAGE = "Looking this up…";
 
@@ -17,6 +18,8 @@ interface Props {
   onRetry: () => void;
   /** Called when "Search the device list" is used (e.g. to close the panel on a phone). */
   onNavigate?: () => void;
+  /** The newest reply only: its suggested next questions, sent with this. */
+  onSuggest?: (suggestion: Suggestion) => void;
 }
 
 /**
@@ -24,7 +27,7 @@ interface Props {
  * given and in the order received; this component only adds the buttons and links the
  * status table asks for.
  */
-export function BotReply({ turn, busy, onChoose, onRetry, onNavigate }: Props) {
+export function BotReply({ turn, busy, onChoose, onRetry, onNavigate, onSuggest }: Props) {
   if (turn.state === "pending") {
     return (
       <div className="reply reply-pending" role="status">
@@ -60,6 +63,14 @@ export function BotReply({ turn, busy, onChoose, onRetry, onNavigate }: Props) {
         </p>
       )}
       {r.status === "error" && <RetryButton busy={busy} onRetry={onRetry} />}
+      {onSuggest && r.suggestions && r.suggestions.length > 0 && (
+        <SuggestionButtons
+          suggestions={r.suggestions}
+          onPick={onSuggest}
+          busy={busy}
+          label="Suggested next questions"
+        />
+      )}
     </div>
   );
 }

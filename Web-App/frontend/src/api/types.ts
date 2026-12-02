@@ -233,6 +233,14 @@ export interface AnswerRequest {
   context?: AnswerContext;
   /** The entity's title as shown; only kept in a logged-in user's history. */
   about?: string | null;
+  /** The question was a suggested one (a click): counted in monitoring. */
+  suggested?: boolean;
+}
+
+/** A suggested question: as shown, and the entry to send with it (null: none). */
+export interface Suggestion {
+  text: string;
+  entity: AnswerEntity | null;
 }
 
 /** What the server used from `context`: the earlier question, or the earlier entity. */
@@ -349,6 +357,8 @@ export interface AnswerResponse {
   context_used?: ContextUsed | null;
   /** Set for status "ranking": the rows, to show them as links. */
   ranking?: RankingData | null;
+  /** Up to three next questions, each checked by the API before it was offered. */
+  suggestions?: Suggestion[] | null;
 }
 
 /** An "ambiguous" choice becomes the entity of the re-sent question (handover §5). */

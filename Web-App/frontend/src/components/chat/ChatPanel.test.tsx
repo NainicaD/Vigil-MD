@@ -27,7 +27,13 @@ import unclear from "../../mocks/answers/unclear.json";
 import { ChatPanel } from "./ChatPanel";
 
 const answer = vi.fn();
-vi.mock("../../api/client", () => ({ api: { answer: (...args: unknown[]) => answer(...args) } }));
+const suggestions = vi.fn();
+vi.mock("../../api/client", () => ({
+  api: {
+    answer: (...args: unknown[]) => answer(...args),
+    suggestions: (...args: unknown[]) => suggestions(...args),
+  },
+}));
 
 function SetPageEntity({ value }: { value: PageEntity }) {
   const { setPageEntity } = useChat();
@@ -60,6 +66,8 @@ const reply = (r: unknown) => answer.mockResolvedValueOnce(r as AnswerResponse);
 
 beforeEach(() => {
   answer.mockReset();
+  suggestions.mockReset();
+  suggestions.mockResolvedValue({ suggestions: [] });
 });
 
 describe("short-term memory: the previous turn as context", () => {
@@ -359,7 +367,7 @@ describe("rankings and comparisons (answer data)", () => {
   });
 
   it("falls back to the text when an answer has no data", async () => {
-    const { ranking: _drop, ...noData } = ranking as Record<string, unknown>;
+    const noData = Object.fromEntries(Object.entries(ranking).filter(([key]) => key !== "ranking"));
     reply(noData);
     renderPanel();
     await ask("Which insulin pumps had the most deaths in 2025?");
@@ -395,5 +403,69 @@ describe("panel width (wide screens)", () => {
     expect(document.getElementById("chat-panel")).toHaveClass("chat-panel-wide");
     expect(setItem).not.toHaveBeenCalled();
     setItem.mockRestore();
+  });
+});
+
+
+describe("suggested questions", () => {
+  const starter = { text: "What is a Class I recall?", entity: null };
+  const aboutDevice = { text: "How many reports does AcmeAir have?", entity: { entity_type: "device", entity_id: "dev:000000acme01" } };
+
+  it("shows starter questions in an empty chat; a click sends one, marked as suggested", async () => {
+    suggestions.mockResolvedValue({ suggestions: [aboutDevice, starter] });
+    reply(answered);
+    renderPanel();
+    const group = await screen.findByRole("group", { name: "Example questions" });
+    expect(suggestions).toHaveBeenCalledWith(null, expect.anything());
+    await userEvent.click(within(group).getByRole("button", { name: aboutDevice.text }));
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+    const [question, entity, opts] = answer.mock.calls[0]!;
+    expect(question).toBe(aboutDevice.text);
+    expect(entity).toEqual(aboutDevice.entity);
+    expect(opts).toMatchObject({ suggested: true });
+    expect(screen.queryByRole("group", { name: "Example questions" })).toBeNull();      // chat no longer empty
+  });
+
+  it("asks for a device page's own starters", async () => {
+    renderPanel({ entity: { entity_type: "device", entity_id: "dev:000000acme01" }, title: "AcmeAir" });
+    await waitFor(() => expect(suggestions).toHaveBeenCalled());
+    expect(suggestions.mock.calls.at(-1)?.[0]).toEqual({ entity_type: "device", entity_id: "dev:000000acme01" });
+  });
+
+  it("shows follow-ups under the newest reply only", async () => {
+    const withNext = { ...answered, suggestions: [aboutDevice] };
+    reply(withNext);
+    reply({ ...help, suggestions: [starter] });
+    renderPanel();
+    await ask("Was the AcmeAir CPAP recalled?");
+    await screen.findByRole("group", { name: "Suggested next questions" });
+    await ask("help");
+    await waitFor(() => expect(document.querySelectorAll(".reply:not(.reply-pending)")).toHaveLength(2));
+    const groups = screen.getAllByRole("group", { name: "Suggested next questions" });
+    expect(groups).toHaveLength(1);
+    expect(within(groups[0]!).getByRole("button", { name: starter.text })).toBeInTheDocument();
+  });
+
+  it("sends a follow-up without the previous turn when it has its own entry", async () => {
+    reply({ ...answered, suggestions: [aboutDevice] });
+    reply(answered);
+    renderPanel();
+    await ask("Was the AcmeAir CPAP recalled?");
+    const group = await screen.findByRole("group", { name: "Suggested next questions" });
+    await userEvent.click(within(group).getByRole("button", { name: aboutDevice.text }));
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+    const opts = answer.mock.calls[1]![2] as Record<string, unknown>;
+    expect(opts.context).toBeUndefined();
+    expect(opts.suggested).toBe(true);
+  });
+
+  it("works without starters when the suggestions call fails", async () => {
+    suggestions.mockRejectedValue(new Error("down"));
+    reply(answered);
+    renderPanel();
+    await waitFor(() => expect(suggestions).toHaveBeenCalled());
+    expect(screen.queryByRole("group", { name: "Example questions" })).toBeNull();
+    await ask("Was the AcmeAir CPAP recalled?");
+    await waitFor(() => expect(lastReply()).toHaveTextContent("AcmeAir"));
   });
 });

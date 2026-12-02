@@ -319,6 +319,32 @@ COMPARE_NOTE = ('Counts are reports, not failure rates: a device used by more pe
                 'more years, gets more reports. A report does not prove that the device caused '
                 'the event.')
 
+# Suggested questions (answer/suggestions.py): fixed wording; names come from the index.
+SUGGEST = {
+    'counts': 'How many reports does {name} have?',
+    'problems': 'What problems are reported for {name}?',
+    'recalls': 'Has {name} been recalled?',
+    'narratives': 'Show example reports for {name}',
+    'identity': 'Who makes {name}?',
+    'compare': 'Compare {a} and {b}',
+    'ranking_start': 'Which insulin pumps had the most death reports in {year}?',
+    'recall_ranking_start': 'Which companies had the most Class I recalls in {year}?',
+    'ranking_other': 'Which {what} had the most {metric}{years}{scope}?',
+    'glossary_start': 'What is a Class I recall?',
+}
+# A glossary term asked about next (answer/intents.py GLOSSARY_TERMS keys).
+SUGGEST_TERMS = {
+    'class_1': 'What is a Class I recall?', 'class_2': 'What is a Class II recall?',
+    'class_3': 'What is a Class III recall?',
+    'recall_classes': 'What is the difference between a Class I and a Class II recall?',
+    'recall': 'What is a recall?', 'enforcement': 'What is an enforcement report?',
+    'udi': 'What is a UDI?', 'udi_di': 'What is a UDI-DI?', 'product_code': 'What is a product code?',
+    'maude': 'What is MAUDE?', 'gudid': 'What is GUDID?',
+    'adverse_event': 'What is an adverse event report?', 'malfunction': 'What is a malfunction report?',
+    'injury': 'What is an injury report?', 'death': 'What is a death report?',
+    'matched': 'What does "matched by device details" mean?', 'possible_match': 'What is a possible match?',
+}
+
 BANNED_WORDS = frozenset((
     'safe', 'safer', 'safest', 'unsafe', 'dangerous', 'danger', 'risky',
     'reliable', 'unreliable', 'better', 'worse', 'best', 'worst', 'recommend',
