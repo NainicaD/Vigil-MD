@@ -146,6 +146,9 @@ def rendered_answers():
     missing = facts()
     missing['entity'] = {**missing['entity'], 'found': False}
     texts += render.counts(facts()) + render.problems(empty) + render.recalls(empty)
+    possible = facts(counts=dict(facts()['counts'], possible_reports=2))
+    texts += render.counts(possible)
+    texts += [render.headline(facts(counts=dict(facts()['counts'], total_reports=0, possible_reports=1)))]
     texts += [render.headline(empty), render.headline(missing)]
     texts += render.narratives({'entity': {'type': 'product_code', 'id': 'BZD'},
                                 'excerpts': []})
@@ -228,6 +231,33 @@ def test_event_types_show_how_many_were_matched():
 def test_headline_without_model_links_is_unchanged():
     counts = dict(facts()['counts'], model_reports=0)
     assert 'linked by UDI in FDA MAUDE' in render.headline(facts(counts=counts))
+
+
+def test_possible_matches_get_their_own_line_after_the_counts():
+    counts = dict(facts()['counts'], possible_reports=12)
+    lines = render.counts(facts(counts=counts))
+    assert lines[-1] == ('**Possible matches:** 12 reports may also be about this device: their details '
+                         'match this device and another one, so they are not counted here.')
+    assert 'Possible' not in render.headline(facts(counts=counts))      # the total is unchanged
+    one = dict(facts()['counts'], possible_reports=1)
+    assert render.counts(facts(counts=one))[-1].endswith(
+        '1 report may also be about this device: its details match this device and another one, '
+        'so it is not counted here.')
+    assert not any('Possible' in line for line in render.counts(facts()))
+
+
+def test_a_device_with_possible_matches_only_says_so_after_no_reports():
+    counts = dict(facts()['counts'], total_reports=0, possible_reports=3)
+    head = render.headline(facts(counts=counts))
+    assert head.startswith('No FDA MAUDE reports were found for **DreamStation**.')
+    assert '**Possible matches:** 3 reports may also be about this device' in head
+    assert not _banned_in(head)
+
+
+def test_possible_matches_are_for_devices_only():
+    pc = facts(entity={'type': 'product_code', 'id': 'LZG', 'found': True, 'title': 'LZG'},
+               counts=dict(facts()['counts'], possible_reports=5))
+    assert render.possible_matches(pc) is None
 
 
 def test_footer_says_model_links_can_be_wrong_when_a_device_has_them():

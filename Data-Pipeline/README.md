@@ -309,7 +309,8 @@ MAUDE rows with one of its UDIs, i.e. exact UDI links only), a **product_code**,
 |---|---|---|
 | `device_catalog` | device | `device_id` (`'dev:'` + 12 hex of SHA-1 of `company_norm|brand_key`, the same id as the chatbot's search index), name, company, product codes, UDIs, top model numbers |
 | `entity_reports` | entity × report | event type, date and `first_loaded_at` (when the report first reached PROD; the weekly digest's "new this week"): which reports belong to each entity; `link_method` for devices: `udi` (exact UDI link) or `model` (matching model, `link_maude_gudid_model`; a report linked both ways counts once, as `udi`) |
-| `entity_counts` | entity × year × event type | reports; `model_reports`: of these, the reports linked by the matching model |
+| `entity_possible_reports` | device × report | possible matches: the matching model matched one reported device to GUDID records of two or more devices, so the report may be about any of them (`other_device_ids`); event type, date, `first_loaded_at`. Not in `entity_reports` and never in a total; empty without model links |
+| `entity_counts` | entity × year × event type | reports (confident links only); `model_reports`: of these, the reports linked by the matching model; `possible_reports`: possible matches, not in `reports` |
 | `entity_problems` | entity × problem term | top 25 device and patient terms by reports (no-information terms left out), plus one `no_harm` row; term lists in [`summary_config.py`](scripts/warehouse/summary_config.py) |
 | `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action, `first_loaded_at`; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
 | `entity_catalog` | entity | title, company, product codes, top brand names, total reports, deaths, injuries, malfunctions (what a search index needs) |
@@ -317,7 +318,8 @@ MAUDE rows with one of its UDIs, i.e. exact UDI links only), a **product_code**,
 - **Daily:** the `build_summaries` task of `vigil_md_load` runs after every source's chain (also
   when one failed) with `--if-changed`: it rebuilds only the tables whose inputs changed since
   they were built (table metadata, free). Recall-only days rebuild `entity_recalls` (about
-  0.6 GB); MAUDE days about 11 GB; a new GUDID release all six (about 12 GB). The full load
+  0.6 GB); MAUDE days about 11 GB (about 1.25 GB more with model links, for the possible matches);
+  a new GUDID release all seven (about 12 GB). The full load
   always rebuilds all.
 - **Cost guard:** each statement is dry-run just before it runs; the build stops before passing
   `--max-gb` (30); every job has `maximum_bytes_billed`. A duplicate `device_id` stops it (exit 3).
@@ -330,7 +332,7 @@ python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --prin
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --estimate-only
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --if-changed
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --dataset vigil_md_dev
-# after a layout change (partitioning, clustering): drops and rebuilds the six summary tables only
+# after a layout change (partitioning, clustering): drops and rebuilds the summary tables only
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --recreate --yes-recreate
 ```
 
@@ -357,15 +359,15 @@ list: `schemas.LINK_COLUMNS`. This is the warehouse version of the DVC sample st
   the last load, streamed to parquet) → `score` (`s12`, the released bundle in
   `Model-Development/matching/models/` with the IE gate in the `ie_gate` param; memory one chunk
   per worker) → `load_links` (one transaction: delete the links of re-scored MAUDE rows, insert,
-  roll back on a duplicate pair; one link per reported device, `left_id` = report|device_seq: the
-  strongest match kind, then the highest score, so a report that lists several devices keeps one
-  link per device; then the table label `model_version`) → `build_summaries`
-  (`--if-changed`: `entity_reports.link_method = 'model'`, `entity_counts.model_reports`, so the
-  chatbot and the website count them). **Switch:** summaries include model links only for the
-  datasets in `dags/vigil_checks.py` `MODEL_LINK_SUMMARY_DATASETS` (`build_summaries.py
-  --model-links`). It holds `vigil_md_dev` only; `vigil_md_prod` is added after the chatbot that
-  labels model links is deployed, because older chatbot code would call them "linked by UDI".
-  Until then prod links are loaded but not shown. No candidates: the run skips. `full=true` re-scores every
+  roll back on a duplicate pair; one link per reported device (`left_id` = report|device_seq) and
+  site device (`device_catalog`, company + brand): the strongest match kind, then the highest
+  score; then the table label `model_version`) → `build_summaries` (`--if-changed`: a reported
+  device whose links fall under one device is a confident link, `entity_reports.link_method =
+  'model'`, `entity_counts.model_reports`; one with links under two or more devices is a
+  **possible match** on each, `entity_possible_reports`, `entity_counts.possible_reports`, shown
+  apart and never in a total). **Switch:** summaries include model links only for the datasets in
+  `dags/vigil_checks.py` `MODEL_LINK_SUMMARY_DATASETS` (`build_summaries.py --model-links`):
+  `vigil_md_dev` and, since 2026-12-02, `vigil_md_prod` (runbook section 7b). No candidates: the run skips. `full=true` re-scores every
   row (backfill); a link table made by another bundle or gate also makes the next run re-score
   every row. Each run sends one ELK record, `matching_run_metrics`: decision rates, score
   quantiles and histogram, `score_psi` against a baseline report, link counts. These are signals

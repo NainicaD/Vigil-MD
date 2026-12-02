@@ -11,7 +11,13 @@ CREATE OR REPLACE TABLE ... AS SELECT, in this order:
                    product code and manufacturer; event type and date per report, and
                    first_loaded_at (when the report first reached PROD: the weekly digest's
                    "new this week")
-  entity_counts    entity × year × event type → reports
+  entity_possible_reports
+                   device × report for possible matches: the matching model matched one reported
+                   device to GUDID records of two or more devices, so the report may be about any
+                   of them (other_device_ids). Not in entity_reports or the headline counts, so a
+                   report is never counted on two devices. Empty without --model-links
+  entity_counts    entity × year × event type → reports (confident links only), model_reports
+                   (of reports: linked by the model) and possible_reports (not in reports)
   entity_problems  entity × top problem terms (no-information terms left out), plus one
                    'no_harm' row with the reports that say no patient harm
   entity_recalls   entity × recall with class, reason, root cause and action: by product code,
@@ -33,15 +39,17 @@ rebuilds entity_recalls (about 0.6 GB on PROD), a MAUDE day about 11 GB, a new G
 release everything (about 12 GB).
 
 --model-links adds the matching model's links (link_maude_gudid_model, written by
-load_model_links.py) to the device reports: entity_reports.link_method 'model' and
-entity_counts.model_reports. Without it the link table is ignored, also by --if-changed, and
-device counts are exact UDI links only. The DAGs pass it only for the datasets in
-dags/vigil_checks.py MODEL_LINK_SUMMARY_DATASETS: a dataset is added once the chatbot that
-labels model links is deployed for it, so links can be loaded before the live site shows them.
+load_model_links.py) to the device reports. A reported device (one MAUDE device row, the
+link's left_id) whose links all fall under one device is a confident link:
+entity_reports.link_method 'model' and entity_counts.model_reports. One with links to two or
+more devices is a possible match on each: entity_possible_reports and
+entity_counts.possible_reports. Without --model-links the link table is ignored, also by
+--if-changed, and device counts are exact UDI links only. The DAGs pass it only for the
+datasets in dags/vigil_checks.py MODEL_LINK_SUMMARY_DATASETS.
 
 --recreate --yes-recreate drops each summary table before building it. Needed only when a
 table's layout (partitioning, clustering) changes: BigQuery cannot replace a table with a
-different partitioning. It drops nothing but the six summary tables.
+different partitioning. It drops nothing but the summary tables.
 
 Exit codes: 0 built or skipped, 2 over budget or bad input, 3 a check failed (duplicate ids).
 
@@ -72,7 +80,8 @@ ORDER = list(schemas.SUMMARY_TABLES)          # build order
 NEEDS = {
     "device_catalog": [],
     "entity_reports": ["device_catalog"],
-    "entity_counts": ["entity_reports"],
+    "entity_possible_reports": ["device_catalog"],
+    "entity_counts": ["entity_reports", "entity_possible_reports"],
     "entity_problems": ["entity_reports"],
     "entity_recalls": ["device_catalog"],
     "entity_catalog": ["device_catalog", "entity_counts"],
@@ -80,6 +89,7 @@ NEEDS = {
 SOURCES = {
     "device_catalog": ["gudid"],
     "entity_reports": ["maude", schemas.MODEL_LINK_TABLE],   # a new load of model links rebuilds it
+    "entity_possible_reports": ["maude", schemas.MODEL_LINK_TABLE],
     "entity_counts": [],
     "entity_problems": ["maude_problems"],
     "entity_recalls": ["recall", "enforcement"],
@@ -97,8 +107,22 @@ def _t(project: str, dataset: str, name: str) -> str:
 def select_sql(name: str, project: str, dataset: str, model_links: bool = False) -> tuple[str, dict]:
     """The SELECT for one summary table and its parameters {name: (type, value)}.
     model_links: the dataset has link_maude_gudid_model, so entity_reports also links reports
-    to devices through the matching model (link_method 'model')."""
+    to devices through the matching model (link_method 'model'), and entity_possible_reports
+    holds the possible matches."""
     t = lambda n: _t(project, dataset, n)          # noqa: E731
+    # The model's links per site device; a reported device (left_id) with links under one device
+    # is a confident link, under two or more a possible match on each (module docstring).
+    model_devices = f"""\
+model_device AS (
+  -- matching-model links: left_id is source_record_id|device_seq, right_id a GUDID DI
+  SELECT m.left_id, SPLIT(m.left_id, '|')[OFFSET(0)] AS source_record_id, d.device_id
+  FROM {t(schemas.MODEL_LINK_TABLE)} AS m JOIN udi_device AS d ON d.udi = m.right_id
+),
+model_left AS (
+  SELECT left_id, ANY_VALUE(source_record_id) AS source_record_id,
+         ARRAY_AGG(DISTINCT device_id ORDER BY device_id) AS devices
+  FROM model_device GROUP BY left_id
+)"""
     if name == "device_catalog":
         return f"""\
 WITH g AS (
@@ -148,11 +172,12 @@ LEFT JOIN codes AS c USING (company_norm, brand_key)
 LEFT JOIN udis AS u USING (company_norm, brand_key)""", {"top_models": ("INT64", cfg.TOP_MODELS)}
 
     if name == "entity_reports":
-        model_part = f"""
+        model_part = """
   UNION ALL
-  -- matching-model links: left_id is source_record_id|device_seq, right_id a GUDID DI
-  SELECT 'device', d.device_id, SPLIT(m.left_id, '|')[OFFSET(0)], 'model'
-  FROM {t(schemas.MODEL_LINK_TABLE)} AS m JOIN udi_device AS d ON d.udi = m.right_id""" if model_links else ""
+  -- confident model links: the reported device's links all fall under one device
+  SELECT 'device', devices[OFFSET(0)], source_record_id, 'model'
+  FROM model_left WHERE ARRAY_LENGTH(devices) = 1""" if model_links else ""
+        model_ctes = f"\n{model_devices}," if model_links else ""
         return f"""\
 WITH maude_rows AS (
   SELECT source_record_id, event_type, record_date, product_code, manufacturer_name_norm, udi_di,
@@ -166,7 +191,7 @@ reports AS (
 ),
 udi_device AS (
   SELECT device_id, udi FROM {t('device_catalog')}, UNNEST(udi_dis) AS udi
-),
+),{model_ctes}
 links AS (
   SELECT 'product_code' AS entity_type, product_code AS entity_id, source_record_id,
          CAST(NULL AS STRING) AS link_method
@@ -188,12 +213,70 @@ SELECT l.entity_type, l.entity_id, l.source_record_id, l.link_method, r.event_ty
        r.first_loaded_at
 FROM one_row AS l JOIN reports AS r USING (source_record_id)""", {}
 
-    if name == "entity_counts":
+    if name == "entity_possible_reports":
+        if not model_links:      # same columns, no rows
+            return """\
+SELECT 'device' AS entity_type, CAST(NULL AS STRING) AS entity_id,
+       CAST(NULL AS STRING) AS source_record_id, CAST([] AS ARRAY<STRING>) AS other_device_ids,
+       CAST(NULL AS STRING) AS event_type, CAST(NULL AS DATE) AS record_date,
+       CAST(NULL AS TIMESTAMP) AS first_loaded_at
+FROM UNNEST(CAST([] AS ARRAY<INT64>))""", {}
         return f"""\
+WITH maude_rows AS (
+  SELECT source_record_id, event_type, record_date, udi_di, first_loaded_at
+  FROM {t('maude')}
+),
+reports AS (
+  SELECT source_record_id, ANY_VALUE(event_type) AS event_type, MIN(record_date) AS record_date,
+         MIN(first_loaded_at) AS first_loaded_at
+  FROM maude_rows GROUP BY source_record_id
+),
+udi_device AS (
+  SELECT device_id, udi FROM {t('device_catalog')}, UNNEST(udi_dis) AS udi
+),
+{model_devices},
+possible AS (
+  -- one row per device of a reported device with links under two or more devices
+  SELECT l.source_record_id, device_id,
+         ARRAY(SELECT o FROM UNNEST(l.devices) AS o WHERE o != device_id) AS others
+  FROM model_left AS l, UNNEST(l.devices) AS device_id
+  WHERE ARRAY_LENGTH(l.devices) >= 2
+),
+confident AS (
+  -- (device, report) pairs already in entity_reports: another device row of the same report
+  -- has the device's UDI or a confident model link to it
+  SELECT d.device_id, r.source_record_id
+  FROM maude_rows AS r JOIN udi_device AS d ON d.udi = r.udi_di
+  UNION DISTINCT
+  SELECT devices[OFFSET(0)], source_record_id FROM model_left WHERE ARRAY_LENGTH(devices) = 1
+),
+pairs AS (
+  SELECT device_id, source_record_id, ARRAY_CONCAT_AGG(others) AS others
+  FROM possible GROUP BY device_id, source_record_id
+)
+SELECT 'device' AS entity_type, p.device_id AS entity_id, p.source_record_id,
+       ARRAY(SELECT DISTINCT o FROM UNNEST(p.others) AS o ORDER BY o) AS other_device_ids,
+       r.event_type, r.record_date, r.first_loaded_at
+FROM pairs AS p
+JOIN reports AS r USING (source_record_id)
+LEFT JOIN confident AS c ON c.device_id = p.device_id AND c.source_record_id = p.source_record_id
+WHERE c.device_id IS NULL""", {}
+
+    if name == "entity_counts":
+        # Possible matches are counted apart: reports (the headline) has confident links only.
+        return f"""\
+WITH r AS (
+  SELECT entity_type, entity_id, record_date, event_type, link_method, FALSE AS possible
+  FROM {t('entity_reports')}
+  UNION ALL
+  SELECT entity_type, entity_id, record_date, event_type, CAST(NULL AS STRING), TRUE
+  FROM {t('entity_possible_reports')}
+)
 SELECT entity_type, entity_id, EXTRACT(YEAR FROM record_date) AS year,
-       IFNULL(event_type, '(none)') AS event_type, COUNT(*) AS reports,
-       COUNTIF(link_method = 'model') AS model_reports
-FROM {t('entity_reports')}
+       IFNULL(event_type, '(none)') AS event_type, COUNTIF(NOT possible) AS reports,
+       COUNTIF(link_method = 'model') AS model_reports,
+       COUNTIF(possible) AS possible_reports
+FROM r
 GROUP BY entity_type, entity_id, year, event_type""", {}
 
     if name == "entity_problems":
@@ -310,6 +393,7 @@ LEFT JOIN totals AS t ON t.entity_type = 'product_code' AND t.entity_id = c.prod
 CLUSTER = {
     "device_catalog": "device_id",
     "entity_reports": "entity_type, entity_id",
+    "entity_possible_reports": "entity_type, entity_id",
     "entity_counts": "entity_type, entity_id",
     "entity_problems": "entity_type, entity_id",
     "entity_recalls": "entity_type, entity_id",
@@ -406,7 +490,7 @@ def main(argv=None) -> int:
     ap.add_argument("--yes-recreate", action="store_true", help="confirm --recreate")
     a = ap.parse_args(argv)
     if a.recreate and not (a.yes_recreate or a.print_only or a.estimate_only):
-        print("REFUSING: --recreate drops the six summary tables before rebuilding them. "
+        print(f"REFUSING: --recreate drops the {len(ORDER)} summary tables before rebuilding them. "
               "Run again with --yes-recreate to confirm.")
         return EXIT_OVER_BUDGET
 

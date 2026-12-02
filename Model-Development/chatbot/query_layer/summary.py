@@ -8,7 +8,9 @@
 An entity is (entity_type, entity_id): device ("dev:…", from device_search), product_code,
 or manufacturer. Every result has "sources": the queries run (SQL, parameters, bytes), so an
 answer can cite them and the gate can check its numbers against them. One Budget per user
-question. Device report counts are exact UDI links ("reports linked by UDI").
+question. Device report counts are exact UDI links ("reports linked by UDI") and, where the
+summary tables include them, reports matched by the matching model; possible matches (a report
+whose details also match another device) are counted apart and never in a total.
 """
 from __future__ import annotations
 
@@ -31,6 +33,19 @@ MODEL_LINK_NOTE = ("{udi:,} reports carry this device's UDI and {model:,} were m
 MODEL_LINK_NOTE_ALL = ("None of these reports has a UDI: they were matched to this device by its "
                        "details (manufacturer, model and catalog number, product code), and a "
                        "match can be wrong. Reports that could not be matched are not counted.")
+# Possible matches (entity_counts.possible_reports): the details of a reported device also match
+# another device, so the report may be about either. Shown apart, never in the total.
+POSSIBLE_NOTE = ("Possible matches: {n:,} more {reports} may be about this device, but {their} "
+                 "details also match another device. {they} not counted above.")
+
+
+def possible_note(n: int) -> str | None:
+    """The sentence about a device's possible matches; None without any. Pure."""
+    if not n:
+        return None
+    one = n == 1
+    return POSSIBLE_NOTE.format(n=n, reports="report" if one else "reports",
+                                their="its" if one else "their", they="It is" if one else "They are")
 
 
 def _sources(records: list[QueryRecord]) -> list[dict]:
@@ -44,13 +59,19 @@ def _budget(budget: Budget) -> dict:
 
 
 def summarize_counts(rows: list[dict]) -> dict:
-    """Rows of (year, event_type, reports[, model_reports]) → totals by event type and by year,
-    and how many of the reports the matching model linked, in total and by event type (0 / {} on
-    tables without the column). Pure."""
+    """Rows of (year, event_type, reports[, model_reports][, possible_reports]) → totals by event
+    type and by year, how many of the reports the matching model linked, in total and by event
+    type, and the possible matches (not in the totals), in total and by event type (0 / {} on
+    tables without the columns). A row with 0 reports (only possible matches) adds no event type
+    or year to the totals. Pure."""
     by_type: dict[str, int] = defaultdict(int)
     model_by_type: dict[str, int] = defaultdict(int)
+    possible_by_type: dict[str, int] = defaultdict(int)
     by_year: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for r in rows:
+        possible_by_type[r["event_type"]] += r.get("possible_reports") or 0
+        if not r["reports"]:
+            continue
         by_type[r["event_type"]] += r["reports"]
         model_by_type[r["event_type"]] += r.get("model_reports") or 0
         if r["year"] is not None:
@@ -58,16 +79,22 @@ def summarize_counts(rows: list[dict]) -> dict:
     return {"total_reports": sum(by_type.values()), "model_reports": sum(model_by_type.values()),
             "by_event_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
             "model_by_event_type": {et: n for et, n in model_by_type.items() if n},
+            "possible_reports": sum(possible_by_type.values()),
+            "possible_by_event_type": {et: n for et, n in possible_by_type.items() if n},
             "by_year": {y: dict(v) for y, v in sorted(by_year.items())}}
 
 
 def counts_note(entity_type: str, counts: dict) -> str | None:
-    """The note next to a report total (the website shows it beside the number). Pure."""
+    """The note next to a report total (the website shows it beside the number), with the
+    possible matches last. Pure."""
     model = counts.get("model_reports") or 0
     if entity_type == "device" and model:
         udi = counts["total_reports"] - model
-        return MODEL_LINK_NOTE.format(udi=udi, model=model) if udi else MODEL_LINK_NOTE_ALL
-    return LINK_NOTE[entity_type]
+        note = MODEL_LINK_NOTE.format(udi=udi, model=model) if udi else MODEL_LINK_NOTE_ALL
+    else:
+        note = LINK_NOTE[entity_type]
+    possible = possible_note(counts.get("possible_reports") or 0) if entity_type == "device" else None
+    return " ".join(n for n in (note, possible) if n) or None
 
 
 def summarize_problems(rows: list[dict]) -> dict:

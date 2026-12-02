@@ -78,7 +78,8 @@ def headline(result: dict) -> str:
     if not entity['found']:
         return templates.NOT_FOUND.format(name=name)
     if not counts_['total_reports']:
-        return templates.NO_REPORTS.format(name=name)
+        possible = possible_matches(result)
+        return templates.NO_REPORTS.format(name=name) + (f' {possible}' if possible else '')
     total = reports(counts_['total_reports'])
     span = year_span(counts_['by_year'])
     if entity['type'] == 'device':
@@ -104,8 +105,19 @@ def headline(result: dict) -> str:
         name=name, reports=total, span=span)
 
 
+def possible_matches(result: dict) -> str | None:
+    """Returns the line about a device's possible matches, or None."""
+    n = result['counts'].get('possible_reports') or 0
+    if result['entity']['type'] != 'device' or not n:
+        return None
+    one = n == 1
+    return templates.POSSIBLE_MATCHES.format(reports=reports(n), their='its' if one else 'their',
+                                             they='it is' if one else 'they are')
+
+
 def counts(result: dict) -> list[str]:
-    """Returns the reports by event type and by year (device_summary())."""
+    """Returns the reports by event type and by year (device_summary()), and the
+    device's possible matches last."""
     c = result['counts']
     if not c['total_reports']:
         return []
@@ -128,6 +140,9 @@ def counts(result: dict) -> list[str]:
         per_year = ', '.join(f'{y}: {num(sum(v.values()))}' for y, v in years)
         lines.append(templates.COUNTS_YEARS.format(n=len(years),
                                                    years=per_year))
+    possible = possible_matches(result)
+    if possible:
+        lines.append(possible)
     return lines
 
 

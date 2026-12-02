@@ -222,10 +222,20 @@ SUMMARY_TABLES = {
         ("link_method", "STRING"),        # devices: 'udi' (exact UDI link) or 'model' (matching model)
         ("event_type", "STRING"), ("record_date", "DATE"), ("bucket", "INT64"),
     ],
+    # Possible matches (devices only): the matching model matched one reported device to GUDID
+    # records of two or more site devices, so the report may be about any of them. Not in
+    # entity_reports, not in the headline counts. Empty without model links.
+    "entity_possible_reports": [
+        ("entity_type", "STRING"), ("entity_id", "STRING"), ("source_record_id", "STRING"),
+        ("other_device_ids", "ARRAY<STRING>"),   # the other site devices the report also matched
+        ("event_type", "STRING"), ("record_date", "DATE"), ("first_loaded_at", "TIMESTAMP"),
+        ("bucket", "INT64"),
+    ],
     "entity_counts": [
         ("entity_type", "STRING"), ("entity_id", "STRING"), ("year", "INT64"),
         ("event_type", "STRING"), ("reports", "INT64"),
         ("model_reports", "INT64"),       # of reports: linked by the matching model, not by UDI
+        ("possible_reports", "INT64"),    # not in reports: possible matches (entity_possible_reports)
         ("bucket", "INT64"),
     ],
     "entity_problems": [

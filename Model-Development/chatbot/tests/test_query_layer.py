@@ -221,6 +221,34 @@ def test_counts_note_shows_the_split_for_devices_only():
         summary.LINK_NOTE["manufacturer"]
 
 
+def test_possible_matches_are_counted_apart_and_never_in_the_totals():
+    rows = [{"year": 2024, "event_type": "Injury", "reports": 3, "model_reports": 1, "possible_reports": 2},
+            # only possible matches for this year and type: no year or event type in the totals
+            {"year": 2023, "event_type": "Death", "reports": 0, "model_reports": 0, "possible_reports": 4},
+            {"year": 2025, "event_type": "Injury", "reports": 2, "model_reports": 0, "possible_reports": None}]
+    out = summary.summarize_counts(rows)
+    assert (out["total_reports"], out["model_reports"], out["possible_reports"]) == (5, 1, 6)
+    assert out["by_event_type"] == {"Injury": 5} and out["by_year"] == {2024: {"Injury": 3}, 2025: {"Injury": 2}}
+    assert out["possible_by_event_type"] == {"Injury": 2, "Death": 4}
+    # a table built before possible matches existed
+    assert summary.summarize_counts([{"year": 2024, "event_type": "Injury", "reports": 3}])["possible_reports"] == 0
+
+
+def test_counts_note_names_possible_matches_last_for_devices_only():
+    note = summary.counts_note("device", {"total_reports": 1240, "model_reports": 190, "possible_reports": 42})
+    assert note.startswith("1,050 reports carry this device's UDI")
+    assert note.endswith("Possible matches: 42 more reports may be about this device, but their details "
+                         "also match another device. They are not counted above.")
+    one = summary.counts_note("device", {"total_reports": 5, "model_reports": 0, "possible_reports": 1})
+    assert one == (summary.LINK_NOTE["device"] + " Possible matches: 1 more report may be about this "
+                   "device, but its details also match another device. It is not counted above.")
+    # a device with possible matches only still says so next to its 0
+    assert "Possible matches: 3 more" in summary.counts_note("device", {"total_reports": 0, "possible_reports": 3})
+    assert summary.counts_note("manufacturer", {"total_reports": 5, "possible_reports": 4}) == \
+        summary.LINK_NOTE["manufacturer"]
+    assert summary.counts_note("product_code", {"total_reports": 5, "possible_reports": 4}) is None
+
+
 def test_counts_query_works_with_and_without_the_model_column():
     q = queries.counts(T, "device", "dev:1")
     assert "SELECT * EXCEPT (bucket, entity_type, entity_id)" in q.sql   # no fixed column list

@@ -527,7 +527,12 @@ not by UDI" when no report has a UDI. Each event type shows its matched share ("
 (1,020 matched)"). The footer says that reports without a UDI were matched by manufacturer, model
 and catalog number and product code, and that a match can be wrong; `counts_note` (shown on the
 website next to the total) says the same. Without model links the text is unchanged ("linked by
-UDI"). Reports without a UDI also count under the product code and manufacturer. The `counts`
+UDI"). A report whose details also match another device (the matching model matched one reported
+device to two or more devices) is a **possible match**: never in a total, so it is never counted
+on two devices, but shown apart: "**Possible matches:** 12 reports may also be about this device:
+their details match this device and another one, so they are not counted here." (`counts`
+section and, with no other reports, after the headline), and the same in `counts_note`
+(`entity_counts.possible_reports`, from `entity_possible_reports`). Reports without a UDI also count under the product code and manufacturer. The `counts`
 query selects `* EXCEPT (bucket, entity_type, entity_id)`, so it also works on summary tables
 built before `model_reports` existed.
 
