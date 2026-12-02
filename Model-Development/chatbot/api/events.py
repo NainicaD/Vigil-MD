@@ -22,9 +22,10 @@ Fields (SCHEMA_VERSION 1):
                                                    "unclear", "budget", "error", ...) or
                                                    "exception" if answer() raised
   reply_kind, labels, rule_hits                    router decision; rule_hits are pattern names
-  intent_kind                                      answer/intents.py: glossary, ranking,
-                                                   recall_list, compare or None (added later in
-                                                   version 1: optional, absent in older events)
+  intent_kind, intent_used                         answer/intents.py: glossary, ranking,
+                                                   recall_list, compare or None, and whether the
+                                                   answer used it (added later in version 1:
+                                                   optional, absent in older events)
   scores, top_score, unclear                       router scores per label (6 labels)
   unknown_word_share                               share of words not in the router's vocabulary
   question_chars, question_words                   size of the question, not its content
@@ -96,6 +97,7 @@ def build_event(out: dict | None, question: str, *, latency_ms: float, model_ver
         "template_fingerprint": out.get("template_fingerprint"),
         "intents_fingerprint": out.get("intents_fingerprint"),
         "intent_kind": (out.get("intent") or {}).get("kind"),
+        "intent_used": bool(out.get("intent_used")),
         "dataset": dataset,
         "status": status or out.get("status"),
         "reply_kind": out.get("reply_kind"),

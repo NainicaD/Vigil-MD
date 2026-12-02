@@ -72,8 +72,10 @@ decide help, scope and every refusal, and it gives no intent to a judgement ("sa
 "most dangerous"). It is not part of `guardrails.py` on purpose: the rules are part of the
 router's training (`QueryRouter.load` checks their fingerprint), the intents are not, so changing
 them needs no retraining. Every answer records `intent` and `intents_fingerprint` (also in
-`/api/health` and the `router_decision` event as `intent_kind`). **Status:** recorded only; the
-answers for each intent are added one by one.
+`/api/health` and the `router_decision` event as `intent_kind`, with `intent_used`).
+**Status:** `glossary` is answered: the term's fixed definition (`templates.GLOSSARY`, 17 terms,
+following FDA's definitions in 21 CFR 7.3 and 803.3), status `glossary`, no query. The other
+kinds are recorded only; their answers are added one by one.
 
 ### Medical-advice guardrails
 

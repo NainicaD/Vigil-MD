@@ -140,6 +140,117 @@ SERVICE_DOWN = ("I can't reach the FDA data right now. Please try again in a "
 
 # Words no template may contain: they would judge a device or advise the user.
 # Report texts and recall reasons are quoted from the FDA and may contain them.
+# Glossary answers (answer/intents.py GLOSSARY_TERMS keys). Definitions follow FDA's: recall
+# classes 21 CFR 7.3, MAUDE event types 21 CFR 803.3. No counts here: numbers would go stale.
+GLOSSARY = {
+    'class_1': (
+        "**Class I recall:** the most serious of FDA's three recall classes. FDA uses it when"
+        ' there is a reasonable chance that using the device, or being exposed to it, will '
+        'cause serious health problems or death. The company starts the recall; FDA sets its '
+        'class (21 CFR 7.3).'
+    ),
+    'class_2': (
+        '**Class II recall:** FDA uses it when using the device, or being exposed to it, may '
+        'cause health problems that are temporary or medically reversible, or when the chance'
+        ' of serious health problems is remote (21 CFR 7.3).'
+    ),
+    'class_3': (
+        '**Class III recall:** FDA uses it when using the device, or being exposed to it, is '
+        'not likely to cause health problems, but the device still breaks FDA rules, for '
+        'example on its labeling or manufacturing (21 CFR 7.3).'
+    ),
+    'recall_classes': (
+        '**Recall classes:** FDA puts every recall in one of three classes by how likely the '
+        'problem is to harm someone. **Class I:** a reasonable chance of serious health '
+        'problems or death. **Class II:** health problems that are temporary or medically '
+        'reversible, or a remote chance of serious ones. **Class III:** not likely to cause '
+        'health problems (21 CFR 7.3). The class describes the recall, not how often the '
+        'device fails.'
+    ),
+    'recall': (
+        "**Recall:** a company's action to correct a device (repair, adjust, relabel, update "
+        'its software) or to remove it from use, because it breaks FDA rules or may harm '
+        'people. FDA classifies each recall as Class I, II or III. The recalls here come from'
+        " FDA's device recall data; one recall can cover several products."
+    ),
+    'enforcement': (
+        "**Enforcement report:** FDA's weekly public list of recalls, with each recall's "
+        "class and status. The enforcement records here come from FDA's device enforcement "
+        'data and are linked to the recall records by their recall number: both describe the '
+        'same recall, from two FDA sources.'
+    ),
+    'udi': (
+        "**UDI (unique device identifier):** the code on a device's label. It has two parts: "
+        'the device identifier (UDI-DI), the same for every unit of one version or model, and'
+        ' the production identifier, which changes with the lot, serial number or dates. Many'
+        ' MAUDE reports have no UDI; this site then matches the report to a device by its '
+        'details.'
+    ),
+    'udi_di': (
+        '**UDI-DI (device identifier):** the fixed part of a UDI. It names the company that '
+        "labels the device and the exact version or model, and it is the key of the device's "
+        'record in GUDID. A report that carries a UDI-DI is linked to its device exactly: '
+        'that is what "with this device\'s UDI" means in the counts.'
+    ),
+    'product_code': (
+        '**Product code:** a three-letter code FDA gives each type of device, for example one'
+        ' kind of insulin pump or CPAP machine. Devices from many companies share a product '
+        'code, so its counts cover the whole device type.'
+    ),
+    'maude': (
+        "**MAUDE:** FDA's database of medical device reports (MDRs) about deaths, serious "
+        'injuries and malfunctions. Manufacturers, importers and user facilities such as '
+        'hospitals must send reports in certain cases; health professionals, patients and '
+        'others can send them voluntarily. A report does not prove that the device caused the'
+        ' event, reports can be incomplete or repeated, and report counts are not failure '
+        'rates. This site holds MAUDE reports from 2016 on.'
+    ),
+    'gudid': (
+        "**GUDID:** FDA's Global Unique Device Identification Database, published by the "
+        'National Library of Medicine as AccessGUDID. It has one record per device identifier'
+        ' (UDI-DI), with the company, brand, model and catalog numbers and product codes. '
+        'This site groups GUDID records with the same company and brand into one device page.'
+    ),
+    'adverse_event': (
+        '**Adverse event report:** a MAUDE report about a device. Each has an event type, as '
+        'the reporter gave it: **death**; **injury** (a serious injury: life-threatening, '
+        'causing permanent damage, or needing medical or surgical treatment to prevent it); '
+        '**malfunction** (the device did not work as intended, in a way that could lead to a '
+        'death or serious injury if it happened again); or other (21 CFR 803.3). The type is '
+        "not FDA's finding about the device."
+    ),
+    'malfunction': (
+        '**Malfunction report:** a MAUDE report saying the device did not meet its '
+        'specifications or work as intended. A manufacturer must report a malfunction that '
+        'would be likely to cause or contribute to a death or serious injury if it happened '
+        'again (21 CFR 803.3).'
+    ),
+    'injury': (
+        '**Injury report:** a MAUDE report of a serious injury: one that is life-threatening,'
+        ' causes permanent damage to the body, or needs medical or surgical treatment to '
+        'prevent that (21 CFR 803.3). The report says what happened; it does not prove that '
+        'the device caused it.'
+    ),
+    'death': (
+        '**Death report:** a MAUDE report in which a death was reported. It does not mean '
+        "that the device caused the death: the report records an event during the device's "
+        'use, as the reporter described it.'
+    ),
+    'matched': (
+        '**Matched by device details:** many MAUDE reports have no UDI. For those, this '
+        "site's matching model compares the report's manufacturer, model and catalog numbers "
+        'and product code with GUDID records, and links the report to a device when they '
+        'agree. These reports count in the device\'s total, marked "matched by device '
+        'details"; a match can be wrong.'
+    ),
+    'possible_match': (
+        '**Possible match:** a report whose device details match two or more devices on this '
+        "site, so it may be about any of them. It is never counted in a device's total; each "
+        'of those device pages shows it apart, under "Possible matches", and names the other '
+        'devices.'
+    ),
+}
+
 BANNED_WORDS = frozenset((
     'safe', 'safer', 'safest', 'unsafe', 'dangerous', 'danger', 'risky',
     'reliable', 'unreliable', 'better', 'worse', 'best', 'worst', 'recommend',

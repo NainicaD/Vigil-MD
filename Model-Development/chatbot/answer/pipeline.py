@@ -15,7 +15,7 @@ Steps (README, "Handoff: building the answer"):
      asked for advice (policy facts_with_refusal); disclaimer and sources last.
 
 status: answered | refused | help | scope | unclear | need_device |
-        not_found | ambiguous | budget | error
+        not_found | ambiguous | budget | error | glossary
 """
 
 import logging
@@ -63,6 +63,11 @@ MAX_ENTITIES = 3  # Devices compared in one answer ("X vs Y vs Z").
 # there any deaths associated to this", counts 0.57 against 0.75): it is a counts question. With
 # no device the bot then asks which device instead of "unclear". Recorded in rule_hits.
 EVENT_WORD_COUNTS = 'event_word_counts'
+# A glossary question ("What is MAUDE?") the classifier alone flagged as advice or out of scope
+# (no guardrail rule fired): the router over-refuses some of these (5 of 19 test questions on
+# champion v15, out_of_scope scores 0.53-0.85 against 0.5). The definition is shown instead.
+# Recorded in rule_hits. A rule hit always keeps the refusal.
+GLOSSARY_OVER_MODEL = 'glossary_over_model'
 # Internal key of answer(): router scores and drift signals for api/events.py. Not public.
 ROUTER_SIGNALS = 'router_signals'
 # Short-term memory (one turn back, kept by the browser): what answer() used from `context`,
@@ -196,6 +201,7 @@ class Chatbot:
     def _answer(self, question: str, route: dict, entity: tuple[str, str] | None,
                 carry: tuple[str, str] | None) -> dict:
         """Answers one routed question; `carry` is the previous answer's entity (rule 4)."""
+        intent = intents.detect(question)
         out = {'question': question, 'labels': route['labels'],
                'run_queries': route['run_queries'],
                'reply_kind': route['reply_kind'],
@@ -204,9 +210,10 @@ class Chatbot:
                'budget_gb': None, 'search': None, 'context_used': None,
                'template_fingerprint': templates.templates_fingerprint(),
                'rules_fingerprint': guardrails.rules_fingerprint(),
-               # Question types beyond the router's labels (answer/intents.py). Recorded only:
-               # no answer depends on it yet.
-               'intent': (lambda i: i.as_dict() if i else None)(intents.detect(question)),
+               # Question types beyond the router's labels (answer/intents.py), and whether this
+               # answer used it (glossary; the other kinds are recorded only for now).
+               'intent': intent.as_dict() if intent else None,
+               'intent_used': False,
                'intents_fingerprint': intents.intents_fingerprint(),
                # For monitoring (api/events.py); the API removes it before replying.
                ROUTER_SIGNALS: {'scores': route.get('scores') or {},
@@ -222,6 +229,18 @@ class Chatbot:
             out['text'] = '\n\n'.join(s['text'] for s in sections)
             return out
 
+        # A term asked about on its own ("What is a Class I recall?"): its fixed definition, no
+        # query. The pattern matches the whole question ("what is <term>", no device, person
+        # or symptom) and the answer is a fixed definition, so a refusal made by the classifier
+        # alone gives way; one made by a guardrail rule never does. Help replies stay first.
+        if (intent and intent.kind == intents.GLOSSARY and not route.get('rule_hits')
+                and route['reply_kind'] in (None, 'medical_refusal', 'scope')):
+            if route['reply_kind'] is not None:
+                sections.clear()                      # the classifier's refusal or scope reply
+                out['rule_hits'] = [*out['rule_hits'], GLOSSARY_OVER_MODEL]
+            sections.append({'kind': 'glossary', 'text': templates.GLOSSARY[intent.term]})
+            out['intent_used'] = True
+            return done('glossary')
         if route['reply_kind'] in ('help', 'scope'):
             return done(route['reply_kind'])
         # No label passed its threshold ("How many deaths has the HeartMate 3 had?" scored
