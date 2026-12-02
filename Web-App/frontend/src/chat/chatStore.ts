@@ -80,6 +80,10 @@ export interface ChatController {
   clear: () => void;
   open: boolean;
   setOpen: (open: boolean) => void;
+  /** Wide screens: the panel takes half the screen instead of its normal width. Kept in memory
+   * like `open` (stays across pages, normal again after a reload); nothing is stored. */
+  wide: boolean;
+  setWide: (wide: boolean) => void;
   pageEntity: PageEntity | null;
   setPageEntity: (entity: PageEntity | null) => void;
 }
@@ -95,6 +99,7 @@ export function useChat(): ChatController {
 export function useChatController(): ChatController {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [open, setOpen] = useState(false);
+  const [wide, setWide] = useState(false);
   const [pageEntity, setPageEntity] = useState<PageEntity | null>(null);
   const nextId = useRef(1);
   const busy = useRef(false);
@@ -156,6 +161,8 @@ export function useChatController(): ChatController {
     clear,
     open,
     setOpen,
+    wide,
+    setWide,
     pageEntity,
     setPageEntity,
   };

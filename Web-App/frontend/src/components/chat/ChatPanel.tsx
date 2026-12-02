@@ -8,11 +8,13 @@ export const CHAT_TOGGLE_ID = "chat-toggle";
 /**
  * The assistant panel, available on every page (handover §3). On a device page the
  * question is sent with that device as `entity`; elsewhere `entity: null`.
- * Side panel on wide screens, full screen on phones. Esc closes it.
+ * Side panel on wide screens (normal width, or half the screen with the tab on its left edge),
+ * full
+ * screen on phones. Esc closes it.
  */
 export function ChatPanel() {
   const chat = useChat();
-  const { turns, pending, pageEntity, setOpen } = chat;
+  const { turns, pending, pageEntity, setOpen, wide, setWide } = chat;
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -62,7 +64,23 @@ export function ChatPanel() {
   };
 
   return (
-    <aside id="chat-panel" className="chat-panel" aria-labelledby="chat-title" onKeyDown={onKeyDown}>
+    <aside
+      id="chat-panel"
+      className={wide ? "chat-panel chat-panel-wide" : "chat-panel"}
+      aria-labelledby="chat-title"
+      onKeyDown={onKeyDown}
+    >
+      {/* A tab on the panel's left edge: normal width or half the screen. */}
+      <button
+        type="button"
+        className="chat-edge"
+        onClick={() => setWide(!wide)}
+        aria-pressed={wide}
+        aria-label={wide ? "Make the assistant narrow" : "Make the assistant half the screen"}
+        title={wide ? "Make the assistant narrow" : "Make the assistant half the screen"}
+      >
+        <span aria-hidden="true">{wide ? "›" : "‹"}</span>
+      </button>
       <div className="chat-head">
         <h2 id="chat-title">Assistant</h2>
         <div className="chat-head-actions">

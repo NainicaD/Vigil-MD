@@ -214,6 +214,11 @@ From handover sections 4 and 7:
   not failure rates, and use the same neutral style as the rest of the page; search
   cards show only kind, title, company and report count; one neutral accent colour, no red or
   green. Device-page numbers are always called **reports**, with `counts_note` beside them.
+- **Assistant width:** on screens wider than 840px a tab in the middle of the assistant's left
+  edge (‹ / ›) switches between the normal panel (420px) and half the screen
+  (`chat-panel-wide`); the page
+  beside it narrows. Kept in memory like the panel's open state (normal again after a reload),
+  so nothing is stored in the browser. Hidden on phones, where the panel is full screen.
 - **Privacy:** no analytics, trackers or third-party scripts; questions are kept in memory
   only (not in `localStorage`, cookies or the address) and never logged; the browser talks
   only to our API.

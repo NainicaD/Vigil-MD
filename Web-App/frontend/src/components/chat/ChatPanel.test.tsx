@@ -368,3 +368,32 @@ describe("rankings and comparisons (answer data)", () => {
     expect(lastReply().querySelector(".safe-text li")).not.toBeNull();
   });
 });
+
+
+describe("panel width (wide screens)", () => {
+  it("switches between the normal width and half the screen", async () => {
+    renderPanel();
+    const panel = document.getElementById("chat-panel")!;
+    const widen = screen.getByRole("button", { name: "Make the assistant half the screen" });
+    expect(widen).toHaveAttribute("aria-pressed", "false");
+    expect(panel).not.toHaveClass("chat-panel-wide");
+    await userEvent.click(widen);
+    expect(panel).toHaveClass("chat-panel-wide");
+    const narrow = screen.getByRole("button", { name: "Make the assistant narrow" });
+    expect(narrow).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(narrow);
+    expect(panel).not.toHaveClass("chat-panel-wide");
+  });
+
+  it("keeps the width while the conversation goes on, and stores nothing", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    reply(answered);
+    renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Make the assistant half the screen" }));
+    await ask("Was the AcmeAir CPAP recalled?");
+    await waitFor(() => expect(lastReply()).toHaveTextContent("AcmeAir"));
+    expect(document.getElementById("chat-panel")).toHaveClass("chat-panel-wide");
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+  });
+});
