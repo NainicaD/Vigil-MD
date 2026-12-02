@@ -496,6 +496,18 @@ r.status       # resolved | several ("X vs Y") | ambiguous (bot asks which) | no
 device_summary(backend, **index.query_key(r.matches[0]), budget=budget)
 ```
 
+**For the chatbot's rankings (index version 5):** `entity_years` holds each entry's reports per
+year and event type (from `entity_counts`, the same confident counts as the device pages; about
+0.01 GB more per build), and `product_codes` FDA's name for every product code. The names come from
+[`product_codes.json`](device_search/product_codes.json), a dated snapshot of openFDA's device
+classification (7,106 codes, FDA date 2026-11-30), refreshed with `python
+scripts/fetch_product_codes.py` (public download, no API key). [`device_types.py`](device_search/device_types.py)
+turns a device type in a question into product codes: "product code LZG"; then
+[`device_types.json`](device_search/device_types.json), hand-checked types FDA's names do not
+say word for word (cpap → BZD; cgm → QBJ, MDS, …; hip implant → every "Prosthesis, Hip, …" code);
+then FDA names that contain every word (at most 25 codes). A lone code that is also a type word
+is read as the type: "cgm" and "icd" are FDA codes for an immunology test and a stain.
+
 **Entries:** every device, product code and manufacturer in `entity_catalog`, with the query
 layer's `entity_type` and `entity_id`. Devices also carry their model numbers and UDIs.
 [`aliases.json`](device_search/aliases.json) maps names users type to names in the data

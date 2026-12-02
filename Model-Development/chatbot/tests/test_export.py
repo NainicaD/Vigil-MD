@@ -160,7 +160,7 @@ def test_the_recalls_table_and_its_indexes_are_created(index_path):
     assert con.execute("SELECT COUNT(*) FROM recalls").fetchone()[0] == len(FIXTURE_RECALLS)
     assert con.execute("SELECT COUNT(*) FROM recalls WHERE category IS NULL OR category = ''"
                        ).fetchone()[0] == 0
-    assert bi.INDEX_VERSION == 4
+    assert bi.INDEX_VERSION >= 4                      # recalls and their indexes since version 3-4
 
 
 def test_category_comes_from_the_mapping_file():
