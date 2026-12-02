@@ -25,6 +25,7 @@ its products. A scope that names neither is not guessed: SCOPE_UNKNOWN asks.
 from __future__ import annotations
 
 import datetime as dt
+import re
 import sqlite3
 from dataclasses import dataclass, field
 
@@ -36,6 +37,40 @@ from export.data import recall_where
 from export.filters import CATEGORY_SLUGS, Filters
 
 REPORT_METRICS = ("reports", "deaths", "injuries", "malfunctions")
+# GUDID brand names that name no product ("NA": 289 devices with 113,108 reports on PROD,
+# 2026-12-02). Their reports are real (UDI links), so a report ranking shows them as an unnamed
+# device of their company. A recall ranking leaves them out, with the generic words below: their
+# recalls were matched by that word in the recall text (entity_recalls), which says nothing.
+PLACEHOLDER_NAMES = ("na", "n/a", "n.a.", "n a", "none", "unknown", "null", "not applicable",
+                     "no brand", "-", "--", "---", "tbd", ".")
+GENERIC_NAMES = ("generic", "no name")
+
+
+def generic_brand(title: str | None) -> bool:
+    """A brand that is only device words ("VENTILATOR", "Instrument", "infusion pump"): every
+    word is in FDA's product code names. Such a brand is linked to every recall whose text has the
+    word, so a recall ranking leaves it out. Real brands (MEDLINE, VITROS, Impella) are not FDA
+    vocabulary. Pure but for the FDA names."""
+    ws = re.findall(r"[a-z0-9]+", (title or "").lower())
+    vocab = _fda_vocabulary()
+
+    def device_word(w: str) -> bool:
+        # as written, or a regular plural ("screws", "boxes"); "vitros" is not "vitro" + s
+        return (w in vocab or (w.endswith("es") and w[:-2] in vocab)
+                or (w.endswith("s") and w[:-1] in vocab and not w[:-1].endswith("o")))
+    return bool(ws) and all(device_word(w) for w in ws)
+
+
+def _fda_vocabulary() -> frozenset[str]:
+    """The words of FDA's product code names, as written (lower case)."""
+    global _VOCAB
+    if _VOCAB is None:
+        _VOCAB = frozenset(w for n, _ in device_types.product_codes().values()
+                           for w in re.findall(r"[a-z0-9]+", n.lower()))
+    return _VOCAB
+
+
+_VOCAB: frozenset[str] | None = None
 CODES_LISTED = 5               # product codes named in the answer; the rest as "and N more"
 
 
@@ -218,15 +253,20 @@ def rank_recalls(con: sqlite3.Connection, intent: intents.Intent, scope: Scope) 
                           f"{' AND' if where else ' WHERE'} product_code IS NOT NULL "
                           f"GROUP BY product_code ORDER BY value DESC, product_code LIMIT ?", [*args, top])
         return Result(_rows(cur))
-    # devices: the recalls linked to each device page
+    # devices: the recalls linked to each device page. Counted on recall_links' key (entry ids
+    # 'device|...'), names joined for the counted rows only; without a filter no recalls scan.
     co_sql, co_args = _company_sql("e.company_norm", scope.company_words)
+    skip = PLACEHOLDER_NAMES + GENERIC_NAMES
+    in_sql = f" AND l.recall_number IN (SELECT recall_number FROM recalls{where})" if where else ""
     cur = con.execute(
-        f"WITH r AS (SELECT recall_number FROM recalls{where}) "
-        f"SELECT e.kind, e.id, e.entity_id, e.title, e.subtitle, COUNT(DISTINCT l.recall_number) AS value "
-        f"FROM recall_links AS l JOIN r ON r.recall_number = l.recall_number "
-        f"JOIN entities AS e ON e.id = l.entry_id WHERE e.kind = 'device'{co_sql} "
-        f"GROUP BY e.id ORDER BY value DESC, e.title LIMIT ?", [*args, *co_args, top])
-    return Result(_rows(cur))
+        f"WITH c AS (SELECT l.entry_id, COUNT(DISTINCT l.recall_number) AS value FROM recall_links AS l "
+        f"WHERE l.entry_id >= 'device|' AND l.entry_id < 'device}}'{in_sql} GROUP BY l.entry_id) "
+        f"SELECT e.kind, e.id, e.entity_id, e.title, e.subtitle, c.value FROM c "
+        f"JOIN entities AS e ON e.id = c.entry_id "
+        f"WHERE lower(trim(e.title)) NOT IN ({','.join('?' * len(skip))}){co_sql} "
+        f"ORDER BY c.value DESC, e.title LIMIT ?", [*args, *skip, *co_args, top * 20])
+    rows = [r for r in _rows(cur) if not generic_brand(r["title"])][:top]
+    return Result(rows, note_key="device_recalls")
 
 
 # ── text ──────────────────────────────────────────────────────────────────────
@@ -304,13 +344,19 @@ def render(intent: intents.Intent, scope: Scope, result: Result, today: dt.date)
         items = []
         for r in result.rows:
             sub = _subtitle(r)
-            sub = f" ({sub})" if sub and sub != r["title"] else ""
-            items.append(f"- **{r['title']}**{sub}: {r['value']:,} {_one(unit) if r['value'] == 1 else unit}")
+            title = r["title"]
+            if r.get("kind") == "device" and (title or "").strip().lower() in PLACEHOLDER_NAMES:
+                title = templates.RANKING_UNNAMED
+                sub = f"{sub}, {templates.RANKING_NO_BRAND}" if sub else templates.RANKING_NO_BRAND
+            sub = f" ({sub})" if sub and sub != title else ""
+            items.append(f"- **{title}**{sub}: {r['value']:,} {_one(unit) if r['value'] == 1 else unit}")
         sections.append({"kind": "ranking", "text": head + "\n" + "\n".join(items)})
     codes = _codes_line(scope)
     notes = [codes] if codes else []
     if intent.metric == "recalls":
         notes.append(templates.RANKING_NOTES["recalls"])
+        if result.note_key == "device_recalls":
+            notes.append(templates.RANKING_NOTES["device_recalls"])
     else:
         notes.append(templates.RANKING_NOTES[target if target in templates.RANKING_NOTES else "device"])
         notes.append(templates.DISCLAIMER)

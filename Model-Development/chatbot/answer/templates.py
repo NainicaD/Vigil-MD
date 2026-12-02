@@ -277,7 +277,13 @@ RANKING_NOTES = {
     'product_code': 'Product code counts are the reports filed under each FDA product code.',
     'recalls': ('Each recalled product counts once, as in the recall finder. A recall describes '
                 'a problem the company or FDA found, not how often it happened.'),
+    'device_recalls': ('A device is linked to a recall by its product code and its brand name in '
+                       'the recall text, as on its device page. Devices whose brand name is missing '
+                       'or consists of device words (such as "NA" or "Ventilator") are left out of '
+                       'this list: any recall that mentions the word would count for them.'),
 }
+RANKING_UNNAMED = 'Unnamed device'
+RANKING_NO_BRAND = 'no brand name in GUDID'
 RANKING_SCOPE_UNKNOWN = ('I could not tell which device type or company "{phrase}" is. Try a '
                          'device type such as insulin pump or CPAP, a company name, or an FDA '
                          'product code such as LZG.')

@@ -16,6 +16,8 @@ ENTITIES = [
     ("device|dev:pumpB", "device", "dev:pumpB", "PumpB", "Tandem Diabetes Care", "tandem diabetes care", "LZG,PKU", 50, 4, 5),
     ("device|dev:cpap", "device", "dev:cpap", "SleepBox", "Respironics, Inc.", "respironics", "BZD", 300, 2, 30),
     ("device|dev:app", "device", "dev:app", "PumpApp", "MEDTRONIC MINIMED, INC.", "medtronic minimed", "PKU", 40, 0, 1),
+    ("device|dev:na", "device", "dev:na", "NA", "DEPUY (IRELAND)", "depuy ireland", "LZG", 70, 6, 3),
+    ("device|dev:vent", "device", "dev:vent", "VENTILATOR", "Zoll Medical", "zoll medical", "BZD", 5, 0, 0),
     ("manufacturer|medtronic minimed", "manufacturer", "medtronic minimed", "MEDTRONIC MINIMED", "LZG, PKU",
      "medtronic minimed", "LZG,PKU", 140, 9, 21),
     ("manufacturer|respironics", "manufacturer", "respironics", "RESPIRONICS", "BZD", "respironics", "BZD", 300, 2, 30),
@@ -26,7 +28,8 @@ ENTITIES = [
 YEARS = [
     ("device|dev:pumpA", "device", 2024, 60, 5, 10, 45), ("device|dev:pumpA", "device", 2025, 40, 4, 10, 26),
     ("device|dev:pumpB", "device", 2025, 50, 4, 5, 41), ("device|dev:cpap", "device", 2025, 300, 2, 30, 268),
-    ("device|dev:app", "device", 2025, 40, 0, 1, 39),
+    ("device|dev:app", "device", 2025, 40, 0, 1, 39), ("device|dev:na", "device", 2025, 70, 6, 3, 61),
+    ("device|dev:vent", "device", 2025, 5, 0, 0, 5),
     ("manufacturer|medtronic minimed", "manufacturer", 2025, 140, 9, 21, 110),
     ("manufacturer|respironics", "manufacturer", 2025, 300, 2, 30, 268),
     ("product_code|LZG", "product_code", 2025, 150, 13, 25, 112), ("product_code|BZD", "product_code", 2025, 300, 2, 30, 268),
@@ -40,7 +43,10 @@ RECALLS = [
     ("Z-5", "Class I", "2021-02-01", "Terminated", "SleepBox", "Philips Respironics", "r", "Component", "a", "BZD", "respironics", "Component or supplier"),
 ]
 LINKS = [("device|dev:pumpA", "Z-1"), ("device|dev:pumpA", "Z-2"), ("device|dev:pumpB", "Z-3"),
-         ("device|dev:cpap", "Z-4"), ("device|dev:cpap", "Z-5")]
+         ("device|dev:cpap", "Z-4"), ("device|dev:cpap", "Z-5"),
+         # a placeholder and a generic brand, linked to recalls by a word in the recall text
+         ("device|dev:na", "Z-1"), ("device|dev:na", "Z-2"), ("device|dev:na", "Z-3"),
+         ("device|dev:vent", "Z-1"), ("device|dev:vent", "Z-4"), ("device|dev:vent", "Z-5")]
 
 
 def _index(tmp_path, years=True):
@@ -78,8 +84,8 @@ def titles(out):
 
 def test_devices_of_a_type_in_a_year(con):
     out = ask(con, "Which insulin pumps had the most deaths in 2025?")
-    assert out["status"] == "ranking" and titles(out) == ["PumpA", "PumpB"]
-    assert [r["value"] for r in out["ranking"]["rows"]] == [4, 4]            # ties: by name
+    assert out["status"] == "ranking" and titles(out) == ["NA", "PumpA", "PumpB"]
+    assert [r["value"] for r in out["ranking"]["rows"]] == [6, 4, 4]         # ties: by name
     text = "\n".join(s["text"] for s in out["sections"])
     assert "**Devices with the most death reports in 2025** (insulin pump):" in text
     assert "FDA product codes counted: LZG (Pump, Infusion, Insulin)" in text
@@ -94,7 +100,7 @@ def test_all_years_add_up_and_zero_rows_are_left_out(con):
 def test_companies_within_a_device_type_count_their_devices(con):
     out = ask(con, "Which insulin pump makers have the most death reports?")
     assert [(r["title"], r["value"]) for r in out["ranking"]["rows"]] == \
-        [("MEDTRONIC MINIMED, INC.", 9), ("Tandem Diabetes Care", 4)]
+        [("MEDTRONIC MINIMED, INC.", 9), ("DEPUY (IRELAND)", 6), ("Tandem Diabetes Care", 4)]
     assert "counting the reports of their devices with these product codes" in out["sections"][0]["text"]
 
 
@@ -188,7 +194,7 @@ def test_the_chatbot_answers_a_ranking_without_bigquery(con):
     bot = pipeline.Chatbot(FakeRouter(['counts']), IndexWith(con), test_query_layer.backend(client))
     out = bot.answer('Which insulin pumps had the most deaths in 2025?')
     assert out['status'] == 'ranking' and out['intent_used'] is True
-    assert [r['title'] for r in out['ranking']['rows']][0] == 'PumpA'
+    assert [r['title'] for r in out['ranking']['rows']] == ['NA', 'PumpA', 'PumpB']
     assert client.calls == []
 
 
@@ -197,3 +203,27 @@ def test_a_ranking_question_with_advice_is_not_ranked(con):
     bot = pipeline.Chatbot(FakeRouter(['out_of_scope']), IndexWith(con), test_query_layer.backend(FakeClient(rows={})))
     out = bot.answer('Which insulin pumps had the most deaths in 2025?')
     assert out['status'] != 'ranking' and out['ranking'] is None
+
+
+def test_a_placeholder_brand_is_shown_as_an_unnamed_device_of_its_company(con):
+    out = ask(con, "Which insulin pumps had the most deaths in 2025?")
+    first = out["sections"][0]["text"].splitlines()[1]
+    assert first == "- **Unnamed device** (DEPUY (IRELAND), no brand name in GUDID): 6 death reports"
+
+
+def test_recall_rankings_leave_out_placeholder_and_generic_brands(con):
+    out = ask(con, "What's the most recalled device in the database?")
+    assert "NA" not in titles(out) and "VENTILATOR" not in titles(out)        # 3 links each
+    assert titles(out)[:2] == ["PumpA", "SleepBox"]
+    assert templates.RANKING_NOTES["device_recalls"] in out["sections"][-1]["text"]
+
+
+@pytest.mark.parametrize("title,generic", [
+    ("VENTILATOR", True), ("Instrument", True), ("INSTRUMENTS", True), ("infusion pump", True),
+    ("Pedicle Screws", True), ("Extension Set", True),
+    ("MEDLINE", False), ("VITROS", False), ("Impella", False), ("Expo™", False), ("DreamStation", False),
+    ("", False), (None, False),
+])
+def test_generic_brand(title, generic):
+    # every word in FDA's product code names, as written ("vitros" is not "vitro" + s)
+    assert rankings.generic_brand(title) is generic, title

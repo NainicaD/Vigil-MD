@@ -85,7 +85,11 @@ and the answer lists them with FDA's names; a company is matched by the start of
 reports of their devices with those codes, and the answer says so. A scope that names neither
 gets status `ranking_scope`, a question back, never a guess. An index older than version 5 answers
 all-time rankings of reports, deaths and injuries and says that years and malfunctions need a
-newer index. Every answer ends with what was counted and "report counts are not failure rates".
+newer index. A device whose GUDID brand is a placeholder ("NA": 289 devices, 113,108 reports on
+PROD) is shown as "Unnamed device" of its company; recall rankings leave out such devices and
+brands made of FDA device words ("VENTILATOR", "Instrument": every word in FDA's product code
+names), because the recall links match brand words in the recall text. Every answer ends with
+what was counted and "report counts are not failure rates".
 `ranking` in the answer holds the rows (kind, id, title, value) for links on the website. The
 other kinds are recorded only; their answers are added one by one.
 
