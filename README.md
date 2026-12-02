@@ -44,6 +44,7 @@ GitHub signs in to Google Cloud without any stored password or key.
 | What | Where |
 |---|---|
 | Code, tests and documentation | This repository |
+| Open issues and pending work | [`ISSUES.md`](ISSUES.md) |
 | FDA data | Google Cloud Storage (original files) and BigQuery (warehouse) |
 | Experiment history | MLflow ([`Model-Development/MLFLOW.md`](Model-Development/MLFLOW.md)) |
 | Approved models | Google Cloud Artifact Registry, repository `vigil-md-models` |

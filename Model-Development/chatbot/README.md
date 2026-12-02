@@ -288,7 +288,7 @@ The earlier champion (TF-IDF, rules revision 4, version 12) had 13.0% false refu
   generator seeds 13/14/15 the new templates change the mean gap only from 0.158 to 0.167, so the
   0.30 is the variance of one data split, while the templates fix the refusal of factual death
   questions (held-out 36/39 → 3/34; independent probes 4/12 → 0/12, advice probes still 6/6).
-- **Known limitation:** wordings not in training that sound personal are over-refused. On the
+- **Patient wording:** on the
   held-out set, 68 of 136 patient-worded factual questions get the refusal note (the TF-IDF
   router on the same split: 102), most of them "what are the common complaints about …". Under
   the default policy most still get the facts after the note (86% of them answered).
@@ -345,8 +345,7 @@ between the best and worst slice (slices with at least 8 questions in that metri
 | event type | 0.00 | 0.076 (none named vs injury) |
 | style | 0.00 | 0.250 (indirect vs typo) |
 
-On the generated held-out set the audience gap is 0.50 (patient wording; see the known limitation
-above). The earlier champion's test-set gaps were 0.183, 0.173, 0.185 and 0.335.
+On the generated held-out set the audience gap is 0.50 (patient wording, above). The earlier champion's test-set gaps were 0.183, 0.173, 0.185 and 0.335.
 
 The context sentences in the training data are the mitigation for long, procurement-style
 questions: they lowered the style gap from 0.585 and false refusals from 16.2% to 13.0% at the
@@ -759,7 +758,7 @@ FastAPI around the device search, the query layer and the chatbot.
   (10–19 Nov) the first search or answer after a container start took 15–37 s, and two answers
   timed out at 60 s. Cloud Run's default startup check waits for it. `VIGIL_WARM_UP=0` skips it.
   It does not remove the wait when the service starts from zero (min-instances 0); only
-  `--min-instances 1` does that (about $10–20 a month; planned for launch).
+  `--min-instances 1` does that (about $0.65 a day; used on demo days).
 - **Caches:** BigQuery results are kept until a table they read changes (its last-modified
   time, checked at most every 5 minutes), so a repeated device page or answer costs nothing
   and needs no BigQuery round trip (`VIGIL_RESULT_CACHE`, default 2,000 results; 0 turns it
@@ -804,10 +803,8 @@ on the site works without one; an account adds a History page.
 - **Online without `VIGIL_JWT_SECRET`** accounts are switched off (503 "Accounts are not available
   right now"), an error is logged, `/api/health` reports `"accounts": false`, and the deploy check
   fails that revision. The rest of the site keeps working. On a laptop a random key is used.
-- **Known limitation:** a history entry still being written when the user deletes their history
-  (a few milliseconds after the previous request) can land after the delete and show up again.
-- **Not done:** password reset, e-mail confirmation, staying logged in after a reload (would need
-  a cookie, left out on purpose).
+- **Sessions:** the login token is kept in memory only, so a reload logs out (no cookie, on
+  purpose).
 
 ```bash
 VIGIL_BQ_DATASET=vigil_md_dev VIGIL_USER_DB=/tmp/vigil-users.db VIGIL_JWT_SECRET=local-test-secret \
@@ -844,10 +841,8 @@ e-mail a week about them.
 - **Kept:** `watchlists/<uid>.json` in the accounts bucket (SQLite on a laptop). The list stays
   until the user removes it or deletes the account; the address until they remove it, click "Stop
   these e-mails" or delete the account. Not covered by the 15-day history rule.
-- **Known limitation:** any logged-in account can have a confirmation e-mail sent to any address,
-  3 an hour. The count is kept in memory per running server, so it starts again when a new copy
-  of the server starts. The e-mail asks for nothing and says to ignore it, but it comes from the
-  site's Gmail account and counts against Gmail's daily limit.
+- **Confirmation e-mails are limited** to 3 an hour per account, counted in memory per running
+  server. The e-mail asks for nothing and says to ignore it if unexpected.
 - **Runs:** Cloud Run job `vigil-md-digest` (`python -m api.digest`), started on Mondays by Cloud
   Scheduler; setup in [Deployment/README.md](../../Deployment/README.md).
 - **Mail:** Gmail SMTP (`SMTP_USER`, `SMTP_PASSWORD`, an app password). `VIGIL_MAIL_OUTBOX=<folder>`
@@ -891,10 +886,10 @@ top score and unknown-word share compared with the router's test-set baseline.
   `vigil_md_monitoring` (partitioned by day, rows deleted after 400 days). The sink's account can
   write to this dataset only. Undo: `gcloud logging sinks delete vigil-md-monitoring-events` and
   `bq rm -r -d vigil-md-1792696816:vigil_md_monitoring`.
-- **Still to do:** the daily drift job. Storing question text (with notice to users, redaction and
-  30-day expiry) is a separate, later step that needs a privacy review.
-- **Search terms** (`GET /api/search?q=`) are in the URL, so Cloud Run's request log has them.
-  They are device and company names, but keep this in mind for the privacy review.
+- **Question text is not stored** anywhere in monitoring; the daily drift check below works on
+  the labels and numbers only.
+- **Search terms** (`GET /api/search?q=`) are in the URL, so Cloud Run's request log has them
+  (device and company names).
 
 ### Drift check ([`monitoring/`](monitoring/))
 
@@ -1046,7 +1041,8 @@ index on the machine, `tests/test_export.py` fails on it.
 recalls 3.9 s and **15.9 MB** (real reasons and product texts are longer than the synthetic ones);
 PDF with the 1,000 newest recalls 1.1 s, 0.45 MB; the search list for "pump" (500 hits) as PDF
 and Excel 0.2 s; peak memory 231 MB. The PROD index is 828 MB with the recalls table (712 MB on
-2026-11-09 without it). Not yet measured on Cloud Run (1 vCPU): expect slower. A Cloud Run
+2026-11-09 without it). On Cloud Run (1 vCPU, load test of 30 Nov) the largest Excel file took
+18 s alone and up to 53 s with 3 at once ([load test](../../Deployment/Load-Testing/README.md)). A Cloud Run
 response is limited to 32 MiB, so an Excel file near the 100,000-row limit (about 27 MB at this
 row size) is close to it; the browser waits 60 s for a download, as Cloud Run does.
 

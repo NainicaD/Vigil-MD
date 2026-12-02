@@ -351,8 +351,9 @@ run names the bundle in use.
 - Cloud Run metrics (requests, latency, instances, CPU, memory) in Cloud Monitoring.
 - Uptime check "vigil-md health" on `/api/health` every 5 minutes, with the alert policy
   "vigil-md uptime check failing" (e-mail channel "Vigil MD alerts").
-- BigQuery: the project's daily query quota (`deployment/public_access.sh quota`). No budget alert
-  yet: the Cloud Billing Budget API is not enabled (`public_access.sh budget` needs it).
+- BigQuery: the project's daily query quota (`deployment/public_access.sh quota`).
+- Budget: "vigil-md credits" ($40, e-mails at 25, 50 and 75%), set in the Cloud console.
+  `public_access.sh budget` creates one from the command line; it needs the Cloud Billing Budget API.
 
 ## 7. Retraining [§5.3, §5.4, §8.6]
 
@@ -409,18 +410,7 @@ connection to the search index.
   visitors can spend. A matching retrain reads about 0.6 GB; re-scoring PROD with a new
   matching model up to about 18 GB.
 
-## 12. Known limitations
+## 12. Open issues
 
-- The matching retraining loop has not run end to end live. Training, the gate and publishing ran
-  in CI on the push of 30 Nov (v1.1.3 published); the Airflow trigger, its cooldown and e-mails,
-  the drift trigger of `matching-monitoring.yml` and `sync_bundle` taking a new version are covered
-  by tests but have not yet run live.
-- `matching-monitoring.yml` has no 7-day cooldown yet (the Airflow trigger has one).
-- The router is not retrained automatically (section 7).
-- `router-monitoring.yml` checks only when the repository variable `GCP_MONITOR_SA` is set;
-  without it the daily run passes and says so on its run page.
-- The deployment has not yet been replicated on a fresh machine (the guidelines' video, §7).
-- No budget alert (section 6.3); visitors' spending is bounded by the per-question cap, the rate
-  limits, 2 instances and the daily quota.
-- Accounts: no password reset or e-mail confirmation; a reload logs out; the log-in and sign-up
-  limits are per instance and per address (shared networks share them).
+Open issues, pending work and known limitations of the deployment are tracked in
+[`ISSUES.md`](../ISSUES.md) at the repository root.

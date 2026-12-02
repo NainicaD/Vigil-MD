@@ -292,8 +292,5 @@ Tests sit next to the code they test (`*.test.ts(x)`).
 | Footer, disclaimer, UDI note and sources always shown; no judgement wording, ratings or danger colours | [Rules](#rules-the-code-follows) |
 | Safe Markdown rendering (test included); no raw HTML from responses | `SafeText.test.tsx`, ESLint rule |
 | No secrets, no analytics, no storage of questions | [Rules](#rules-the-code-follows), ESLint rules |
-| Works at phone width and by keyboard | Checked by hand in the browser (2026-11-09): keyboard use works; phone width works, layout to be refined later |
+| Works at phone width and by keyboard | Checked by hand in the browser (2026-11-09) |
 | README; lint and tests pass | this file, [Checks](#checks) |
-
-**Later:** polish the layout at phone width (it works, but has not been designed in detail),
-and replace `src/mocks/` with the real example responses when the team sends them.
