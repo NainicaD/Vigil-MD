@@ -96,8 +96,9 @@ def difference_lines(tbl: dict, metric: str | None = None) -> list[str]:
     return lines
 
 
-def render(tbl: dict, facts_list: list[dict], metric: str | None = None) -> str:
-    """The comparison as chat text: one list line per fact, the difference lines, the notes."""
+def section(tbl: dict, facts_list: list[dict], metric: str | None = None) -> dict:
+    """The comparison section: `text` (the whole answer as chat text: one list line per fact, the
+    difference lines, the notes) and, for the website, `table`, `differences` and `notes`."""
     names = [c["title"] for c in tbl["columns"]]
     lines = [templates.COMPARE_TITLE]
     for r in tbl["rows"]:
@@ -106,6 +107,17 @@ def render(tbl: dict, facts_list: list[dict], metric: str | None = None) -> str:
     if diff:
         lines.append("")
         lines += diff
+    notes = _notes(tbl, facts_list)
+    return {"kind": "compare", "text": "\n".join(lines) + "\n\n" + notes, "table": tbl,
+            "title": templates.COMPARE_TITLE, "differences": diff, "notes": notes}
+
+
+def render(tbl: dict, facts_list: list[dict], metric: str | None = None) -> str:
+    """The comparison as chat text (section()['text'])."""
+    return section(tbl, facts_list, metric)["text"]
+
+
+def _notes(tbl: dict, facts_list: list[dict]) -> str:
     codes = [set((f["entity"].get("product_codes") or [])) for f in facts_list
              if f["entity"]["type"] == "device"]
     notes = []
@@ -116,4 +128,4 @@ def render(tbl: dict, facts_list: list[dict], metric: str | None = None) -> str:
     if any(c["type"] == "device" for c in tbl["columns"]):
         notes.append(templates.COMPARE_DEVICE_LINKS)
     notes.append(templates.COMPARE_NOTE)
-    return "\n".join(lines) + "\n\n" + " ".join(notes)
+    return " ".join(notes)

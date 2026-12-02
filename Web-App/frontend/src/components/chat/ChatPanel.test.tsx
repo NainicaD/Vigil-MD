@@ -13,6 +13,10 @@ import answeredLong from "../../mocks/answers/answered-long.json";
 import withRefusal from "../../mocks/answers/answered-with-refusal.json";
 import answered from "../../mocks/answers/answered.json";
 import budget from "../../mocks/answers/budget.json";
+import compareTable from "../../mocks/answers/compare-table.json";
+import ranking from "../../mocks/answers/ranking.json";
+import rankingRecalls from "../../mocks/answers/ranking-recalls.json";
+import rankingYears from "../../mocks/answers/ranking-years.json";
 import error from "../../mocks/answers/error.json";
 import help from "../../mocks/answers/help.json";
 import needDevice from "../../mocks/answers/need_device.json";
@@ -302,5 +306,65 @@ describe("chat behaviour (handover §3, §5)", () => {
     await ask("What do reports say about the GlucoSense insulin system?");
     await waitFor(() => expect(lastReply()).toHaveTextContent("<script>alert('x')</script>"));
     expect(lastReply().querySelector("script, img, a[href^='https://example.org']")).toBeNull();
+  });
+});
+
+
+describe("rankings and comparisons (answer data)", () => {
+  it("shows a ranking's rows in order, as links to their pages", async () => {
+    reply(ranking);
+    renderPanel();
+    await ask("Which insulin pumps had the most deaths in 2025?");
+    await waitFor(() => expect(lastReply().querySelector(".ranking-list")).not.toBeNull());
+    const items = within(lastReply()).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Unnamed device");
+    expect(items[0]).toHaveTextContent("6 death reports");
+    const links = within(lastReply().querySelector(".ranking-list")!).getAllByRole("link");
+    expect(links[0]).toHaveAttribute("href", "/device/device/dev%3Ana");
+    expect(lastReply()).toHaveTextContent("Devices with the most death reports in 2025");
+    expect(lastReply()).toHaveTextContent("FDA product codes counted");            // the note section
+    expect(within(lastReply()).queryByText(/recall finder/i)).toBeNull();
+  });
+
+  it("offers the recall finder with the ranking's filters", async () => {
+    reply(rankingRecalls);
+    renderPanel();
+    await ask("Top 3 manufacturers by Class I recalls since 2022");
+    const finder = await within(lastReply()).findByRole("link", { name: "Open these recalls in the recall finder" });
+    expect(finder).toHaveAttribute("href", "/recalls?class=I&year_from=2022");
+    const firm = within(lastReply().querySelector(".ranking-list")!).getAllByRole("link")[0]!;
+    expect(firm.getAttribute("href")).toMatch(/^\/recalls\?class=I&year_from=2022&manufacturer=/);
+  });
+
+  it("links each year of a recall ranking to that year in the finder", async () => {
+    reply(rankingYears);
+    renderPanel();
+    await ask("What year had the most device recalls?");
+    await waitFor(() => expect(lastReply().querySelector(".ranking-list")).not.toBeNull());
+    const first = within(lastReply().querySelector(".ranking-list")!).getAllByRole("link")[0]!;
+    expect(first.getAttribute("href")).toMatch(/^\/recalls\?year_from=(\d{4})&year_to=\1$/);
+  });
+
+  it("shows a comparison as a table with the entries as linked column headings", async () => {
+    reply(compareTable);
+    renderPanel();
+    await ask("Compare deaths for the DreamStation vs the AirSense 10");
+    const table = await within(lastReply()).findByRole("table");
+    const heads = within(table).getAllByRole("columnheader");
+    expect(heads).toHaveLength(3);
+    expect(within(heads[1]!).getByRole("link")).toHaveAttribute("href", "/device/device/dev%3Af0cdc15b4d63");
+    expect(within(table).getByRole("rowheader", { name: "Death reports" })).toBeInTheDocument();
+    expect(lastReply()).toHaveTextContent("Counts are reports, not failure rates");
+    expect(lastReply().querySelector(".safe-text ul")).toBeNull();                 // no list copy of the table
+  });
+
+  it("falls back to the text when an answer has no data", async () => {
+    const { ranking: _drop, ...noData } = ranking as Record<string, unknown>;
+    reply(noData);
+    renderPanel();
+    await ask("Which insulin pumps had the most deaths in 2025?");
+    await waitFor(() => expect(lastReply()).toHaveTextContent("Unnamed device"));
+    expect(lastReply().querySelector(".ranking-list")).toBeNull();
+    expect(lastReply().querySelector(".safe-text li")).not.toBeNull();
   });
 });

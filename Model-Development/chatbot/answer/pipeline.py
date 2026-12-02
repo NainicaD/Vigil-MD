@@ -352,9 +352,7 @@ class Chatbot:
         if comparing:
             compared = [f for f in collected if f['entity']['found']][:compare.MAX_ENTRIES]
             if len(compared) >= 2:
-                tbl = compare.table(compared)
-                sections.append({'kind': 'compare', 'table': tbl,
-                                 'text': compare.render(tbl, compared, intent.metric)})
+                sections.append(compare.section(compare.table(compared), compared, intent.metric))
                 out['intent_used'] = True
             else:   # fewer than two found: the found entry's own sections, as without a table
                 for facts in compared:

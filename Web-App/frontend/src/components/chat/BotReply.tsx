@@ -1,9 +1,11 @@
 import { Link } from "react-router-dom";
-import type { AnswerSection, SearchMatch } from "../../api/types";
+import type { AnswerResponse, AnswerSection, SearchMatch } from "../../api/types";
 import type { Turn } from "../../chat/chatStore";
 import { sectionsToShow } from "../../lib/answer";
 import { paths } from "../../routes";
 import { SafeText } from "../SafeText";
+import { CompareSection } from "./CompareSection";
+import { RankingSection } from "./RankingSection";
 
 export const LOOKING_UP_MESSAGE = "Looking this up…";
 
@@ -44,7 +46,7 @@ export function BotReply({ turn, busy, onChoose, onRetry, onNavigate }: Props) {
   return (
     <div className="reply" data-status={r.status}>
       {sectionsToShow(r).map((s, i) => (
-        <Section key={i} section={s} />
+        <Section key={i} section={s} response={r} onNavigate={onNavigate} />
       ))}
 
       {r.status === "ambiguous" && (
@@ -62,7 +64,23 @@ export function BotReply({ turn, busy, onChoose, onRetry, onNavigate }: Props) {
   );
 }
 
-function Section({ section }: { section: AnswerSection }) {
+function Section({
+  section,
+  response,
+  onNavigate,
+}: {
+  section: AnswerSection;
+  response: AnswerResponse;
+  onNavigate?: () => void;
+}) {
+  // A ranking or a comparison with its data: links and a table. Without the data (an older
+  // answer, history), the text below, as before.
+  if (section.kind === "ranking" && response.ranking && response.ranking.rows.length > 0) {
+    return <RankingSection ranking={response.ranking} onNavigate={onNavigate} />;
+  }
+  if (section.kind === "compare" && section.table && section.table.columns.length > 0) {
+    return <CompareSection section={section} table={section.table} onNavigate={onNavigate} />;
+  }
   if (section.kind === "medical_refusal") {
     // Fixed text, shown first and unchanged; a calm note, not an error (handover §4).
     return <SafeText className="section refusal-note" text={section.text} />;

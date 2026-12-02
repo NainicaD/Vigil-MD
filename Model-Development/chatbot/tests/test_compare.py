@@ -126,3 +126,11 @@ def test_an_entry_the_search_cannot_settle_is_asked_about():
     bot, _, _ = ta.make_bot([], resolution=ambiguous)
     out = bot.answer("DreamStation vs AirSense 10")
     assert out["status"] == "ambiguous"                     # "which one?", not "unclear"
+
+
+def test_the_section_has_the_table_the_lines_and_the_notes_apart():
+    sec = compare.section(compare.table([A, B]), [A, B], "deaths")
+    assert sec["kind"] == "compare" and sec["title"] == templates.COMPARE_TITLE
+    assert sec["differences"][0].startswith("DreamStation has more death reports")
+    assert sec["notes"].endswith(templates.COMPARE_NOTE)
+    assert sec["text"] == compare.render(sec["table"], [A, B], "deaths")

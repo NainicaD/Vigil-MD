@@ -1,0 +1,50 @@
+{
+  "status": "ranking",
+  "text": "**Companies with the most Class I recalls since 2022**:\n- **Medtronic MiniMed**: 1 Class I recall\n- **Tandem**: 1 Class I recall\n\nEach recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened.",
+  "sections": [
+    {
+      "kind": "ranking",
+      "text": "**Companies with the most Class I recalls since 2022**:\n- **Medtronic MiniMed**: 1 Class I recall\n- **Tandem**: 1 Class I recall"
+    },
+    {
+      "kind": "note",
+      "text": "Each recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened."
+    }
+  ],
+  "ranking": {
+    "target": "manufacturer",
+    "metric": "recalls",
+    "year_from": 2022,
+    "year_to": null,
+    "recall_class": "Class I",
+    "category": null,
+    "codes": [],
+    "company": [],
+    "problem": null,
+    "heading": "**Companies with the most Class I recalls since 2022**:",
+    "finder": {
+      "class": "I",
+      "year_from": 2022
+    },
+    "rows": [
+      {
+        "kind": "manufacturer",
+        "id": "manufacturer|medtronic minimed",
+        "entity_id": "medtronic minimed",
+        "value": 1,
+        "title": "Medtronic MiniMed",
+        "subtitle": null,
+        "unit": "Class I recall"
+      },
+      {
+        "kind": "manufacturer",
+        "id": "manufacturer|tandem diabetes care",
+        "entity_id": "tandem diabetes care",
+        "value": 1,
+        "title": "Tandem",
+        "subtitle": null,
+        "unit": "Class I recall"
+      }
+    ]
+  }
+}

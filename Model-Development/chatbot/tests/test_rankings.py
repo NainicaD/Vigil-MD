@@ -84,7 +84,7 @@ def titles(out):
 
 def test_devices_of_a_type_in_a_year(con):
     out = ask(con, "Which insulin pumps had the most deaths in 2025?")
-    assert out["status"] == "ranking" and titles(out) == ["NA", "PumpA", "PumpB"]
+    assert out["status"] == "ranking" and titles(out) == ["Unnamed device", "PumpA", "PumpB"]
     assert [r["value"] for r in out["ranking"]["rows"]] == [6, 4, 4]         # ties: by name
     text = "\n".join(s["text"] for s in out["sections"])
     assert "**Devices with the most death reports in 2025** (insulin pump):" in text
@@ -194,7 +194,7 @@ def test_the_chatbot_answers_a_ranking_without_bigquery(con):
     bot = pipeline.Chatbot(FakeRouter(['counts']), IndexWith(con), test_query_layer.backend(client))
     out = bot.answer('Which insulin pumps had the most deaths in 2025?')
     assert out['status'] == 'ranking' and out['intent_used'] is True
-    assert [r['title'] for r in out['ranking']['rows']] == ['NA', 'PumpA', 'PumpB']
+    assert [r['title'] for r in out['ranking']['rows']] == ['Unnamed device', 'PumpA', 'PumpB']
     assert client.calls == []
 
 
@@ -227,3 +227,26 @@ def test_recall_rankings_leave_out_placeholder_and_generic_brands(con):
 def test_generic_brand(title, generic):
     # every word in FDA's product code names, as written ("vitros" is not "vitro" + s)
     assert rankings.generic_brand(title) is generic, title
+
+
+def test_rows_carry_what_the_website_shows_and_links_by(con):
+    out = ask(con, "Which insulin pumps had the most deaths in 2025?")
+    data = out["ranking"]
+    assert data["heading"] == "**Devices with the most death reports in 2025** (insulin pump):"
+    first = data["rows"][0]
+    assert (first["kind"], first["entity_id"], first["title"], first["unit"]) == \
+        ("device", "dev:na", "Unnamed device", "death reports")
+    assert first["subtitle"] == "DEPUY (IRELAND), no brand name in GUDID"
+    assert data["finder"] is None                                  # not a recall ranking
+    one = ask(con, "Top 3 manufacturers by Class I recalls since 2022")["ranking"]["rows"][-1]
+    assert one["unit"] == "Class I recall" and one["value"] == 1
+
+
+@pytest.mark.parametrize("q,finder", [
+    ("Top 3 manufacturers by Class I recalls since 2022", {"class": "I", "year_from": 2022}),
+    ("What year had the most device recalls?", {}),
+    ("which product codes had the most software recalls in 2025", {"category": "software", "year_from": 2025, "year_to": 2025}),
+    ("Rank insulin pump makers by number of recalls.", None),          # four product codes: no finder
+])
+def test_recall_rankings_name_the_recall_finders_filters(con, q, finder):
+    assert ask(con, q)["ranking"]["finder"] == finder

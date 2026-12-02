@@ -327,11 +327,40 @@ def _codes_line(scope: Scope) -> str | None:
         codes="; ".join(named) + (f"; and {more} more" if more > 0 else ""))
 
 
+def display(row: dict, intent: intents.Intent) -> tuple[str, str | None, str]:
+    """A row as shown: its name ("Unnamed device" for a placeholder brand), what follows the name
+    (company, FDA name or None) and the unit ("death reports" / "death report"). Pure."""
+    sub = _subtitle(row)
+    title = row["title"]
+    if row.get("kind") == "device" and (title or "").strip().lower() in PLACEHOLDER_NAMES:
+        title = templates.RANKING_UNNAMED
+        sub = f"{sub}, {templates.RANKING_NO_BRAND}" if sub else templates.RANKING_NO_BRAND
+    unit = _metric_text(intent)
+    return title, (sub if sub and sub != title else None), (_one(unit) if row["value"] == 1 else unit)
+
+
+def heading(intent: intents.Intent, scope: Scope, result: Result, today: dt.date) -> str:
+    target = "company_devices" if result.note_key == "company_devices" else intent.target
+    return templates.RANKING_TITLE[target].format(
+        metric=_metric_text(intent), years=_years_text(intent, today), scope=_scope_text(scope))
+
+
+def finder_filters(intent: intents.Intent, scope: Scope) -> dict | None:
+    """The recall finder's filters (its URL parameters) that show exactly the recalls a recall
+    ranking counted, or None when the finder cannot (more than one product code, a company
+    scope) or the ranking is not about recalls. Pure."""
+    if intent.metric != "recalls" or len(scope.codes) > 1 or scope.company_words:
+        return None
+    out = {"class": intent.recall_class.split()[-1] if intent.recall_class else None,
+           "category": intent.category, "year_from": intent.year_from, "year_to": intent.year_to,
+           "product_code": scope.codes[0] if scope.codes else None}
+    return {k: v for k, v in out.items() if v is not None}
+
+
 def render(intent: intents.Intent, scope: Scope, result: Result, today: dt.date) -> list[dict]:
     """The answer's sections: the list (or why there is none) and its notes."""
     target = "company_devices" if result.note_key == "company_devices" else intent.target
-    head = templates.RANKING_TITLE[target].format(
-        metric=_metric_text(intent), years=_years_text(intent, today), scope=_scope_text(scope))
+    head = heading(intent, scope, result, today)
     sections = []
     if result.problem:
         sections.append({"kind": "ranking", "text": getattr(templates, result.problem)})
@@ -340,16 +369,11 @@ def render(intent: intents.Intent, scope: Scope, result: Result, today: dt.date)
         sections.append({"kind": "ranking", "text": templates.RANKING_NONE.format(
             metric=_metric_text(intent), years=_years_text(intent, today), scope=_scope_text(scope))})
     else:
-        unit = _metric_text(intent)
         items = []
         for r in result.rows:
-            sub = _subtitle(r)
-            title = r["title"]
-            if r.get("kind") == "device" and (title or "").strip().lower() in PLACEHOLDER_NAMES:
-                title = templates.RANKING_UNNAMED
-                sub = f"{sub}, {templates.RANKING_NO_BRAND}" if sub else templates.RANKING_NO_BRAND
-            sub = f" ({sub})" if sub and sub != title else ""
-            items.append(f"- **{title}**{sub}: {r['value']:,} {_one(unit) if r['value'] == 1 else unit}")
+            title, sub, unit = display(r, intent)
+            sub = f" ({sub})" if sub else ""
+            items.append(f"- **{title}**{sub}: {r['value']:,} {unit}")
         sections.append({"kind": "ranking", "text": head + "\n" + "\n".join(items)})
     codes = _codes_line(scope)
     notes = [codes] if codes else []
@@ -373,10 +397,16 @@ def answer(intent: intents.Intent, con: sqlite3.Connection, today: dt.date | Non
             {"kind": "ranking", "text": templates.RANKING_SCOPE_UNKNOWN.format(phrase=intent.scope)}]}
     result = (rank_recalls(con, intent, scope) if intent.metric == "recalls"
               else rank_reports(con, intent, scope))
+    # For the website: the heading and each row as shown, so it can make the rows links (by kind
+    # and id, never from text) and offer the recall finder with the same filters.
+    rows = []
+    for r in result.rows:
+        title, sub, unit = display(r, intent)
+        rows.append({**{k: r.get(k) for k in ("kind", "id", "entity_id", "value")},
+                     "title": title, "subtitle": sub, "unit": unit})
     data = {"target": intent.target, "metric": intent.metric, "year_from": intent.year_from,
             "year_to": intent.year_to, "recall_class": intent.recall_class, "category": intent.category,
             "codes": list(scope.codes), "company": list(scope.company_words),
-            "problem": result.problem,
-            "rows": [{k: r.get(k) for k in ("kind", "id", "entity_id", "title", "subtitle", "value")}
-                     for r in result.rows]}
+            "problem": result.problem, "heading": heading(intent, scope, result, today) if rows else None,
+            "finder": finder_filters(intent, scope), "rows": rows}
     return {"status": "ranking", "ranking": data, "sections": render(intent, scope, result, today)}

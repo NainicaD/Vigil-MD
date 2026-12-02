@@ -126,6 +126,9 @@ Assistant replies, by `status` (handover §5):
 | `not_found` | The text and a link to the search page |
 | `ambiguous` | The whole text, and one button per `search.matches` entry; a click sends the same question with `{entity_type: match.type, entity_id: match.id}` |
 | `error` | The text and a **Try again** button (same question, same entity) |
+| `glossary`, `ranking_scope` | The text (a fixed definition; or a question back when a ranking's device type or company is not known) |
+| `ranking` | The heading and the rows in order from `ranking.rows` (`RankingSection`): each row a link to its device, company or product code page, or for a recall ranking's years and firms to the recall finder with the ranking's filters (`lib/answerLinks.ts`, built from kinds and ids, never from text); rows without a page (companies counted by their devices) are plain. A recall ranking the finder can show exactly (`ranking.finder`) gets **Open these recalls in the recall finder**. The note section follows. Without `ranking` data: the text |
+| a `compare` section (in `answered`) | `CompareSection`: one table (entries as linked column headings, facts as rows; scrolls sideways inside its box on a narrow screen, row labels stay in view), then the "X has more … than Y" lines and the notes. Without `table` data: the text |
 | HTTP error with `{status, text}` (e.g. 429 rate limit) | That `text`, as given, and **Try again** |
 | no answer in 30 s / network failure | *"Can't reach the service, please try again."* and **Try again** |
 
@@ -206,7 +209,9 @@ From handover sections 4 and 7:
   excerpts, shows as plain text. No raw HTML is ever inserted (and ESLint forbids it).
 - **The medical refusal** is shown first and unchanged, as a neutral note, never as an error.
 - **The footer** (disclaimer, UDI note, sources with the data date) is always shown.
-- **No judgement in the UI:** no safe/unsafe labels, ratings, scores or rankings; search
+- **No judgement in the UI:** no safe/unsafe labels, ratings, scores, or rankings by safety;
+  the assistant's top lists rank report and recall counts only, say that counts are reports,
+  not failure rates, and use the same neutral style as the rest of the page; search
   cards show only kind, title, company and report count; one neutral accent colour, no red or
   green. Device-page numbers are always called **reports**, with `counts_note` beside them.
 - **Privacy:** no analytics, trackers or third-party scripts; questions are kept in memory
