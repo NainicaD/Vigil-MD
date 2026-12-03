@@ -74,6 +74,10 @@
   width: 5.5rem;
   text-transform: uppercase;
 }
+/* Only what is typed is upper case; the "e.g. FRN" hint keeps its own spelling. */
+.filter-input.code::placeholder {
+  text-transform: none;
+}
 .filter-chip {
   display: inline-flex;
   align-items: center;
@@ -144,7 +148,9 @@
 }
 .recall-table {
   width: 100%;
-  min-width: 960px; /* scroll sideways instead of breaking words (UI audit §5.1) */
+  /* All eight columns fit beside the sidebar on a laptop (1280px and up); narrower screens
+     scroll sideways instead of breaking words (UI audit §5.1). */
+  min-width: 800px;
   border-collapse: collapse;
   font-size: 0.86rem;
 }
@@ -152,7 +158,7 @@
 .recall-table td {
   text-align: left;
   vertical-align: top;
-  padding: 10px 12px;
+  padding: 9px 10px;
   border-bottom: 1px solid var(--line);
   overflow-wrap: normal;
   word-break: normal;
@@ -172,14 +178,14 @@
 }
 .recall-table td:nth-child(3),
 .recall-table td:nth-child(4) {
-  min-width: 7.5rem;
+  min-width: 6rem;
 }
 .recall-table td:nth-child(5),
 .recall-table td:nth-child(6) {
-  min-width: 10rem;
+  min-width: 7.5rem;
 }
 .recall-table td:nth-child(7) {
-  min-width: 18rem;
+  min-width: 11rem;
 }
 .recall-table td.nowrap {
   white-space: nowrap;
