@@ -10,6 +10,8 @@ Rules (README, "Handoff: building the answer"):
     matching model), say how many, also per event type, and that a match can
     be wrong. The text says "matched by device details", not "model": what
     matters to the reader is that these reports carry no UDI.
+  - A possible match (a report whose details match the device and another
+    one) is never in a total: it gets its own line, "Possible matches".
   - (b)(4) and (b)(6) in report text mark text the FDA withheld.
 
 The medical refusal, scope and help replies are in query_router/guardrails.py.
@@ -87,6 +89,14 @@ UDI_NOTE = ('Reports without a UDI are not linked to a device, so the real '
             'number can be higher.')
 # Per event type, when some of that type's reports were matched by device details.
 COUNTS_MATCHED = '{n} matched'
+# Possible matches (device only): a report whose details match this device and another one.
+# Never in a total; {reports} is e.g. "1 report" or "12 reports", {their} "its" or "their",
+# {they} "it is" or "they are", {others} the other devices by name ("PENTAX (HOYA CORPORATION)
+# or 2 other devices") or POSSIBLE_ANOTHER when their names are not known.
+POSSIBLE_MATCHES = ('**Possible matches:** {reports} may also be about this '
+                    'device: {their} details match this device and {others}, '
+                    'so {they} not counted here.')
+POSSIBLE_ANOTHER = 'another one'
 # When a device's total includes reports matched by device details.
 MODEL_LINK_NOTE = ('Reports without a UDI were matched to devices by their '
                    'details (manufacturer, model and catalog number, product '
@@ -99,6 +109,7 @@ SOURCE_NAMES = {
     'entity_problems': 'MAUDE problem codes',
     'entity_recalls': 'FDA recalls and enforcement',
     'entity_reports': 'FDA MAUDE reports',
+    'entity_possible_reports': 'FDA MAUDE reports',
     'maude_text': 'MAUDE report text',
     'device_catalog': 'FDA GUDID',
 }
@@ -127,8 +138,226 @@ BUDGET = ('That question needs more data than I can read for one question. '
 SERVICE_DOWN = ("I can't reach the FDA data right now. Please try again in a "
                 'few minutes.')
 
-# Words no template may contain: they would judge a device or advise the user.
 # Report texts and recall reasons are quoted from the FDA and may contain them.
+# Glossary answers (answer/intents.py GLOSSARY_TERMS keys). Definitions follow FDA's: recall
+# classes 21 CFR 7.3, MAUDE event types 21 CFR 803.3. No counts here: numbers would go stale.
+GLOSSARY = {
+    'class_1': (
+        "**Class I recall:** the most serious of FDA's three recall classes. FDA uses it when"
+        ' there is a reasonable chance that using the device, or being exposed to it, will '
+        'cause serious health problems or death. The company starts the recall; FDA sets its '
+        'class (21 CFR 7.3).'
+    ),
+    'class_2': (
+        '**Class II recall:** FDA uses it when using the device, or being exposed to it, may '
+        'cause health problems that are temporary or medically reversible, or when the chance'
+        ' of serious health problems is remote (21 CFR 7.3).'
+    ),
+    'class_3': (
+        '**Class III recall:** FDA uses it when using the device, or being exposed to it, is '
+        'not likely to cause health problems, but the device still breaks FDA rules, for '
+        'example on its labeling or manufacturing (21 CFR 7.3).'
+    ),
+    'recall_classes': (
+        '**Recall classes:** FDA puts every recall in one of three classes by how likely the '
+        'problem is to harm someone. **Class I:** a reasonable chance of serious health '
+        'problems or death. **Class II:** health problems that are temporary or medically '
+        'reversible, or a remote chance of serious ones. **Class III:** not likely to cause '
+        'health problems (21 CFR 7.3). The class describes the recall, not how often the '
+        'device fails.'
+    ),
+    'recall': (
+        "**Recall:** a company's action to correct a device (repair, adjust, relabel, update "
+        'its software) or to remove it from use, because it breaks FDA rules or may harm '
+        'people. FDA classifies each recall as Class I, II or III. The recalls here come from'
+        " FDA's device recall data; one recall can cover several products."
+    ),
+    'enforcement': (
+        "**Enforcement report:** FDA's weekly public list of recalls, with each recall's "
+        "class and status. The enforcement records here come from FDA's device enforcement "
+        'data and are linked to the recall records by their recall number: both describe the '
+        'same recall, from two FDA sources.'
+    ),
+    'udi': (
+        "**UDI (unique device identifier):** the code on a device's label. It has two parts: "
+        'the device identifier (UDI-DI), the same for every unit of one version or model, and'
+        ' the production identifier, which changes with the lot, serial number or dates. Many'
+        ' MAUDE reports have no UDI; this site then matches the report to a device by its '
+        'details.'
+    ),
+    'udi_di': (
+        '**UDI-DI (device identifier):** the fixed part of a UDI. It names the company that '
+        "labels the device and the exact version or model, and it is the key of the device's "
+        'record in GUDID. A report that carries a UDI-DI is linked to its device exactly: '
+        'that is what "with this device\'s UDI" means in the counts.'
+    ),
+    'product_code': (
+        '**Product code:** a three-letter code FDA gives each type of device, for example one'
+        ' kind of insulin pump or CPAP machine. Devices from many companies share a product '
+        'code, so its counts cover the whole device type.'
+    ),
+    'maude': (
+        "**MAUDE:** FDA's database of medical device reports (MDRs) about deaths, serious "
+        'injuries and malfunctions. Manufacturers, importers and user facilities such as '
+        'hospitals must send reports in certain cases; health professionals, patients and '
+        'others can send them voluntarily. A report does not prove that the device caused the'
+        ' event, reports can be incomplete or repeated, and report counts are not failure '
+        'rates. This site holds MAUDE reports from 2016 on.'
+    ),
+    'gudid': (
+        "**GUDID:** FDA's Global Unique Device Identification Database, published by the "
+        'National Library of Medicine as AccessGUDID. It has one record per device identifier'
+        ' (UDI-DI), with the company, brand, model and catalog numbers and product codes. '
+        'This site groups GUDID records with the same company and brand into one device page.'
+    ),
+    'adverse_event': (
+        '**Adverse event report:** a MAUDE report about a device. Each has an event type, as '
+        'the reporter gave it: **death**; **injury** (a serious injury: life-threatening, '
+        'causing permanent damage, or needing medical or surgical treatment to prevent it); '
+        '**malfunction** (the device did not work as intended, in a way that could lead to a '
+        'death or serious injury if it happened again); or other (21 CFR 803.3). The type is '
+        "not FDA's finding about the device."
+    ),
+    'malfunction': (
+        '**Malfunction report:** a MAUDE report saying the device did not meet its '
+        'specifications or work as intended. A manufacturer must report a malfunction that '
+        'would be likely to cause or contribute to a death or serious injury if it happened '
+        'again (21 CFR 803.3).'
+    ),
+    'injury': (
+        '**Injury report:** a MAUDE report of a serious injury: one that is life-threatening,'
+        ' causes permanent damage to the body, or needs medical or surgical treatment to '
+        'prevent that (21 CFR 803.3). The report says what happened; it does not prove that '
+        'the device caused it.'
+    ),
+    'death': (
+        '**Death report:** a MAUDE report in which a death was reported. It does not mean '
+        "that the device caused the death: the report records an event during the device's "
+        'use, as the reporter described it.'
+    ),
+    'matched': (
+        '**Matched by device details:** many MAUDE reports have no UDI. For those, this '
+        "site's matching model compares the report's manufacturer, model and catalog numbers "
+        'and product code with GUDID records, and links the report to a device when they '
+        'agree. These reports count in the device\'s total, marked "matched by device '
+        'details"; a match can be wrong.'
+    ),
+    'possible_match': (
+        '**Possible match:** a report whose device details match two or more devices on this '
+        "site, so it may be about any of them. It is never counted in a device's total; each "
+        'of those device pages shows it apart, under "Possible matches", and names the other '
+        'devices.'
+    ),
+}
+
+# Rankings (answer/rankings.py): "{metric}" e.g. "death reports" or "Class I recalls", "{years}"
+# e.g. " in 2025", "{scope}" e.g. " (insulin pump, Medtronic)". Counts only, never a judgement.
+RANKING_TITLE = {
+    'device': '**Devices with the most {metric}{years}**{scope}:',
+    'manufacturer': '**Companies with the most {metric}{years}**{scope}:',
+    'company_devices': '**Companies with the most {metric}{years}**{scope}, counting the reports '
+                       'of their devices with these product codes:',
+    'product_code': '**Product codes with the most {metric}{years}**{scope}:',
+    'year': '**Years with the most {metric}**{scope}:',
+}
+RANKING_METRICS = {'reports': 'reports', 'deaths': 'death reports', 'injuries': 'injury reports',
+                   'malfunctions': 'malfunction reports'}
+RANKING_CATEGORIES = {'software': 'software', 'design': 'design', 'manufacturing': 'manufacturing',
+                      'component': 'component or supplier', 'labeling': 'labeling'}
+RANKING_NONE = 'No {metric} were found{years}{scope}.'
+RANKING_CODES = 'FDA product codes counted: {codes}.'
+RANKING_NOTES = {
+    'device': ('Device counts are the reports linked to each device page: by UDI, or matched by '
+               'device details. Possible matches are not counted.'),
+    'manufacturer': ('Company counts are the reports that name the company in MAUDE, so one '
+                     'company can appear under more than one spelling.'),
+    'company_devices': ('Each company is counted by the reports linked to its devices with these '
+                        'product codes (by UDI or matched by device details).'),
+    'product_code': 'Product code counts are the reports filed under each FDA product code.',
+    'recalls': ('Each recalled product counts once, as in the recall finder. A recall describes '
+                'a problem the company or FDA found, not how often it happened.'),
+    'device_recalls': ('A device is linked to a recall by its product code and its brand name in '
+                       'the recall text, as on its device page. Devices whose brand name is missing '
+                       'or consists of device words (such as "NA" or "Ventilator") are left out of '
+                       'this list: any recall that mentions the word would count for them.'),
+}
+RANKING_UNNAMED = 'Unnamed device'
+RANKING_NO_BRAND = 'no brand name in GUDID'
+RANKING_SCOPE_UNKNOWN = ('I could not tell which device type or company "{phrase}" is. Try a '
+                         'device type such as insulin pump or CPAP, a company name, or an FDA '
+                         'product code such as LZG.')
+RANKING_UNSUPPORTED = ('I can rank devices within a company or a device type, and companies or '
+                       'product codes within a device type, but not companies or product codes '
+                       'within one company. Try asking about its devices instead.')
+NEEDS_NEWER_INDEX = ('Rankings by year or by malfunction reports need a newer search index than '
+                     'this site has right now. All-time rankings of reports, deaths and injuries '
+                     'work already.')
+
+# Comparisons (answer/compare.py): counts side by side, and which count is larger. Never which
+# device is better: the notes say why the counts do not answer that.
+COMPARE_TITLE = '**Side by side:**'
+COMPARE_ROWS = {
+    'reports': 'Reports', 'deaths': 'Death reports', 'injuries': 'Injury reports',
+    'malfunctions': 'Malfunction reports', 'matched': 'Matched by device details',
+    'possible': 'Possible matches (not counted)', 'recalls': 'Recalls',
+    'top_problem': 'Most reported device problem', 'years': 'Years with reports',
+}
+COMPARE_METRICS = {'deaths': 'death reports', 'injuries': 'injury reports',
+                   'malfunctions': 'malfunction reports', 'recalls': 'recalls'}
+COMPARE_MORE = '{a} has more {what} than {b} ({x} vs {y}).'
+COMPARE_SAME = '{a} and {b} have the same number of {what} ({n}).'
+COMPARE_MOST = '{a} has the most {what} ({x}), then {rest}.'
+COMPARE_CODES_DIFFER = ('These devices have different FDA product codes, so their reports come '
+                        'from different kinds of devices and use.')
+COMPARE_KINDS_DIFFER = ('These entries are of different kinds (a device, a company or a product '
+                        'code), so their counts cover different sets of reports.')
+COMPARE_DEVICE_LINKS = ('A device counts the reports linked to it, by UDI or matched by device '
+                        'details; a device whose reports seldom carry a UDI or the details to match '
+                        'them shows fewer reports than it has.')
+COMPARE_NOTE = ('Counts are reports, not failure rates: a device used by more people, or for '
+                'more years, gets more reports. A report does not prove that the device caused '
+                'the event.')
+
+# Recall lists (answer/recall_lists.py): a count with the recall finder's filters, and its parts.
+RECALL_LIST_TOTAL = '**{n} {what}{years}**{scope}.'
+RECALL_LIST_COMPANIES = 'Most by company: {items}.'
+RECALL_LIST_CATEGORIES = 'By category: {items}.'
+RECALL_LIST_CLASSES = 'By class: {items}.'
+RECALL_LIST_NEWEST = 'Newest:'
+RECALL_LIST_ITEM = '- {date}, {klass}, {firm}: {product}. Reason: {reason}'
+RECALL_LIST_NO_CLASS = 'class not listed'
+RECALL_LIST_NO_DATE = 'date not listed'
+RECALL_LIST_DEVICE_NOTE = ('A device is linked to a recall by its product code and its brand name '
+                           'in the recall text, as on its device page.')
+
+# Suggested questions (answer/suggestions.py): fixed wording; names come from the index.
+SUGGEST = {
+    'counts': 'How many reports does {name} have?',
+    'problems': 'What problems are reported for {name}?',
+    'recalls': 'Has {name} been recalled?',
+    'narratives': 'Show example reports for {name}',
+    'identity': 'Who makes {name}?',
+    'compare': 'Compare {a} and {b}',
+    'ranking_start': 'Which insulin pumps had the most death reports in {year}?',
+    'recall_ranking_start': 'Which companies had the most Class I recalls in {year}?',
+    'recall_ranking': 'Which companies had the most {what}recalls{years}?',
+    'ranking_other': 'Which {what} had the most {metric}{years}{scope}?',
+    'glossary_start': 'What is a Class I recall?',
+}
+# A glossary term asked about next (answer/intents.py GLOSSARY_TERMS keys).
+SUGGEST_TERMS = {
+    'class_1': 'What is a Class I recall?', 'class_2': 'What is a Class II recall?',
+    'class_3': 'What is a Class III recall?',
+    'recall_classes': 'What is the difference between a Class I and a Class II recall?',
+    'recall': 'What is a recall?', 'enforcement': 'What is an enforcement report?',
+    'udi': 'What is a UDI?', 'udi_di': 'What is a UDI-DI?', 'product_code': 'What is a product code?',
+    'maude': 'What is MAUDE?', 'gudid': 'What is GUDID?',
+    'adverse_event': 'What is an adverse event report?', 'malfunction': 'What is a malfunction report?',
+    'injury': 'What is an injury report?', 'death': 'What is a death report?',
+    'matched': 'What does "matched by device details" mean?', 'possible_match': 'What is a possible match?',
+}
+
+# Words no template may contain: they would judge a device or advise the user.
 BANNED_WORDS = frozenset((
     'safe', 'safer', 'safest', 'unsafe', 'dangerous', 'danger', 'risky',
     'reliable', 'unreliable', 'better', 'worse', 'best', 'worst', 'recommend',

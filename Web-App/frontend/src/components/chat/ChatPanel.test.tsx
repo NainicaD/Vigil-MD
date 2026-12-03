@@ -13,6 +13,12 @@ import answeredLong from "../../mocks/answers/answered-long.json";
 import withRefusal from "../../mocks/answers/answered-with-refusal.json";
 import answered from "../../mocks/answers/answered.json";
 import budget from "../../mocks/answers/budget.json";
+import compareTable from "../../mocks/answers/compare-table.json";
+import ranking from "../../mocks/answers/ranking.json";
+import rankingRecalls from "../../mocks/answers/ranking-recalls.json";
+import rankingYears from "../../mocks/answers/ranking-years.json";
+import recallList from "../../mocks/answers/recall-list.json";
+import recallListDevice from "../../mocks/answers/recall-list-device.json";
 import error from "../../mocks/answers/error.json";
 import help from "../../mocks/answers/help.json";
 import needDevice from "../../mocks/answers/need_device.json";
@@ -23,7 +29,13 @@ import unclear from "../../mocks/answers/unclear.json";
 import { ChatPanel } from "./ChatPanel";
 
 const answer = vi.fn();
-vi.mock("../../api/client", () => ({ api: { answer: (...args: unknown[]) => answer(...args) } }));
+const suggestions = vi.fn();
+vi.mock("../../api/client", () => ({
+  api: {
+    answer: (...args: unknown[]) => answer(...args),
+    suggestions: (...args: unknown[]) => suggestions(...args),
+  },
+}));
 
 function SetPageEntity({ value }: { value: PageEntity }) {
   const { setPageEntity } = useChat();
@@ -56,6 +68,8 @@ const reply = (r: unknown) => answer.mockResolvedValueOnce(r as AnswerResponse);
 
 beforeEach(() => {
   answer.mockReset();
+  suggestions.mockReset();
+  suggestions.mockResolvedValue({ suggestions: [] });
 });
 
 describe("short-term memory: the previous turn as context", () => {
@@ -302,5 +316,179 @@ describe("chat behaviour (handover §3, §5)", () => {
     await ask("What do reports say about the GlucoSense insulin system?");
     await waitFor(() => expect(lastReply()).toHaveTextContent("<script>alert('x')</script>"));
     expect(lastReply().querySelector("script, img, a[href^='https://example.org']")).toBeNull();
+  });
+});
+
+
+describe("rankings and comparisons (answer data)", () => {
+  it("shows a ranking's rows in order, as links to their pages", async () => {
+    reply(ranking);
+    renderPanel();
+    await ask("Which insulin pumps had the most deaths in 2025?");
+    await waitFor(() => expect(lastReply().querySelector(".ranking-list")).not.toBeNull());
+    const items = within(lastReply()).getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Unnamed device");
+    expect(items[0]).toHaveTextContent("6 death reports");
+    const links = within(lastReply().querySelector(".ranking-list")!).getAllByRole("link");
+    expect(links[0]).toHaveAttribute("href", "/device/device/dev%3Ana");
+    expect(lastReply()).toHaveTextContent("Devices with the most death reports in 2025");
+    expect(lastReply()).toHaveTextContent("FDA product codes counted");            // the note section
+    expect(within(lastReply()).queryByText(/recall finder/i)).toBeNull();
+  });
+
+  it("offers the recall finder with the ranking's filters", async () => {
+    reply(rankingRecalls);
+    renderPanel();
+    await ask("Top 3 manufacturers by Class I recalls since 2022");
+    const finder = await within(lastReply()).findByRole("link", { name: "Open these recalls in the recall finder" });
+    expect(finder).toHaveAttribute("href", "/recalls?class=I&year_from=2022");
+    const firm = within(lastReply().querySelector(".ranking-list")!).getAllByRole("link")[0]!;
+    expect(firm.getAttribute("href")).toMatch(/^\/recalls\?class=I&year_from=2022&manufacturer=/);
+  });
+
+  it("links each year of a recall ranking to that year in the finder", async () => {
+    reply(rankingYears);
+    renderPanel();
+    await ask("What year had the most device recalls?");
+    await waitFor(() => expect(lastReply().querySelector(".ranking-list")).not.toBeNull());
+    const first = within(lastReply().querySelector(".ranking-list")!).getAllByRole("link")[0]!;
+    expect(first.getAttribute("href")).toMatch(/^\/recalls\?year_from=(\d{4})&year_to=\1$/);
+  });
+
+  it("shows a comparison as a table with the entries as linked column headings", async () => {
+    reply(compareTable);
+    renderPanel();
+    await ask("Compare deaths for the DreamStation vs the AirSense 10");
+    const table = await within(lastReply()).findByRole("table");
+    const heads = within(table).getAllByRole("columnheader");
+    expect(heads).toHaveLength(3);
+    expect(within(heads[1]!).getByRole("link")).toHaveAttribute("href", "/device/device/dev%3Af0cdc15b4d63");
+    expect(within(table).getByRole("rowheader", { name: "Death reports" })).toBeInTheDocument();
+    expect(lastReply()).toHaveTextContent("Counts are reports, not failure rates");
+    expect(lastReply().querySelector(".safe-text ul")).toBeNull();                 // no list copy of the table
+  });
+
+  it("falls back to the text when an answer has no data", async () => {
+    const noData = Object.fromEntries(Object.entries(ranking).filter(([key]) => key !== "ranking"));
+    reply(noData);
+    renderPanel();
+    await ask("Which insulin pumps had the most deaths in 2025?");
+    await waitFor(() => expect(lastReply()).toHaveTextContent("Unnamed device"));
+    expect(lastReply().querySelector(".ranking-list")).toBeNull();
+    expect(lastReply().querySelector(".safe-text li")).not.toBeNull();
+  });
+});
+
+
+describe("panel width (wide screens)", () => {
+  it("switches between the normal width and half the screen", async () => {
+    renderPanel();
+    const panel = document.getElementById("chat-panel")!;
+    const widen = screen.getByRole("button", { name: "Make the assistant half the screen" });
+    expect(widen).toHaveAttribute("aria-pressed", "false");
+    expect(panel).not.toHaveClass("chat-panel-wide");
+    await userEvent.click(widen);
+    expect(panel).toHaveClass("chat-panel-wide");
+    const narrow = screen.getByRole("button", { name: "Make the assistant narrow" });
+    expect(narrow).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(narrow);
+    expect(panel).not.toHaveClass("chat-panel-wide");
+  });
+
+  it("keeps the width while the conversation goes on, and stores nothing", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    reply(answered);
+    renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Make the assistant half the screen" }));
+    await ask("Was the AcmeAir CPAP recalled?");
+    await waitFor(() => expect(lastReply()).toHaveTextContent("AcmeAir"));
+    expect(document.getElementById("chat-panel")).toHaveClass("chat-panel-wide");
+    expect(setItem).not.toHaveBeenCalled();
+    setItem.mockRestore();
+  });
+});
+
+
+describe("suggested questions", () => {
+  const starter = { text: "What is a Class I recall?", entity: null };
+  const aboutDevice = { text: "How many reports does AcmeAir have?", entity: { entity_type: "device", entity_id: "dev:000000acme01" } };
+
+  it("shows starter questions in an empty chat; a click sends one, marked as suggested", async () => {
+    suggestions.mockResolvedValue({ suggestions: [aboutDevice, starter] });
+    reply(answered);
+    renderPanel();
+    const group = await screen.findByRole("group", { name: "Example questions" });
+    expect(suggestions).toHaveBeenCalledWith(null, expect.anything());
+    await userEvent.click(within(group).getByRole("button", { name: aboutDevice.text }));
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(1));
+    const [question, entity, opts] = answer.mock.calls[0]!;
+    expect(question).toBe(aboutDevice.text);
+    expect(entity).toEqual(aboutDevice.entity);
+    expect(opts).toMatchObject({ suggested: true });
+    expect(screen.queryByRole("group", { name: "Example questions" })).toBeNull();      // chat no longer empty
+  });
+
+  it("asks for a device page's own starters", async () => {
+    renderPanel({ entity: { entity_type: "device", entity_id: "dev:000000acme01" }, title: "AcmeAir" });
+    await waitFor(() => expect(suggestions).toHaveBeenCalled());
+    expect(suggestions.mock.calls.at(-1)?.[0]).toEqual({ entity_type: "device", entity_id: "dev:000000acme01" });
+  });
+
+  it("shows follow-ups under the newest reply only", async () => {
+    const withNext = { ...answered, suggestions: [aboutDevice] };
+    reply(withNext);
+    reply({ ...help, suggestions: [starter] });
+    renderPanel();
+    await ask("Was the AcmeAir CPAP recalled?");
+    await screen.findByRole("group", { name: "Suggested next questions" });
+    await ask("help");
+    await waitFor(() => expect(document.querySelectorAll(".reply:not(.reply-pending)")).toHaveLength(2));
+    const groups = screen.getAllByRole("group", { name: "Suggested next questions" });
+    expect(groups).toHaveLength(1);
+    expect(within(groups[0]!).getByRole("button", { name: starter.text })).toBeInTheDocument();
+  });
+
+  it("sends a follow-up without the previous turn when it has its own entry", async () => {
+    reply({ ...answered, suggestions: [aboutDevice] });
+    reply(answered);
+    renderPanel();
+    await ask("Was the AcmeAir CPAP recalled?");
+    const group = await screen.findByRole("group", { name: "Suggested next questions" });
+    await userEvent.click(within(group).getByRole("button", { name: aboutDevice.text }));
+    await waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+    const opts = answer.mock.calls[1]![2] as Record<string, unknown>;
+    expect(opts.context).toBeUndefined();
+    expect(opts.suggested).toBe(true);
+  });
+
+  it("works without starters when the suggestions call fails", async () => {
+    suggestions.mockRejectedValue(new Error("down"));
+    reply(answered);
+    renderPanel();
+    await waitFor(() => expect(suggestions).toHaveBeenCalled());
+    expect(screen.queryByRole("group", { name: "Example questions" })).toBeNull();
+    await ask("Was the AcmeAir CPAP recalled?");
+    await waitFor(() => expect(lastReply()).toHaveTextContent("AcmeAir"));
+  });
+});
+
+
+describe("recall counts (answer data)", () => {
+  it("shows the count and opens the recall finder with the same filters", async () => {
+    reply(recallList);
+    renderPanel();
+    await ask("How many Class I recalls were there in 2025?");
+    const finder = await within(lastReply()).findByRole("link", { name: "Open these recalls in the recall finder" });
+    expect(finder).toHaveAttribute("href", "/recalls?class=I&year_from=2025&year_to=2025");
+    expect(lastReply()).toHaveTextContent("1 Class I recall in 2025");
+  });
+
+  it("links a device's count to its page (the finder has no device filter)", async () => {
+    reply(recallListDevice);
+    renderPanel();
+    await ask("Which SleepBox recalls were Class I?");
+    const page = await within(lastReply()).findByRole("link", { name: "Open the device page" });
+    expect(page).toHaveAttribute("href", "/device/device/dev%3Acpap");
+    expect(within(lastReply()).queryByRole("link", { name: /recall finder/ })).toBeNull();
   });
 });

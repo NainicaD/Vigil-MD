@@ -1,9 +1,13 @@
 import { Link } from "react-router-dom";
-import type { AnswerSection, SearchMatch } from "../../api/types";
+import type { AnswerResponse, AnswerSection, SearchMatch, Suggestion } from "../../api/types";
 import type { Turn } from "../../chat/chatStore";
 import { sectionsToShow } from "../../lib/answer";
+import { finderPath } from "../../lib/answerLinks";
 import { paths } from "../../routes";
 import { SafeText } from "../SafeText";
+import { CompareSection } from "./CompareSection";
+import { RankingSection } from "./RankingSection";
+import { SuggestionButtons } from "./SuggestionButtons";
 
 export const LOOKING_UP_MESSAGE = "Looking this up…";
 
@@ -15,6 +19,8 @@ interface Props {
   onRetry: () => void;
   /** Called when "Search the device list" is used (e.g. to close the panel on a phone). */
   onNavigate?: () => void;
+  /** The newest reply only: its suggested next questions, sent with this. */
+  onSuggest?: (suggestion: Suggestion) => void;
 }
 
 /**
@@ -22,7 +28,7 @@ interface Props {
  * given and in the order received; this component only adds the buttons and links the
  * status table asks for.
  */
-export function BotReply({ turn, busy, onChoose, onRetry, onNavigate }: Props) {
+export function BotReply({ turn, busy, onChoose, onRetry, onNavigate, onSuggest }: Props) {
   if (turn.state === "pending") {
     return (
       <div className="reply reply-pending" role="status">
@@ -44,7 +50,7 @@ export function BotReply({ turn, busy, onChoose, onRetry, onNavigate }: Props) {
   return (
     <div className="reply" data-status={r.status}>
       {sectionsToShow(r).map((s, i) => (
-        <Section key={i} section={s} />
+        <Section key={i} section={s} response={r} onNavigate={onNavigate} />
       ))}
 
       {r.status === "ambiguous" && (
@@ -58,11 +64,48 @@ export function BotReply({ turn, busy, onChoose, onRetry, onNavigate }: Props) {
         </p>
       )}
       {r.status === "error" && <RetryButton busy={busy} onRetry={onRetry} />}
+      {r.status === "recall_list" && r.recall_list && r.recall_list.total > 0 && (
+        <p className="reply-extra">
+          {r.recall_list.finder ? (
+            <Link className="btn secondary small" to={finderPath(r.recall_list.finder)} onClick={onNavigate}>
+              Open these recalls in the recall finder
+            </Link>
+          ) : r.recall_list.device ? (
+            <Link className="btn secondary small" to={paths.device("device", r.recall_list.device.entity_id)} onClick={onNavigate}>
+              Open the device page
+            </Link>
+          ) : null}
+        </p>
+      )}
+      {onSuggest && r.suggestions && r.suggestions.length > 0 && (
+        <SuggestionButtons
+          suggestions={r.suggestions}
+          onPick={onSuggest}
+          busy={busy}
+          label="Suggested next questions"
+        />
+      )}
     </div>
   );
 }
 
-function Section({ section }: { section: AnswerSection }) {
+function Section({
+  section,
+  response,
+  onNavigate,
+}: {
+  section: AnswerSection;
+  response: AnswerResponse;
+  onNavigate?: () => void;
+}) {
+  // A ranking or a comparison with its data: links and a table. Without the data (an older
+  // answer, history), the text below, as before.
+  if (section.kind === "ranking" && response.ranking && response.ranking.rows.length > 0) {
+    return <RankingSection ranking={response.ranking} onNavigate={onNavigate} />;
+  }
+  if (section.kind === "compare" && section.table && section.table.columns.length > 0) {
+    return <CompareSection section={section} table={section.table} onNavigate={onNavigate} />;
+  }
   if (section.kind === "medical_refusal") {
     // Fixed text, shown first and unchanged; a calm note, not an error (handover §4).
     return <SafeText className="section refusal-note" text={section.text} />;

@@ -1,0 +1,56 @@
+{
+  "status": "ranking",
+  "text": "**Years with the most recalls**:\n- **2025**: 2 recalls\n- **2021**: 2 recalls\n- **2024**: 1 recall\n\nEach recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened.",
+  "sections": [
+    {
+      "kind": "ranking",
+      "text": "**Years with the most recalls**:\n- **2025**: 2 recalls\n- **2021**: 2 recalls\n- **2024**: 1 recall"
+    },
+    {
+      "kind": "note",
+      "text": "Each recalled product counts once, as in the recall finder. A recall describes a problem the company or FDA found, not how often it happened."
+    }
+  ],
+  "ranking": {
+    "target": "year",
+    "metric": "recalls",
+    "year_from": null,
+    "year_to": null,
+    "recall_class": null,
+    "category": null,
+    "codes": [],
+    "company": [],
+    "problem": null,
+    "heading": "**Years with the most recalls**:",
+    "finder": {},
+    "rows": [
+      {
+        "kind": "year",
+        "id": null,
+        "entity_id": "2025",
+        "value": 2,
+        "title": "2025",
+        "subtitle": null,
+        "unit": "recalls"
+      },
+      {
+        "kind": "year",
+        "id": null,
+        "entity_id": "2021",
+        "value": 2,
+        "title": "2021",
+        "subtitle": null,
+        "unit": "recalls"
+      },
+      {
+        "kind": "year",
+        "id": null,
+        "entity_id": "2024",
+        "value": 1,
+        "title": "2024",
+        "subtitle": null,
+        "unit": "recall"
+      }
+    ]
+  }
+}

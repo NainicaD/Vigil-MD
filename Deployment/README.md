@@ -351,19 +351,22 @@ run names the bundle in use.
 - Cloud Run metrics (requests, latency, instances, CPU, memory) in Cloud Monitoring.
 - Uptime check "vigil-md health" on `/api/health` every 5 minutes, with the alert policy
   "vigil-md uptime check failing" (e-mail channel "Vigil MD alerts").
-- BigQuery: the project's daily query quota (`deployment/public_access.sh quota`). No budget alert
-  yet: the Cloud Billing Budget API is not enabled (`public_access.sh budget` needs it).
+- BigQuery: the project's daily query quota (`deployment/public_access.sh quota`).
+- Budget: "vigil-md credits" ($40, e-mails at 25, 50 and 75%), set in the Cloud console.
+  `public_access.sh budget` creates one from the command line; it needs the Cloud Billing Budget API.
 
 ## 7. Retraining [§5.3, §5.4, §8.6]
 
 | Model | Threshold | What happens |
 |---|---|---|
-| Matching | precision below 0.90, or score drift (PSI) above 0.2 (Airflow) | the DAG starts `model-training` with `publish=true`; at most one run per 7 days |
+| Matching | precision below 0.90, or score drift (PSI) above 0.2 (Airflow) | the DAG starts `model-training` with fresh features and `publish=true` |
 | Matching | data drift (`matching-monitoring.yml`) | starts `model-training` with fresh features and `publish=true` |
 | Router | drift (`router-monitoring.yml`) | the run fails and opens one issue "Router drift detected" with the report and a retraining checklist |
 
-A started matching run pulls the current data, retrains, validates on the hand labels and the
-gate, and publishes only a model that passes; otherwise the champion stays. Airflow then takes a
+Both matching triggers share one cooldown: at most one retraining run per 7 days (they count the
+same manual runs of `model-training`). A started matching run pulls the current data, retrains,
+validates on the hand labels and the gate, and publishes only a model that passes; otherwise the
+champion stays. Airflow then takes a
 published model into use. The router is retrained by a person on purpose: its training data are
 generated questions and its test set is hand-written, so new traffic needs review before it
 becomes training data.
@@ -374,6 +377,7 @@ becomes training data.
 |---|---|
 | Matching retraining started | e-mail from Airflow (`VIGIL_ALERT_EMAIL_TO`); a run skipped by the cooldown is logged to ELK only |
 | Matching training result (published, champion kept, no change, failed) | e-mail from `model-training` (`ci/notify.py`) |
+| Matching data drift (started, cooldown or simulated) | e-mail from `matching-monitoring.yml` (`ci/drift_email.py`) and the failed-run e-mail |
 | A new matching model taken into use, or the registry unreachable (the bundle in use is kept) | e-mail from `sync_bundle` |
 | Router drift | GitHub issue and the failed-run e-mail |
 | A failed task or workflow run | Airflow failure e-mail; GitHub e-mails the person who pushed |
@@ -409,18 +413,7 @@ connection to the search index.
   visitors can spend. A matching retrain reads about 0.6 GB; re-scoring PROD with a new
   matching model up to about 18 GB.
 
-## 12. Known limitations
+## 12. Open issues
 
-- The matching retraining loop has not run end to end live. Training, the gate and publishing ran
-  in CI on the push of 30 Nov (v1.1.3 published); the Airflow trigger, its cooldown and e-mails,
-  the drift trigger of `matching-monitoring.yml` and `sync_bundle` taking a new version are covered
-  by tests but have not yet run live.
-- `matching-monitoring.yml` has no 7-day cooldown yet (the Airflow trigger has one).
-- The router is not retrained automatically (section 7).
-- `router-monitoring.yml` checks only when the repository variable `GCP_MONITOR_SA` is set;
-  without it the daily run passes and says so on its run page.
-- The deployment has not yet been replicated on a fresh machine (the guidelines' video, §7).
-- No budget alert (section 6.3); visitors' spending is bounded by the per-question cap, the rate
-  limits, 2 instances and the daily quota.
-- Accounts: no password reset or e-mail confirmation; a reload logs out; the log-in and sign-up
-  limits are per instance and per address (shared networks share them).
+Open issues, pending work and known limitations of the deployment are tracked in
+[`ISSUES.md`](../ISSUES.md) at the repository root.

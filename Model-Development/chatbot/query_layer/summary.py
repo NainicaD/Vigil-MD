@@ -8,7 +8,9 @@
 An entity is (entity_type, entity_id): device ("dev:…", from device_search), product_code,
 or manufacturer. Every result has "sources": the queries run (SQL, parameters, bytes), so an
 answer can cite them and the gate can check its numbers against them. One Budget per user
-question. Device report counts are exact UDI links ("reports linked by UDI").
+question. Device report counts are exact UDI links ("reports linked by UDI") and, where the
+summary tables include them, reports matched by the matching model; possible matches (a report
+whose details also match another device) are counted apart and never in a total.
 """
 from __future__ import annotations
 
@@ -31,6 +33,45 @@ MODEL_LINK_NOTE = ("{udi:,} reports carry this device's UDI and {model:,} were m
 MODEL_LINK_NOTE_ALL = ("None of these reports has a UDI: they were matched to this device by its "
                        "details (manufacturer, model and catalog number, product code), and a "
                        "match can be wrong. Reports that could not be matched are not counted.")
+# Possible matches (entity_counts.possible_reports): the details of a reported device also match
+# another device, so the report may be about either. Shown apart, never in the total.
+POSSIBLE_NOTE = ("Possible matches: {n:,} more {reports} may be about this device, but {their} "
+                 "details also match {others}. {they} not counted above.")
+ANOTHER_DEVICE = "another device"
+
+
+def device_label(other: dict) -> str | None:
+    """"PENTAX (HOYA CORPORATION)" for a possible_others entry; None without a title. Pure."""
+    title = (other.get("title") or "").strip()
+    if not title:
+        return None
+    company = (other.get("subtitle") or "").strip()
+    return f"{title} ({company})" if company and company.lower() != title.lower() else title
+
+
+def other_devices_text(others: list[dict] | None, total: int | None = None,
+                       default: str = ANOTHER_DEVICE) -> str:
+    """The other devices a device's possible matches also match, in words: "A", "A or B",
+    "A, B or C", "A, B, C or 2 other devices"; `default` when none has a name. Pure."""
+    others = others or []
+    names = [n for n in (device_label(o) for o in others) if n]
+    if not names:
+        return default
+    rest = max(int(total or 0), len(others)) - len(names)
+    if rest > 0:
+        names.append(f"{rest:,} other {'device' if rest == 1 else 'devices'}")
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+
+
+def possible_note(n: int, others: list[dict] | None = None, total: int | None = None) -> str | None:
+    """The sentence about a device's possible matches, naming the other devices when known;
+    None without any. Pure."""
+    if not n:
+        return None
+    one = n == 1
+    return POSSIBLE_NOTE.format(n=n, reports="report" if one else "reports",
+                                their="its" if one else "their", they="It is" if one else "They are",
+                                others=other_devices_text(others, total))
 
 
 def _sources(records: list[QueryRecord]) -> list[dict]:
@@ -44,13 +85,19 @@ def _budget(budget: Budget) -> dict:
 
 
 def summarize_counts(rows: list[dict]) -> dict:
-    """Rows of (year, event_type, reports[, model_reports]) → totals by event type and by year,
-    and how many of the reports the matching model linked, in total and by event type (0 / {} on
-    tables without the column). Pure."""
+    """Rows of (year, event_type, reports[, model_reports][, possible_reports]) → totals by event
+    type and by year, how many of the reports the matching model linked, in total and by event
+    type, and the possible matches (not in the totals), in total and by event type (0 / {} on
+    tables without the columns). A row with 0 reports (only possible matches) adds no event type
+    or year to the totals. Pure."""
     by_type: dict[str, int] = defaultdict(int)
     model_by_type: dict[str, int] = defaultdict(int)
+    possible_by_type: dict[str, int] = defaultdict(int)
     by_year: dict[int, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for r in rows:
+        possible_by_type[r["event_type"]] += r.get("possible_reports") or 0
+        if not r["reports"]:
+            continue
         by_type[r["event_type"]] += r["reports"]
         model_by_type[r["event_type"]] += r.get("model_reports") or 0
         if r["year"] is not None:
@@ -58,16 +105,24 @@ def summarize_counts(rows: list[dict]) -> dict:
     return {"total_reports": sum(by_type.values()), "model_reports": sum(model_by_type.values()),
             "by_event_type": dict(sorted(by_type.items(), key=lambda kv: -kv[1])),
             "model_by_event_type": {et: n for et, n in model_by_type.items() if n},
+            "possible_reports": sum(possible_by_type.values()),
+            "possible_by_event_type": {et: n for et, n in possible_by_type.items() if n},
             "by_year": {y: dict(v) for y, v in sorted(by_year.items())}}
 
 
-def counts_note(entity_type: str, counts: dict) -> str | None:
-    """The note next to a report total (the website shows it beside the number). Pure."""
+def counts_note(entity_type: str, counts: dict, others: list[dict] | None = None,
+                total_others: int | None = None) -> str | None:
+    """The note next to a report total (the website shows it beside the number), with the
+    possible matches last (others: possible_others(), naming the other devices). Pure."""
     model = counts.get("model_reports") or 0
     if entity_type == "device" and model:
         udi = counts["total_reports"] - model
-        return MODEL_LINK_NOTE.format(udi=udi, model=model) if udi else MODEL_LINK_NOTE_ALL
-    return LINK_NOTE[entity_type]
+        note = MODEL_LINK_NOTE.format(udi=udi, model=model) if udi else MODEL_LINK_NOTE_ALL
+    else:
+        note = LINK_NOTE[entity_type]
+    possible = (possible_note(counts.get("possible_reports") or 0, others, total_others)
+                if entity_type == "device" else None)
+    return " ".join(n for n in (note, possible) if n) or None
 
 
 def summarize_problems(rows: list[dict]) -> dict:
@@ -83,19 +138,41 @@ def summarize_problems(rows: list[dict]) -> dict:
     return out
 
 
+def possible_others(rows: list[dict], names=None) -> tuple[list[dict], int]:
+    """possible_devices() rows → [{id, title, subtitle, reports}], most shared reports first, and
+    the number of other devices in all. names(ids) -> {id: (title, subtitle)} (the search index,
+    DeviceIndex.titles); a device it does not know keeps title None. Pure but for names()."""
+    known = names([r["device_id"] for r in rows]) if names and rows else {}
+    out = [{"id": r["device_id"], "title": (known.get(r["device_id"]) or (None, None))[0],
+            "subtitle": (known.get(r["device_id"]) or (None, None))[1], "reports": r["reports"]}
+           for r in rows]
+    return out, (rows[0]["total_devices"] if rows else 0)
+
+
 def device_summary(backend: BigQueryBackend, entity_type: str, entity_id: str,
-                   budget: Budget | None = None) -> dict:
-    """The entity, counts, top problems and recalls, in one budget-checked step."""
+                   budget: Budget | None = None, names=None) -> dict:
+    """The entity, counts, top problems and recalls, in one budget-checked step. For a device with
+    possible matches, a second step reads which other devices they also match (possible_others;
+    names: see possible_others())."""
     budget = budget or Budget()
     t = backend.table
     qs = [queries.catalog(t, entity_type, entity_id), queries.counts(t, entity_type, entity_id),
           queries.problems(t, entity_type, entity_id), queries.recalls(t, entity_type, entity_id)]
     (cat, cnt, prob, rec), records = backend.run(qs, budget)
+    counts = summarize_counts(cnt)
+    others, total_others = [], 0
+    if entity_type == "device" and counts["possible_reports"]:
+        q = queries.possible_devices(t, entity_type, entity_id)
+        (rows,), more = backend.run([q], budget)
+        records, qs = records + more, qs + [q]
+        others, total_others = possible_others(rows, names)
     return {
         "entity": {"type": entity_type, "id": entity_id, "found": bool(cat),
                    **({k: cat[0][k] for k in ("title", "subtitle", "product_codes")} if cat else {})},
-        "counts": (counts := summarize_counts(cnt)),
-        "counts_note": counts_note(entity_type, counts),
+        "counts": counts,
+        "counts_note": counts_note(entity_type, counts, others, total_others),
+        "possible_others": others,
+        "possible_others_total": total_others,
         "problems": summarize_problems(prob),
         "recalls": {"total": rec[0]["total_recalls"] if rec else 0,
                     "shown": [{k: v for k, v in r.items() if k != "total_recalls"} for r in rec]},

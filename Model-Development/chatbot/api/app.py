@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import datetime as dt
 import json
 import logging
 import os
@@ -46,7 +47,9 @@ from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Req
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from answer import intents
 from answer import pipeline
+from answer import suggestions
 from api import events
 from answer import templates
 from api import export
@@ -114,12 +117,17 @@ class AnswerContext(BaseModel):
     entity: EntityKey | None = None
 
 
+STARTERS_CACHE_MAX = 2000      # /api/suggestions results kept (device pages); then cleared
+
+
 class AnswerRequest(BaseModel):
     question: str = Field(min_length=1, max_length=MAX_QUESTION_CHARS)
     entity: EntityKey | None = None
     context: AnswerContext | None = None        # optional: omitted = answered on its own
     # The entity's title as the site showed it; only kept in the user's history.
     about: str | None = Field(default=None, max_length=300)
+    # The question was one of the suggested ones (a click): counted in the monitoring event.
+    suggested: bool = False
 
 
 class SearchRecord(BaseModel):
@@ -280,8 +288,38 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         return {"status": "ok", "dataset": dataset,
                 "rules_fingerprint": guardrails.rules_fingerprint(),
                 "template_fingerprint": templates.templates_fingerprint(),
+                "intents_fingerprint": intents.intents_fingerprint(),
                 "index_built": getattr(bot_.index, "meta", {}).get("built_at"),
                 "model_version": model_version, "accounts": accounts}
+
+    starters_cache: dict = {}
+
+    @app.get("/api/suggestions")
+    def suggested(request: Request,
+                  entity_type: str | None = Query(None, max_length=20),
+                  entity_id: str | None = Query(None, min_length=1, max_length=200)):
+        """Starter questions: one per kind the assistant answers, or, for a device page's entry,
+        questions about it. Built from the search index and checked by the router (no
+        BigQuery); kept per entry for the life of the process (they change with the index)."""
+        limited_search(request)
+        bot_ = chatbot()
+        if entity_type is not None and entity_type not in config.ENTITY_TYPES:
+            raise HTTPException(status_code=404, detail={"status": "not_found", "text": "Unknown kind."})
+        key = (entity_type, entity_id) if entity_type and entity_id else None
+        cache_key = (key, dt.date.today())           # starters name last year: new each day
+        cached = starters_cache.get(cache_key)
+        if cached is None:
+            title = None
+            if key:
+                hit = bot_.index.get(f"{key[0]}|{key[1]}") if hasattr(bot_.index, "get") else None
+                if hit is None:
+                    raise HTTPException(status_code=404, detail={"status": "not_found", "text": "Unknown entry."})
+                title = hit.title if key[0] != "product_code" else f"product code {key[1]}"
+            cached = suggestions.starters(bot_.index, bot_.router, entity=key, title=title)
+            if len(starters_cache) >= STARTERS_CACHE_MAX:   # device pages: keep memory bounded
+                starters_cache.clear()
+            starters_cache[cache_key] = cached
+        return {"suggestions": cached}
 
     @app.get("/api/search")
     def search(request: Request,
@@ -313,7 +351,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         budget = (ql_backend.Budget() if bot_.max_gb is None
                   else ql_backend.Budget(max_gb=bot_.max_gb))
         try:
-            page = summary.device_summary(bot_.backend, kind, entity_id, budget)
+            page = summary.device_summary(bot_.backend, kind, entity_id, budget,
+                                          names=getattr(bot_.index, "titles", None))
         except ql_backend.QueryBudgetExceeded:
             raise HTTPException(status_code=413, detail={"status": "budget",
                                                          "text": templates.BUDGET}) from None
@@ -356,7 +395,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             events.emit(event_sink, out=out, question=body.question,
                         latency_ms=(time.perf_counter() - started) * 1000,
                         model_version=model_version, dataset=dataset,
-                        entity_given=entity is not None,
+                        entity_given=entity is not None, suggested=body.suggested,
                         trace=events.trace_id(request.headers),
                         status=None if out is not None else "exception")
         out.pop("question", None)            # the client sent it; nothing personal echoed back

@@ -13,7 +13,7 @@ from scripts.warehouse import load_model_links as M
 from scripts.warehouse import schemas
 
 P = "p"
-COUNTS = dict(links=120, duplicates=0, not_model=0, bad_score=0)
+COUNTS = dict(links=120, reported_devices=110, duplicates=0, not_model=0, bad_score=0)
 REPORT = {"n_pairs": 500, "n_match": 120, "rate_match": 0.24, "score_hist": [1] * 10,
           "bundle_version": "v1.0.0", "score_psi": 0.03}
 
@@ -50,13 +50,57 @@ def test_incremental_run_deletes_only_the_rescored_maude_rows():
     assert "FROM `p.vigil_md_staging.link_maude_gudid_model_load_vigil_md_dev`" in sql
 
 
-def test_insert_keeps_one_inferred_link_per_reported_device():
-    sql = M.merge_sql(P, "vigil_md_dev", full=False)
-    insert = sql[sql.index("INSERT INTO"):sql.index("SET n_inserted")]
-    assert "WHERE TRUE\nQUALIFY ROW_NUMBER() OVER (PARTITION BY left_id ORDER BY " in insert
+def _insert(sql):
+    return sql[sql.index("INSERT INTO"):sql.index("SET n_inserted")]
+
+
+def test_insert_keeps_one_inferred_link_per_reported_device_and_site_device():
+    insert = _insert(M.merge_sql(P, "vigil_md_dev", full=False))
+    assert ("WHERE TRUE\nQUALIFY ROW_NUMBER() OVER (PARTITION BY left_id, IFNULL(site_device, '') "
+            "ORDER BY ") in insert
     assert insert.rstrip().endswith(", score DESC, right_id) = 1;")
     assert ("CASE match_kind WHEN 'same_model_key' THEN 0 WHEN 'maude_model_eq_gudid_catalog' THEN 1 "
             "WHEN 'maude_catalog_eq_gudid_model' THEN 2 WHEN 'catalog_eq_catalog' THEN 3 ELSE 4 END") in insert
+
+
+def test_site_device_is_the_device_catalog_group_of_the_linked_di():
+    insert = _insert(M.merge_sql(P, "vigil_md_dev", full=False))
+    assert "FROM `p.vigil_md_staging.link_maude_gudid_model_load_vigil_md_dev` AS l" in insert
+    assert ("LEFT JOIN (SELECT udi, MIN(device_id) AS device_id\n"
+            "             FROM `p.vigil_md_dev.device_catalog`, UNNEST(udi_dis) AS udi GROUP BY udi) AS d\n"
+            "    ON d.udi = l.right_id") in insert
+    # only the link columns are written, not the helper column
+    cols = ", ".join(c for c, _ in schemas.LINK_COLUMNS)
+    assert f"INSERT INTO `p.vigil_md_dev.link_maude_gudid_model` ({cols})\nSELECT {cols} FROM (" in insert
+
+
+def test_a_di_in_two_site_devices_keeps_its_pair_once():
+    # one DI can be listed in two GUDID records of two devices; a plain join would copy the pair
+    # into two partitions and the duplicate-pair check would roll the load back
+    insert = _insert(M.merge_sql(P, "vigil_md_prod", full=False))
+    assert "GROUP BY udi) AS d" in insert and "MIN(device_id) AS device_id" in insert
+
+
+def test_without_device_catalog_one_link_per_reported_device_as_before():
+    insert = _insert(M.merge_sql(P, "vigil_md_dev", full=False, site_devices=False))
+    assert "QUALIFY ROW_NUMBER() OVER (PARTITION BY left_id ORDER BY " in insert
+    assert "device_catalog" not in insert and "site_device" not in insert.split("\n", 2)[2]
+
+
+def test_reuse_rebuilds_only_the_reported_devices_in_the_load_table():
+    sql = M.merge_sql(P, "vigil_md_prod", full=False, reuse=True)
+    assert ("DELETE FROM `p.vigil_md_prod.link_maude_gudid_model` WHERE left_id IN "
+            "(SELECT DISTINCT left_id FROM `p.vigil_md_staging.link_maude_gudid_model_load_vigil_md_prod`);") in sql
+    assert "match_candidates" not in sql
+    assert M.merge_sql(P, "vigil_md_prod", full=True, reuse=True) == sql      # full is ignored
+
+
+def test_possible_count_counts_reported_devices_under_two_or_more_site_devices():
+    sql = M.possible_count_sql(P, "vigil_md_prod")
+    assert "FROM `p.vigil_md_staging.link_maude_gudid_model_load_vigil_md_prod` AS l" in sql
+    assert "COUNT(DISTINCT device_id) AS site_devices" in sql
+    assert "COUNTIF(site_devices >= 2) AS possible_matches" in sql
+    assert not re.search(r"\b(INSERT|DELETE|UPDATE|MERGE|CREATE|DROP)\b", sql)
 
 
 def test_kind_order_is_the_same_as_s12():
@@ -91,20 +135,23 @@ def test_run_metrics_join_the_report_and_the_link_counts():
     m = M.run_metrics(REPORT, COUNTS, {"n_deleted": 7, "n_inserted": 9}, "vigil_md_dev", False, "manual__1")
     assert m["rate_match"] == 0.24 and m["score_psi"] == 0.03 and m["bundle_version"] == "v1.0.0"
     assert (m["links_deleted"], m["links_inserted"], m["links_total"]) == (7, 9, 120)
+    assert m["links_reported_devices"] == 110
     assert (m["dataset"], m["full"], m["run_id"]) == ("vigil_md_dev", False, "manual__1")
 
 
 # ── main (fake BigQuery, captured logger) ─────────────────────────────────────
 
 class FakeClient:
-    def __init__(self, counts=None, merge_error=None):
+    def __init__(self, counts=None, merge_error=None, missing=()):
         self.counts = {**COUNTS, **(counts or {})}
         self.merge_error = merge_error
-        self.sql, self.loads, self.caps = [], [], []
+        self.missing = set(missing)
+        self.sql, self.full_sql, self.loads, self.caps = [], [], [], []
 
     def query(self, sql, job_config=None):
         self.sql.append(sql.split("\n")[0])
-        if job_config is not None:
+        self.full_sql.append(sql)
+        if job_config is not None and not getattr(job_config, "dry_run", False):
             self.caps.append(job_config.maximum_bytes_billed)
         if sql.startswith("DECLARE"):
             def result():
@@ -114,6 +161,12 @@ class FakeClient:
             return types.SimpleNamespace(result=result)
         if sql.startswith("SELECT\n  COUNT(*) AS links"):
             return types.SimpleNamespace(result=lambda: iter([self.counts]))
+        if sql.startswith("WITH m AS"):
+            if job_config is not None and job_config.dry_run:
+                return types.SimpleNamespace(total_bytes_processed=int(self.counts.get("gb", 0.4) * 1e9))
+            return types.SimpleNamespace(result=lambda: iter([{"reported_devices": 100, "on_no_site_device": 1,
+                                                               "one_site_device": 90, "possible_matches": 9,
+                                                               "possible_links": 19}]))
         return types.SimpleNamespace(result=lambda: None)      # CREATE TABLE, CREATE VIEW
 
     def load_table_from_file(self, f, table, job_config=None):
@@ -121,8 +174,13 @@ class FakeClient:
         return types.SimpleNamespace(result=lambda: None)
 
     def get_table(self, table_id):
-        size = {"link_maude_gudid_model": (5_000_000, 120), "match_candidates_vigil_md_dev": (90_000_000, 500)}
-        num_bytes, num_rows = size[table_id.rsplit(".", 1)[1]]
+        from google.api_core.exceptions import NotFound
+        size = {"link_maude_gudid_model": (5_000_000, 120), "match_candidates_vigil_md_dev": (90_000_000, 500),
+                "link_maude_gudid_model_load_vigil_md_dev": (1_000_000, 130), "device_catalog": (100, 3)}
+        name = table_id.rsplit(".", 1)[1]
+        if name in self.missing or name not in size:
+            raise NotFound(table_id)
+        num_bytes, num_rows = size[name]
         return types.SimpleNamespace(num_bytes=num_bytes, num_rows=num_rows)
 
 
@@ -248,3 +306,61 @@ def test_a_failed_check_exits_3_before_the_view(env):
 def test_missing_links_file_is_bad_input(env, tmp_path):
     env.make()
     assert M.main(["--project", P, "--links", str(tmp_path / "nope.parquet")]) == M.EXIT_BAD_INPUT
+
+
+def test_a_dataset_without_device_catalog_loads_with_the_old_rule(env, caplog):
+    c = env.make(missing={"device_catalog"})
+    warnings = []
+    import scripts.warehouse.load_model_links as mod
+    orig = mod.log.warning
+    mod.log.warning = lambda msg, *a, **kw: warnings.append(msg % a)
+    try:
+        assert run(env) == 0
+    finally:
+        mod.log.warning = orig
+    merge = next(s for s in c.full_sql if s.startswith("DECLARE"))
+    assert "PARTITION BY left_id ORDER BY" in merge and "`p.vigil_md_dev.device_catalog`" not in merge
+    assert warnings and "one link per reported device" in warnings[0]
+
+
+def test_a_normal_load_keeps_links_per_site_device(env):
+    c = env.make()
+    assert run(env) == 0
+    merge = next(s for s in c.full_sql if s.startswith("DECLARE"))
+    assert "PARTITION BY left_id, IFNULL(site_device, '')" in merge
+
+
+def test_reuse_load_table_uploads_nothing_and_rebuilds_from_the_load_table(env):
+    c = env.make()
+    assert M.main(["--project", P, "--reuse-load-table"]) == 0
+    assert c.loads == []
+    merge = next(s for s in c.full_sql if s.startswith("DECLARE"))
+    assert "WHERE left_id IN (SELECT DISTINCT left_id FROM `p.vigil_md_staging.link_maude_gudid_model_load_vigil_md_dev`)" in merge
+    (extra,) = [x for msg, x in env.records if msg == "matching_run_metrics"]
+    assert extra["reuse_load_table"] is True and extra["run_dir_bytes"] is None
+
+
+@pytest.mark.parametrize("extra", [["--full"], ["--links", "x.parquet"]])
+def test_reuse_load_table_refuses_new_links_or_full(env, extra):
+    env.make()
+    assert M.main(["--project", P, "--reuse-load-table", *extra]) == M.EXIT_BAD_INPUT
+
+
+def test_reuse_without_a_load_table_is_bad_input(env):
+    c = env.make(missing={"link_maude_gudid_model_load_vigil_md_dev"})
+    assert M.main(["--project", P, "--reuse-load-table"]) == M.EXIT_BAD_INPUT
+    assert not any(s.startswith("DECLARE") for s in c.sql)
+
+
+def test_count_possible_is_read_only_and_priced_first(env, capsys):
+    c = env.make()
+    assert M.main(["--project", P, "--dataset", "vigil_md_prod", "--count-possible"]) == 0
+    assert all(s.startswith("WITH m AS") for s in c.sql) and len(c.sql) == 2     # dry run, then the query
+    out = capsys.readouterr().out
+    assert "possible_matches" in out and "9" in out
+
+
+def test_count_possible_over_the_cap_does_not_run(env):
+    c = env.make(counts={"gb": 9.0})
+    assert M.main(["--project", P, "--count-possible", "--max-gb", "1"]) == M.EXIT_BAD_INPUT
+    assert len(c.sql) == 1                                                       # the dry run only

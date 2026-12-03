@@ -131,6 +131,49 @@ def test_monitoring_workflow_triggers_retraining_only_on_drift():
     assert "m01_data_drift.py check" in run and "--max-gb 1" in run
 
 
+def _monitor_steps():
+    yaml = pytest.importorskip("yaml")
+    wf = yaml.safe_load((ROOT.parents[1] / ".github" / "workflows" / "matching-monitoring.yml").read_text())
+    return wf["jobs"]["data-drift"]["steps"]
+
+
+def test_drift_retraining_shares_the_seven_day_cooldown():
+    """The Airflow trigger counts workflow_dispatch runs of model-training in the last 7 days; this
+    trigger must count the same runs before it starts one, or both could retrain in the same week."""
+    trigger = next(s for s in _monitor_steps() if s.get("name", "").startswith("Start retraining"))
+    run = trigger["run"]
+    check = "gh run list --workflow model-training.yml --event workflow_dispatch"
+    assert check in " ".join(run.split())                      # the command spans two lines
+    assert " ".join(run.split()).index(check) < run.index("gh workflow run")
+    assert trigger["id"] == "retrain" and 'outcome=$outcome" >> "$GITHUB_OUTPUT"' in run
+    assert "exit 1" not in run                                 # failing moved to the last step
+    assert "date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ" in run  # exact 7 days, as the Airflow trigger
+
+
+def test_drift_email_step_is_skippable_and_keeps_secrets_in_env():
+    steps = _monitor_steps()
+    mail = next(s for s in steps if s.get("name", "").startswith("E-mail the drift"))
+    # always(): the team hears about a drift also when starting the retraining failed
+    assert mail["if"] == "always() && steps.drift.outputs.code == '3'" and mail["continue-on-error"] is True
+    for secret in ("SMTP_USER", "SMTP_PASSWORD", "ALERT_EMAIL_TO"):
+        assert mail["env"][secret] == f"${{{{ secrets.{secret} }}}}"
+        assert "secrets." not in mail["run"]
+    assert mail["env"]["OUTCOME"] == "${{ steps.retrain.outputs.outcome }}"
+    assert "ci/drift_email.py" in mail["run"]
+
+
+def test_drift_fails_the_run_in_the_last_drift_step():
+    steps = _monitor_steps()
+    names = [s.get("name", "") for s in steps]
+    fail = steps[names.index("Fail the run on drift")]
+    assert fail["if"] == "steps.drift.outputs.code == '3'" and fail["run"].strip() == "exit 1"
+    order = [next(i for i, n in enumerate(names) if n.startswith(p))
+             for p in ("Start retraining", "E-mail the drift", "Fail the run on drift", "Keep the report")]
+    assert order == sorted(order)                              # e-mail runs before the run fails
+    drift = next(s for s in steps if s.get("id") == "drift")["run"]
+    assert 'DRIFT." ;;' in drift and "Retraining is started" not in drift
+
+
 def test_training_workflow_publishes_a_triggered_run_only_on_main():
     yaml = pytest.importorskip("yaml")
     wf = yaml.safe_load((ROOT.parents[1] / ".github" / "workflows" / "model-training.yml").read_text())

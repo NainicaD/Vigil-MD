@@ -14,7 +14,10 @@ Checks:
                       zero staged rows when raw has rows is always a FAIL
   volume              staged rows against the previous load of the same source
   null_rate:<col>     percent NULL or blank, against the baseline
-  dates               future or pre-1970 dates
+  values_lost:<col>   (sources with compare_with_prod) updates of rows already in PROD
+                      that would blank a value PROD has; null_rate then counts new rows
+                      only, as a batch of updates is not a sample of new records
+  dates             future or pre-1970 dates
   product_codes       values that are not three capital letters (if configured)
   allowed_values      new values in category columns
   mix_shift           share of each category against the baseline
@@ -101,6 +104,13 @@ def validate_config(source: str, cfg: dict) -> None:
         raise ValueError(f"{source}: config uses columns not in schemas.py: {unknown}")
     for col in used:
         _ident(col)
+    if cfg.get("compare_with_prod"):
+        if source not in schemas.MERGE_KEYS:
+            raise ValueError(f"{source}: compare_with_prod needs MERGE_KEYS in schemas.py")
+        for key in schemas.MERGE_KEYS[source]:
+            _ident(key)
+        if cfg["date_column"] in schemas.MERGE_KEYS[source]:
+            raise ValueError(f"{source}: the date column cannot be a merge key")
 
 
 # ── SQL (pure) ────────────────────────────────────────────────────────────────
@@ -133,18 +143,40 @@ ORDER BY _ingest_date DESC
 LIMIT 1"""
 
 
-def render_profile_sql(stg: str, cfg: dict) -> str:
-    """One scan of the day's staging partition: nulls, dates, codes, lengths."""
+def _missing(col: str, date_col: str, prefix: str = "") -> str:
+    """SQL: the column is NULL or blank (a DATE column can only be NULL)."""
+    ref = f"{prefix}{col}"
+    return f"{ref} IS NULL" if col == date_col else f"({ref} IS NULL OR TRIM({ref}) = '')"
+
+
+def render_profile_sql(stg: str, cfg: dict, prod: str | None = None,
+                       keys: list[str] | None = None) -> str:
+    """One scan of the day's staging partition: nulls, dates, codes, lengths.
+
+    With prod and keys (sources with compare_with_prod), each staged row is joined to its
+    PROD row on the merge keys: missing values are then counted among new rows only
+    (miss__<col>, out of rows_new), and for rows already in PROD the update that would blank
+    a value PROD has is counted (lost__<col>, out of rows_updated). The PROD side reads only
+    the keys of the day's staged rows."""
     date_col = _ident(cfg["date_column"])
+    compare = prod is not None
+    is_new = "_in_prod IS NULL"
     parts = ["COUNT(*) AS rows_total"]
+    if compare:
+        parts += [f"COUNTIF({is_new}) AS rows_new", f"COUNTIF(NOT ({is_new})) AS rows_updated"]
     for col in cfg["null_baseline_pct"]:
         col = _ident(col)
-        if col == date_col:
-            continue    # a DATE column: TRIM would fail, handled below with IS NULL
-        parts.append(f"COUNTIF({col} IS NULL OR TRIM({col}) = '') AS miss__{col}")
-        parts.append(f"COUNTIF({col} IS NOT NULL AND TRIM({col}) = '') AS ws__{col}")
+        miss = _missing(col, date_col)
+        if compare:
+            parts.append(f"COUNTIF({is_new} AND {miss}) AS miss__{col}")
+            parts.append(f"COUNTIF(NOT ({is_new}) AND {miss} AND NOT {_missing(col, date_col, 'p__')}) "
+                         f"AS lost__{col}")
+        elif col != date_col:
+            parts.append(f"COUNTIF({miss}) AS miss__{col}")
+        if col != date_col:     # a DATE column: TRIM would fail
+            parts.append(f"COUNTIF({col} IS NOT NULL AND TRIM({col}) = '') AS ws__{col}")
     parts += [
-        f"COUNTIF({date_col} IS NULL) AS miss__{date_col}",
+        *([] if compare else [f"COUNTIF({date_col} IS NULL) AS miss__{date_col}"]),
         f"COUNTIF({date_col} > CURRENT_DATE()) AS future_dates",
         f"COUNTIF({date_col} < DATE '1970-01-01') AS before_1970",
     ]
@@ -168,11 +200,34 @@ def render_profile_sql(stg: str, cfg: dict) -> str:
         col = _ident(col)
         parts.append(f"MAX(LENGTH({col})) AS maxlen__{col}")
     select = ",\n  ".join(parts)
-    return f"""\
+    if not compare:
+        return f"""\
 SELECT
   {select}
 FROM `{stg}`
 WHERE _ingest_date = @ingest_date"""
+    keys = [_ident(k) for k in (keys or [])]
+    if not keys:
+        raise ValueError("compare_with_prod needs the merge keys")
+    prod_cols = ", ".join(f"{_ident(c)} AS p__{c}" for c in cfg["null_baseline_pct"])
+    # Only the columns the checks use (a columnar table bills by the columns read).
+    used = [*keys, *cfg["null_baseline_pct"], *cfg.get("placeholder_baseline_pct", {}),
+            *cfg.get("text_max_length", {}), *([cfg["product_code"]["column"]] if pc else [])]
+    stg_cols = ", ".join(_ident(c) for c in dict.fromkeys(used))
+    # PROD has one row per merge key (merge_prod.py refuses duplicate keys), so the join
+    # never multiplies staged rows.
+    return f"""\
+WITH s AS (
+  SELECT {stg_cols} FROM `{stg}` WHERE _ingest_date = @ingest_date
+),
+p AS (
+  SELECT {", ".join(keys)}, 1 AS _in_prod, {prod_cols}
+  FROM `{prod}`
+  WHERE {keys[0]} IN (SELECT {keys[0]} FROM s)
+)
+SELECT
+  {select}
+FROM s LEFT JOIN p USING ({", ".join(keys)})"""
 
 
 def render_category_sql(stg: str, column: str) -> str:
@@ -229,15 +284,52 @@ def evaluate_volume(cfg: dict, staged_rows: int, previous: dict | None) -> list[
 
 
 def evaluate_nulls(cfg: dict, profile: dict, small: bool) -> list[Result]:
-    rows = profile["rows_total"]
+    """Missing values against the baseline. With the PROD comparison (rows_new in the
+    profile), only new rows count: updates are checked by evaluate_lost."""
+    compare = "rows_new" in profile
+    rows = profile["rows_new"] if compare else profile["rows_total"]
+    if compare:
+        small = rows < cfg["min_rows_for_pct"]
     pts = cfg["null_points"]
     out = []
     for col, base in cfg["null_baseline_pct"].items():
+        limit = f"baseline {base:.2f}% +{pts['warn']}/+{pts['fail']} pts"
+        if compare and rows == 0:
+            out.append(Result(f"null_rate:{col}", PASS, "no new rows", limit,
+                              f"{profile['rows_updated']} updates: see values_lost"))
+            continue
         pct = _pct(profile[f"miss__{col}"], rows)
         delta = pct - base
         status, note = _rate_status(delta > pts["fail"], delta > pts["warn"], small)
-        out.append(Result(f"null_rate:{col}", status, f"{pct:.2f}%",
-                          f"baseline {base:.2f}% +{pts['warn']}/+{pts['fail']} pts", note))
+        if compare:
+            note = "; ".join(n for n in (f"of {rows} new rows", note) if n)
+        out.append(Result(f"null_rate:{col}", status, f"{pct:.2f}%", limit, note))
+    return out
+
+
+def evaluate_lost(cfg: dict, profile: dict, keep_last_known: set[str] | frozenset = frozenset()
+                  ) -> list[Result]:
+    """Updates of rows already in PROD that would blank a value PROD has (share of the
+    updates). A column the merge keeps when the update blanks it (schemas.KEEP_LAST_KNOWN)
+    loses nothing, so it warns at most. Nothing to report without the PROD comparison or
+    without updates."""
+    lost_cfg = cfg.get("compare_with_prod")
+    updated = profile.get("rows_updated")
+    if not lost_cfg or not updated:
+        return []
+    pts = lost_cfg["lost_points"]
+    small = updated < cfg["min_rows_for_pct"]
+    out = []
+    for col in cfg["null_baseline_pct"]:
+        pct = _pct(profile[f"lost__{col}"], updated)
+        status, note = _rate_status(pct > pts["fail"], pct > pts["warn"], small)
+        if col in keep_last_known and status == FAIL:
+            status, note = WARN, ""
+        if col in keep_last_known:
+            note = "; ".join(n for n in (note, "PROD keeps its value (merge keeps last known)") if n)
+        out.append(Result(f"values_lost:{col}", status,
+                          f"{profile[f'lost__{col}']} of {updated} updates ({pct:.2f}%)",
+                          f"warn >{pts['warn']}%, fail >{pts['fail']}%", note))
     return out
 
 
@@ -347,7 +439,8 @@ def evaluate_categories(cfg: dict, categories: dict) -> list[Result]:
 
 
 def evaluate_all(cfg: dict, counts: dict, profile: dict,
-                 categories: dict, previous: dict | None) -> list[Result]:
+                 categories: dict, previous: dict | None,
+                 keep_last_known: set[str] | frozenset = frozenset()) -> list[Result]:
     """Every check for one source and one ingest date. Pure function."""
     small = profile["rows_total"] < cfg["min_rows_for_pct"]
     results: list[Result] = []
@@ -357,6 +450,7 @@ def evaluate_all(cfg: dict, counts: dict, profile: dict,
     results += evaluate_gap(cfg, expected, counts["staged_rows"])
     results += evaluate_volume(cfg, counts["staged_rows"], previous)
     results += evaluate_nulls(cfg, profile, small)
+    results += evaluate_lost(cfg, profile, keep_last_known)
     results += evaluate_dates(cfg, profile, small)
     results += evaluate_product_codes(cfg, profile, small)
     results += evaluate_placeholders(cfg, profile, small)
@@ -409,12 +503,17 @@ def main() -> None:
 
     raw = schemas.raw_table(args.project, args.source)
     stg = schemas.staging_table(args.project, args.source)
+    # Sources with compare_with_prod: staged rows are matched to PROD on the merge keys.
+    prod = schemas.prod_table(args.project, args.source) if cfg.get("compare_with_prod") else None
+    keys = schemas.MERGE_KEYS[args.source] if prod else None
+    keep_last_known = set(schemas.KEEP_LAST_KNOWN.get(args.source, {}))
+    profile_sql = render_profile_sql(stg, cfg, prod, keys)
 
     if args.print_only:
         print(f"-- check_staging: {args.source}, @ingest_date = {args.ingest_date}")
         print("-- 1. counts (0 raw rows → exit 0):\n" + render_counts_sql(raw, stg, cfg.get("expected_staged_expr")) + "\n")
         print("-- 2. previous load:\n" + render_previous_sql(stg) + "\n")
-        print("-- 3. profile:\n" + render_profile_sql(stg, cfg) + "\n")
+        print("-- 3. profile:\n" + profile_sql + "\n")
         for col in category_columns(cfg):
             print(f"-- 4. categories of {col}:\n" + render_category_sql(stg, col) + "\n")
         return
@@ -435,13 +534,15 @@ def main() -> None:
 
     previous_rows = rows_of(render_previous_sql(stg))
     previous = previous_rows[0] if previous_rows else None
-    profile = rows_of(render_profile_sql(stg, cfg))[0]
+    profile = rows_of(profile_sql)[0]
     categories = {col: {r["value"]: r["n"] for r in rows_of(render_category_sql(stg, col))}
                   for col in category_columns(cfg)}
 
-    results = evaluate_all(cfg, counts, profile, categories, previous)
+    results = evaluate_all(cfg, counts, profile, categories, previous, keep_last_known)
+    split = (f" ({profile['rows_new']} new, {profile['rows_updated']} already in PROD)"
+             if prod else "")
     print(f"\n=== check_staging {args.source} {args.ingest_date}: "
-          f"{counts['raw_rows']} raw, {counts['staged_rows']} staged ===")
+          f"{counts['raw_rows']} raw, {counts['staged_rows']} staged{split} ===")
     print(format_results(results))
     print(f"=== {summary(results)} ===")
 

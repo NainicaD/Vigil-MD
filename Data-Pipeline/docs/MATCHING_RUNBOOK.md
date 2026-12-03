@@ -8,7 +8,7 @@ The pipeline links MAUDE reports that have no usable UDI to GUDID devices. The c
 | DAG | When | What it does |
 |---|---|---|
 | `vigil_md_load` | after each daily acquisition | loads the FDA data, then starts `vigil_md_matching` (task `trigger_matching`) |
-| `vigil_md_matching` | started by `vigil_md_load`, or by hand | `sync_bundle` (section 3) → `candidates` → `score` → `load_links` → `build_summaries` on `vigil_md_prod` (summaries include model links only once switched on, section 7b); `check_drift` after `score` (section 8b) |
+| `vigil_md_matching` | started by `vigil_md_load`, or by hand | `sync_bundle` (section 3) → `candidates` → `score` → `load_links` → `build_summaries` on `vigil_md_prod` (summaries include model links for the switched-on datasets, section 7b); `check_drift` after `score` (section 8b) |
 | `vigil_md_matching_check` | every Monday 07:00 UTC | `sync_bundle`, then the UDI agreement check: precision and recall on MAUDE rows whose device is known from their UDI; then `decide_retrain` (section 8b) |
 
 A daily run scores only the MAUDE rows that changed since the last load. The first run on prod scores every row (the backfill, step 7).
@@ -127,28 +127,42 @@ Estimates (the dev run, scaled to prod):
 | `score` with 2 workers | about 1.5 to 2 h |
 | Memory | about 1.5 GB per worker (one chunk each) |
 | `load_links` | capped at 5 GB (`load_model_links.py --max-gb`) |
-| `build_summaries` | nothing on prod while the switch is off (section 7b) |
+| `build_summaries` | on prod the report tables, about 12.5 GB (section 7b) |
 
 If `score` stops (crash, restart), Airflow retries it 2 times. Each retry continues from the last saved chunk. The task log shows `resumed from checkpoint`.
 
 ## 7b. Showing model links on the live site (the switch)
 
-The summary tables include model links only for the datasets in `MODEL_LINK_SUMMARY_DATASETS` (`Data-Pipeline/dags/vigil_checks.py`). It holds `vigil_md_dev` only. On prod, the backfill and the daily runs load the links into `link_maude_gudid_model`, but the chatbot and the website still count devices by UDI only, as before.
+The summary tables include model links only for the datasets in `MODEL_LINK_SUMMARY_DATASETS` (`Data-Pipeline/dags/vigil_checks.py`): `vigil_md_dev` and, since 2026-12-02, `vigil_md_prod`. A dataset is added only once the chatbot that labels model links is deployed for it: older chatbot code says "N reports linked by UDI" for every report of a device, which would be false with model links in the summaries. The live chatbot labels them since revision 00028 (2026-12-01).
 
-Why: chatbot code older than this branch says "N reports linked by UDI" for every report of a device. With model links in the summaries, that would be false. So prod is switched on only after the chatbot that labels model links ("... with this device's UDI, ... matched by device details") is deployed.
+**Confident links and possible matches.** s12 writes every MATCH pair, and one reported device (a MAUDE device row, `left_id`) can match several GUDID records. A device on the website is a group of GUDID records with the same company and brand (`device_catalog`). `load_model_links.py` keeps the best link per reported device **and site device**, so:
 
-Status on 2026-11-24: the prod backfill is done (5,278,191 links, one per reported device; UDI check precision 0.941). The chatbot that labels model links is on `model-dev/batch-scorer` only, not on `main`; the live chatbot was last deployed from `main` on 2026-11-18. So prod stays UDI-only.
+- all of a reported device's matches fall under one device → one link, a **confident** link: `entity_reports.link_method = 'model'`, in the device's total and in `entity_counts.model_reports`;
+- its matches fall under two or more devices → one link per device, a **possible match** on each: `entity_possible_reports` (with `other_device_ids`) and `entity_counts.possible_reports`. Never in a total, so a report is never counted on two devices. The device page note ends with "Possible matches: N more reports may be about this device, but their details also match PENTAX (HOYA CORPORATION) or 2 other devices. They are not counted above." (up to three devices by name, from the search index); the chatbot answer has a "Possible matches" line with the same meaning.
 
-To switch prod on (after the backfill and that deploy):
-0. Check the deploy: the branch is merged into `main`, and the latest `chatbot-publish.yml` run on `main` succeeded after the merge (`gh run list --workflow chatbot-publish.yml -L 3`). Do not go on before this.
-1. Add `"vigil_md_prod"` to `MODEL_LINK_SUMMARY_DATASETS` in a pull request.
-2. Rebuild the prod summaries once. `--if-changed` may find nothing to do, because a daily build after the last link load is newer than the link table. Price it first; about 11 GB:
+Why: on the prod check of 2026-11-24 the slice "2 or more model groups" had precision 0.690 against 0.941 overall, and the choice between near-equal matches was close to arbitrary. Matches that differ only in model number under one brand land on the same device page either way, so only matches across devices are kept apart. Possible matches are a separate table, not a new `link_method`, so code that reads `entity_reports` (narratives, exports, the weekly digest) never counts them, whatever was deployed first.
+
+**Rollout on prod (2026-12-02; each cloud step needs Nainica's OK).** Order matters: the load table holds the 2026-12-01 full re-score's MATCH pairs (5,938,247) only until the next matching run replaces it.
+
+1. Merge the pull request. `chatbot-publish.yml` deploys the chatbot that shows possible matches; check that the run on `main` succeeded. A device whose only reports for a year are possible matches gets an `entity_counts` row with 0 `reports`; older chatbot code would show that year with 0, so the summaries are rebuilt only after this deploy.
+2. Count the possible matches (read-only, about 0.26 GB):
    ```bash
-   python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --model-links --estimate-only
-   python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --model-links
+   python scripts/warehouse/load_model_links.py --project vigil-md-1792696816 --dataset vigil_md_prod --count-possible --print-only
+   python scripts/warehouse/load_model_links.py --project vigil-md-1792696816 --dataset vigil_md_prod --count-possible
    ```
-   On the first estimate after this branch is merged, `entity_counts` shows `n/a`: it reads `entity_reports.link_method`, which exists only after `entity_reports` is rebuilt. The build itself prices and builds it after `entity_reports`. On 2026-11-23 the other five tables priced at 8.4 GB on prod; `entity_counts` was 2.4 GB before.
-3. Rebuild the chatbot's search index and redeploy, so search counts match.
+3. Rebuild the prod links from the load table with the new rule (one transaction; the insert reads about 0.7 GB, the delete and the duplicate check read the link table too, so about 2 GB in all, capped by `--max-gb`, default 5; before any matching run):
+   ```bash
+   python scripts/warehouse/load_model_links.py --project vigil-md-1792696816 --dataset vigil_md_prod --reuse-load-table --print-only
+   python scripts/warehouse/load_model_links.py --project vigil-md-1792696816 --dataset vigil_md_prod --reuse-load-table
+   ```
+   The printed line gives links and reported devices: links minus reported devices is the number of extra links of possible matches.
+4. Pull `main` in the Airflow folder, then rebuild the summaries. The pending daily run does it: clearing its failed MAUDE task with Downstream runs `build_summaries --if-changed --model-links`, and the newer link table rebuilds `entity_reports`, `entity_possible_reports`, `entity_counts`, `entity_problems` and `entity_catalog` (about 12.5 GB; price it first with `build_summaries.py --project vigil-md-1792696816 --model-links --estimate-only`). By hand instead: `build_summaries.py --project vigil-md-1792696816 --model-links`.
+5. Rebuild the chatbot's search index and redeploy, so search counts match the device pages.
+6. Check a device with model links and one with possible matches on the website and in the chatbot.
+
+Without `device_catalog` (a dataset whose summaries were never built) `load_model_links.py` keeps one link per reported device, as before, and warns.
+
+**Limits.** The weekly UDI check (`s14`) picks one link per reported device and measures model groups, not site devices: its precision is from before the split into confident links and possible matches. The website names up to three of the other devices; links to their pages and a list of the possible-match reports (`entity_possible_reports`) are still to be built.
 
 To check the wording on dev first: `build_summaries.py --project vigil-md-1792696816 --dataset vigil_md_dev --model-links`, then ask the chatbot (on `vigil_md_dev`) about a device with model links.
 
@@ -168,7 +182,7 @@ Two tasks decide whether the model is retrained:
 - `decide_retrain`, at the end of the weekly check: UDI precision below 0.90 (param `retrain_precision`).
 - `check_drift`, after `score` in each matching run: `score_psi` above 0.2. Runs with fewer than 1,000 pairs, or without a baseline, never trigger.
 
-The levels are the same as the Kibana alerts. When one is crossed, the task starts the GitHub workflow `model-training.yml` on the branch `retrain_ref` (default `main`), with inputs `reason`, `publish=true`, `package` (param `retrain_package`, default `matching-same-device`) and `semver` (param `retrain_semver`, default `auto`). The workflow retrains, runs the model gate and publishes a new bundle only if the gate passes. The task sends a "Retraining started" e-mail (`VIGIL_ALERT_EMAIL_TO`) and the ELK record `matching_retrain_triggered` (dashboard panel "Retraining decisions").
+The levels are the same as the Kibana alerts. When one is crossed, the task starts the GitHub workflow `model-training.yml` on the branch `retrain_ref` (default `main`), with inputs `reason`, `publish=true`, `refresh_data=true`, `package` (param `retrain_package`, default `matching-same-device`) and `semver` (param `retrain_semver`, default `auto`). A triggered run rebuilds the features from current prod (about 0.62 GiB of BigQuery); the labels stay `label_set_v2` (rebuilding labels needs a human review and is not automated). The workflow retrains, runs the model gate and publishes a new bundle only if the gate passes. The task sends a "Retraining started" e-mail (`VIGIL_ALERT_EMAIL_TO`) and the ELK record `matching_retrain_triggered` (dashboard panel "Retraining decisions").
 
 At most one retraining is started per 7 days: if a manual (`workflow_dispatch`) run of `model-training.yml` started in the last 7 days, by the DAGs or by hand, the task records `outcome: cooldown` and starts nothing. These two tasks have no retry, because a retry could start the workflow twice.
 
@@ -184,7 +198,7 @@ Test or demo (on `vigil_md_dev`, without a real drop): trigger `vigil_md_matchin
 | Run numbers, chunks, failures, drift, containers, alerts | Kibana dashboard "Vigil MD matching", http://localhost:5601 |
 | Run files (candidates, links, report, checkpoints) | `Data-Pipeline/logs/matching/<run_id>/` |
 | The links | BigQuery `vigil_md_prod.link_maude_gudid_model`, view `vigil_md_prod.links` |
-| The chatbot counts | `vigil_md_prod.entity_reports` (`link_method`), `entity_counts` (`model_reports`) |
+| The chatbot counts | `vigil_md_prod.entity_reports` (`link_method`), `entity_counts` (`model_reports`, `possible_reports`), `entity_possible_reports` |
 
 ## 10. Problems
 

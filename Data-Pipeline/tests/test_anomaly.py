@@ -250,6 +250,94 @@ def test_maude_gap_uses_the_expected_exploded_row_count():
     assert one(results, "raw_to_staged_gap").status == cs.FAIL
 
 
+# ── MAUDE against PROD (compare_with_prod) ────────────────────────────────────
+
+PROD = "proj.vigil_md_prod.maude"
+KEYS = ["source_record_id", "device_seq"]
+KEPT = {"udi_di"}       # schemas.KEEP_LAST_KNOWN["maude"]
+
+
+def compared_profile(cfg, new=0, updated=149542, **overrides):
+    """A MAUDE profile with the PROD comparison: miss__ counts new rows, lost__ updates."""
+    p = maude_profile(cfg, rows=new + updated, rows_new=new, rows_updated=updated)
+    for col in cfg["null_baseline_pct"]:
+        p[f"lost__{col}"] = 0
+    p.update(overrides)
+    return p
+
+
+def test_maude_compares_with_prod_and_the_others_do_not():
+    assert check_config.CHECKS["maude"]["compare_with_prod"]
+    assert all(not cfg.get("compare_with_prod")
+               for src, cfg in check_config.CHECKS.items() if src != "maude")
+
+
+def test_compared_profile_sql_joins_prod_on_the_merge_keys():
+    cfg = copy.deepcopy(check_config.CHECKS["maude"])
+    sql = cs.render_profile_sql(STG, cfg, PROD, KEYS)
+    assert "_ingest_date = @ingest_date" in sql
+    assert f"FROM `{PROD}`" in sql and "LEFT JOIN p USING (source_record_id, device_seq)" in sql
+    assert "WHERE source_record_id IN (SELECT source_record_id FROM s)" in sql   # day's keys only
+    assert "AS rows_new" in sql and "AS rows_updated" in sql
+    for col in cfg["null_baseline_pct"]:
+        assert f"AS miss__{col}" in sql and f"AS lost__{col}" in sql
+    assert "TRIM(record_date)" not in sql and "TRIM(p__record_date)" not in sql
+    assert "LEFT JOIN" not in cs.render_profile_sql(STG, cfg)     # without PROD: as before
+
+
+def test_a_batch_of_updates_like_2026_12_01_passes():
+    # 0 new rows, 149,542 updates; 20,600 UDIs blanked (kept by the merge), no catalog lost
+    cfg = copy.deepcopy(check_config.CHECKS["maude"])
+    counts = {"raw_rows": 149000, "expected_staged_rows": 149542, "staged_rows": 149542}
+    profile = compared_profile(cfg, miss__udi_di=0, lost__udi_di=20600)
+    results = cs.evaluate_all(cfg, counts, profile, {}, None, KEPT)
+    assert one(results, "null_rate:udi_di").value == "no new rows"
+    assert one(results, "null_rate:catalog_number").status == cs.PASS
+    assert one(results, "values_lost:catalog_number").status == cs.PASS
+    udi = one(results, "values_lost:udi_di")
+    assert udi.status == cs.WARN and "keeps its value" in udi.note        # 13.8%: warn, never fail
+    assert cs.exit_code(results) == cs.EXIT_OK
+
+
+def test_updates_that_blank_values_prod_has_fail():
+    cfg = copy.deepcopy(check_config.CHECKS["maude"])
+    profile = compared_profile(cfg, updated=10000, lost__catalog_number=600)   # 6%
+    r = one(cs.evaluate_lost(cfg, profile, KEPT), "values_lost:catalog_number")
+    assert r.status == cs.FAIL and r.value == "600 of 10000 updates (6.00%)"
+    warn = compared_profile(cfg, updated=10000, lost__catalog_number=200)      # 2%
+    assert one(cs.evaluate_lost(cfg, warn, KEPT), "values_lost:catalog_number").status == cs.WARN
+
+
+def test_new_rows_with_many_missing_values_still_fail():
+    cfg = copy.deepcopy(check_config.CHECKS["maude"])
+    # 10,000 new rows, 80% without a catalog number (baseline 14.46%); updates are clean
+    profile = compared_profile(cfg, new=10000, updated=5000, miss__catalog_number=8000)
+    r = one(cs.evaluate_nulls(cfg, profile, small=False), "null_rate:catalog_number")
+    assert r.status == cs.FAIL and "of 10000 new rows" in r.note
+
+
+def test_a_few_new_rows_or_updates_only_warn_on_rates():
+    cfg = copy.deepcopy(check_config.CHECKS["maude"])
+    profile = compared_profile(cfg, new=50, updated=50, miss__catalog_number=50,
+                               lost__catalog_number=50)
+    assert one(cs.evaluate_nulls(cfg, profile, small=False), "null_rate:catalog_number").status == cs.WARN
+    assert one(cs.evaluate_lost(cfg, profile, KEPT), "values_lost:catalog_number").status == cs.WARN
+
+
+def test_a_first_load_into_an_empty_prod_is_checked_as_before():
+    # Nothing in PROD yet: every row is new, no values_lost results
+    cfg = copy.deepcopy(check_config.CHECKS["maude"])
+    profile = compared_profile(cfg, new=21532440, updated=0)
+    assert cs.evaluate_lost(cfg, profile, KEPT) == []
+    assert {r.status for r in cs.evaluate_nulls(cfg, profile, small=False)} == {cs.PASS}
+
+
+def test_compare_with_prod_needs_merge_keys():
+    cfg = copy.deepcopy(check_config.CHECKS["maude"])
+    with pytest.raises(ValueError):
+        cs.render_profile_sql(STG, cfg, PROD, [])
+
+
 def test_placeholder_check_against_baseline():
     cfg = copy.deepcopy(check_config.CHECKS["maude"])
     at_baseline = maude_profile(cfg, ph__lot_number=46960)       # 4.70%

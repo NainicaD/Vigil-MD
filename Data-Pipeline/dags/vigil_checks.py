@@ -91,11 +91,11 @@ SUMMARY_SCRIPT = "scripts/warehouse/build_summaries.py"
 
 
 # The datasets whose summary tables include the matching model's links (build_summaries.py
-# --model-links). Add vigil_md_prod only after the chatbot that labels model links ("... with
-# this device's UDI, ... matched by device details") is deployed: older chatbot code would call every linked
-# report "linked by UDI". Until then model links can be loaded into prod without the live site
-# showing them. After adding it, rebuild the prod summaries once without --if-changed.
-MODEL_LINK_SUMMARY_DATASETS = frozenset({"vigil_md_dev"})
+# --model-links). A dataset is added only once the chatbot that labels model links ("... with
+# this device's UDI, ... matched by device details", and possible matches apart) is deployed for
+# it: older chatbot code calls every linked report "linked by UDI". vigil_md_prod added
+# 2026-12-02 (live chatbot labels model links since revision 00028). Rollout: MATCHING_RUNBOOK.md 7b.
+MODEL_LINK_SUMMARY_DATASETS = frozenset({"vigil_md_dev", "vigil_md_prod"})
 SUMMARY_DEFAULT_DATASET = "vigil_md_prod"                # build_summaries.py without --dataset
 
 
@@ -254,8 +254,9 @@ def recent_run(runs: list[dict], now: datetime, days: int = RETRAIN_COOLDOWN_DAY
 def dispatch_body(ref: str, reason: str, package: str = RETRAIN_PACKAGE,
                   semver: str = RETRAIN_SEMVER) -> dict:
     """The body of the workflow_dispatch call: train from ref and publish to package if the gate
-    passes. A test on a branch gives a test package, so it never becomes a real release. Pure."""
-    return {"ref": ref, "inputs": {"reason": reason[:200], "publish": "true",
+    passes. A test on a branch gives a test package, so it never becomes a real release. Pure.
+    The triggered run rebuilds the features from current prod (refresh_data); labels stay label_set_v2."""
+    return {"ref": ref, "inputs": {"reason": reason[:200], "publish": "true", "refresh_data": "true",
                                    "package": package, "semver": semver}}
 
 

@@ -61,6 +61,14 @@ export const MOCK_QUESTIONS: { answer: string; words: string[][]; example: strin
     example: "Any deaths for the AcmeAir CPAP? Should I stop using it?",
   },
   { answer: "refused", words: [["should i"], ["is it safe"]], example: "Should I stop using it?" },
+  // The assistant's answers from the search index (rankings, recall counts, a comparison table),
+  // before the general rules below that would catch their words (" vs ", "insulin", "recall").
+  { answer: "ranking", words: [["most death"]], example: "Which insulin pumps had the most deaths in 2025?" },
+  { answer: "ranking-recalls", words: [["class i recalls since"]], example: "Top 3 manufacturers by Class I recalls since 2022" },
+  { answer: "ranking-years", words: [["year had the most"]], example: "What year had the most device recalls?" },
+  { answer: "recall-list-device", words: [["sleepbox"]], example: "Which SleepBox recalls were Class I?" },
+  { answer: "recall-list", words: [["how many class i recalls"]], example: "How many Class I recalls were there in 2025?" },
+  { answer: "compare-table", words: [["compare deaths"]], example: "Compare deaths for the DreamStation vs the AirSense 10" },
   { answer: "answered-compare", words: [[" vs "], ["compare"]], example: "AcmeAir vs Acme Infusion vs nebulizer vs ZZZ" },
   { answer: "ambiguous", words: [["acme pump"]], example: "How many reports for acme pumps?" },
   { answer: "answered-long", words: [["glucosense"], ["insulin"]], example: "What do reports say about the GlucoSense insulin system?" },
@@ -232,6 +240,25 @@ export function createMockApi(
         });
       }
       return { ...copy(found), source_summary: mockPageSourceSummary(found, false) };
+    },
+
+    async suggestions(entity, { signal } = {}) {
+      await sleep(delays.search, signal);
+      const about = entity ? { entity_type: entity.entity_type, entity_id: entity.entity_id } : null;
+      return {
+        suggestions: entity
+          ? [
+              { text: "How many reports does it have?", entity: about },
+              { text: "What problems are reported?", entity: about },
+              { text: "Has it been recalled?", entity: about },
+            ]
+          : MOCK_QUESTIONS.filter((q) =>
+              ["answered", "ranking", "recall-list", "compare-table", "help"].includes(q.answer),
+            ).map((q) => ({
+              text: q.example,
+              entity: null,
+            })),
+      };
     },
 
     async answer(question, entity, { signal, about } = {}) {

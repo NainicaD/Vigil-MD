@@ -1,0 +1,61 @@
+{
+  "status": "ranking",
+  "text": "**Devices with the most death reports in 2025** (insulin pump):\n- **Unnamed device** (DEPUY (IRELAND), no brand name in GUDID): 6 death reports\n- **PumpA** (MEDTRONIC MINIMED, INC.): 4 death reports\n- **PumpB** (Tandem Diabetes Care): 4 death reports\n\nFDA product codes counted: LZG (Pump, Infusion, Insulin); QFG (Alternate Controller Enabled Insulin Infusion Pump); OYC (Pump, Infusion, Insulin, To Be Used With Invasive Glucose Sensor); OPP (Pump, Infusion, Insulin Bolus).\n\nDevice counts are the reports linked to each device page: by UDI, or matched by device details. Possible matches are not counted.\n\nMAUDE reports are sent in by manufacturers, health professionals and patients. A report does not prove that the device caused the event, and report counts are not failure rates.",
+  "sections": [
+    {
+      "kind": "ranking",
+      "text": "**Devices with the most death reports in 2025** (insulin pump):\n- **Unnamed device** (DEPUY (IRELAND), no brand name in GUDID): 6 death reports\n- **PumpA** (MEDTRONIC MINIMED, INC.): 4 death reports\n- **PumpB** (Tandem Diabetes Care): 4 death reports"
+    },
+    {
+      "kind": "note",
+      "text": "FDA product codes counted: LZG (Pump, Infusion, Insulin); QFG (Alternate Controller Enabled Insulin Infusion Pump); OYC (Pump, Infusion, Insulin, To Be Used With Invasive Glucose Sensor); OPP (Pump, Infusion, Insulin Bolus).\n\nDevice counts are the reports linked to each device page: by UDI, or matched by device details. Possible matches are not counted.\n\nMAUDE reports are sent in by manufacturers, health professionals and patients. A report does not prove that the device caused the event, and report counts are not failure rates."
+    }
+  ],
+  "ranking": {
+    "target": "device",
+    "metric": "deaths",
+    "year_from": 2025,
+    "year_to": 2025,
+    "recall_class": null,
+    "category": null,
+    "codes": [
+      "LZG",
+      "QFG",
+      "OYC",
+      "OPP"
+    ],
+    "company": [],
+    "problem": null,
+    "heading": "**Devices with the most death reports in 2025** (insulin pump):",
+    "finder": null,
+    "rows": [
+      {
+        "kind": "device",
+        "id": "device|dev:na",
+        "entity_id": "dev:na",
+        "value": 6,
+        "title": "Unnamed device",
+        "subtitle": "DEPUY (IRELAND), no brand name in GUDID",
+        "unit": "death reports"
+      },
+      {
+        "kind": "device",
+        "id": "device|dev:pumpA",
+        "entity_id": "dev:pumpA",
+        "value": 4,
+        "title": "PumpA",
+        "subtitle": "MEDTRONIC MINIMED, INC.",
+        "unit": "death reports"
+      },
+      {
+        "kind": "device",
+        "id": "device|dev:pumpB",
+        "entity_id": "dev:pumpB",
+        "value": 4,
+        "title": "PumpB",
+        "subtitle": "Tandem Diabetes Care",
+        "unit": "death reports"
+      }
+    ]
+  }
+}
