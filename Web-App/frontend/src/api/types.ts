@@ -12,6 +12,83 @@ export function isEntityKind(value: string | undefined | null): value is EntityK
   return !!value && (ENTITY_KINDS as readonly string[]).includes(value);
 }
 
+// ---------------------------------------------------------------- /api/auth (user accounts)
+
+export interface User {
+  username: string;
+  full_name: string | null;
+}
+
+/** POST /api/auth/register (JSON). */
+export interface RegisterRequest {
+  username: string;
+  password: string;
+  full_name?: string | null;
+}
+
+/** POST /api/auth/login (form fields username, password). */
+export interface TokenResponse {
+  access_token: string;
+  token_type: "bearer";
+}
+
+// ---------------------------------------------------------------- /api/history (logged in)
+
+export interface ChatHistoryItem {
+  question: string;
+  entity: AnswerEntity | null;
+  about: string | null;
+  /** The answer exactly as it was shown. */
+  answer: AnswerResponse;
+  /** ISO 8601, UTC. */
+  created_at: string;
+}
+
+export interface ViewHistoryItem {
+  kind: EntityKind;
+  entity_id: string;
+  title: string | null;
+  subtitle: string | null;
+  created_at: string;
+}
+
+export interface SearchHistoryItem {
+  query: string;
+  created_at: string;
+}
+
+/** GET /api/history: each list newest first. */
+export interface HistoryResponse {
+  chat: ChatHistoryItem[];
+  views: ViewHistoryItem[];
+  searches: SearchHistoryItem[];
+}
+
+// ---------------------------------------------------------------- /api/watchlist
+
+export interface WatchedItem {
+  entity_id: string;
+  title: string;
+  subtitle?: string | null;
+}
+
+/**
+ * none = no address; pending = only an address waiting for its confirmation link;
+ * active = weekly e-mail on (a change of address may be pending as well).
+ */
+export type WatchlistStatus = "none" | "pending" | "active";
+
+export interface Watchlist {
+  devices: WatchedItem[];
+  companies: WatchedItem[];
+  /** The confirmed address the weekly e-mail goes to. */
+  email: string | null;
+  /** A new address waiting for its confirmation link; it replaces `email` once clicked. */
+  pending_email: string | null;
+  status: WatchlistStatus;
+  limits: { devices: number; companies: number };
+}
+
 // ---------------------------------------------------------------- GET /api/search
 
 export interface SearchHit {
@@ -154,6 +231,16 @@ export interface AnswerRequest {
   entity: AnswerEntity | null;
   /** Optional: omitted, the question is answered on its own. */
   context?: AnswerContext;
+  /** The entity's title as shown; only kept in a logged-in user's history. */
+  about?: string | null;
+  /** The question was a suggested one (a click): counted in monitoring. */
+  suggested?: boolean;
+}
+
+/** A suggested question: as shown, and the entry to send with it (null: none). */
+export interface Suggestion {
+  text: string;
+  entity: AnswerEntity | null;
 }
 
 /** What the server used from `context`: the earlier question, or the earlier entity. */
@@ -169,7 +256,11 @@ export type AnswerStatus =
   | "not_found"
   | "ambiguous"
   | "budget"
-  | "error";
+  | "error"
+  | "glossary"
+  | "ranking"
+  | "ranking_scope"
+  | "recall_list";
 
 export type SectionKind =
   | "medical_refusal"
@@ -188,7 +279,10 @@ export type SectionKind =
   | "narratives"
   | "budget"
   | "error"
-  | "footer";
+  | "footer"
+  | "glossary"
+  | "ranking"
+  | "compare";
 
 export interface AnswerSection {
   /** One of SectionKind; typed as string so an unknown new kind still renders. */
@@ -196,6 +290,40 @@ export interface AnswerSection {
   /** Markdown subset: **bold**, *italic*, "- " list lines. Render with SafeText. */
   text: string;
   entity?: string | null;
+  /** kind "compare": the side-by-side data; without it the text is shown. */
+  table?: CompareTable | null;
+  /** kind "compare": the heading, the "X has more ... than Y" lines and the notes (SafeText). */
+  title?: string;
+  differences?: string[];
+  notes?: string;
+}
+
+/** A comparison: entries as columns, facts as rows (answer/compare.py). */
+export interface CompareTable {
+  columns: { type: EntityKind | (string & {}); id: string; title: string; subtitle?: string | null }[];
+  rows: { key: string; label: string; values: (number | string | null)[] }[];
+}
+
+/** One row of a ranking answer, as shown (answer/rankings.py). */
+export interface RankingRow {
+  /** device | manufacturer | product_code: a page; year: a recall finder year; company: no page. */
+  kind: EntityKind | "year" | "company" | (string & {});
+  entity_id: string | null;
+  title: string;
+  subtitle: string | null;
+  value: number;
+  /** "death reports" or "death report", as the value needs. */
+  unit: string;
+}
+
+/** A ranking answer's data: its rows and, for a recall ranking, the recall finder's filters. */
+export interface RankingData {
+  target: string;
+  metric: "reports" | "deaths" | "injuries" | "malfunctions" | "recalls" | (string & {});
+  heading: string | null;
+  /** The finder's URL parameters that show exactly the counted recalls; null when none can. */
+  finder: Record<string, string | number> | null;
+  rows: RankingRow[];
 }
 
 export interface SearchMatch {
@@ -228,6 +356,21 @@ export interface AnswerResponse {
   entities?: AnswerEntitySummary[] | null;
   /** Set when the answer used the previous turn (short-term memory). */
   context_used?: ContextUsed | null;
+  /** Set for status "ranking": the rows, to show them as links. */
+  ranking?: RankingData | null;
+  /** Up to three next questions, each checked by the API before it was offered. */
+  suggestions?: Suggestion[] | null;
+  /** Set for status "recall_list": the recall finder's filters, or the one device counted. */
+  recall_list?: RecallListData | null;
+}
+
+/** A recall count's data (answer/recall_lists.py): where its recalls can be seen. */
+export interface RecallListData {
+  total: number;
+  /** The finder's URL parameters that show exactly these recalls; null when none can. */
+  finder: Record<string, string | number> | null;
+  /** The one device whose page recalls were counted, or null. */
+  device: { entity_id: string; title: string } | null;
 }
 
 /** An "ambiguous" choice becomes the entity of the re-sent question (handover §5). */

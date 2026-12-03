@@ -265,3 +265,6 @@ gha-creds-*.json
 # The website's source is all code: the Python template rules above (lib/, build/, env/,
 # var/, parts/, ...) must not hide any folder under it. Last, so it overrides them.
 !Web-App/frontend/src/**/
+
+# User accounts (api/auth.py) when VIGIL_USER_DB points at a file
+Model-Development/**/users.db

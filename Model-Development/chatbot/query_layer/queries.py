@@ -12,6 +12,7 @@ The summary tables (built daily by Data-Pipeline/scripts/warehouse/build_summari
   entity_recalls   entity × recall, with class, reason, root cause, action
   entity_catalog   entity: title, company, product codes, top brand names, totals
   entity_reports   entity × report (for narratives)
+  entity_possible_reports  device × report for possible matches, with the other devices
   device_catalog   device: name, company, product codes, model numbers, UDIs
 Device reports are exact UDI links (MAUDE udi_di = one of the device's GUDID DIs).
 """
@@ -74,6 +75,21 @@ FROM {tbl('entity_counts')}
 WHERE {ENTITY_FILTER}
 ORDER BY year, event_type"""
     return Query("counts", sql, entity_params(entity_type, entity_id), ("entity_counts",))
+
+
+def possible_devices(tbl: Table, entity_type: str, entity_id: str,
+                     limit: int = config.POSSIBLE_OTHERS) -> Query:
+    """For a device's possible matches: the other devices those reports also match, most shared
+    reports first, with how many other devices there are in all (total_devices on every row)."""
+    sql = f"""\
+SELECT other AS device_id, COUNT(*) AS reports, COUNT(*) OVER () AS total_devices
+FROM {tbl('entity_possible_reports')}, UNNEST(other_device_ids) AS other
+WHERE {ENTITY_FILTER}
+GROUP BY other
+ORDER BY reports DESC, device_id
+LIMIT @limit"""
+    return Query("possible_devices", sql, {**entity_params(entity_type, entity_id),
+                                           "limit": ("INT64", int(limit))}, ("entity_possible_reports",))
 
 
 def problems(tbl: Table, entity_type: str, entity_id: str, top_n: int = config.TOP_PROBLEMS) -> Query:
@@ -147,6 +163,43 @@ QUALIFY ROW_NUMBER() OVER (
     return Query("device_reports_many", sql,
                  {**_many([("device", d) for d in device_ids]), "per_device": ("INT64", int(per_device))},
                  ("entity_reports",))
+
+
+NEW_PER_ENTITY = 500     # newest rows kept per entity and week; `total` still counts them all
+
+
+def new_recalls_many(tbl: Table, entities: list[tuple[str, str]], since: str,
+                     per_entity: int = NEW_PER_ENTITY) -> Query:
+    """Recalls of these entities that first reached PROD at or after `since` (an ISO timestamp):
+    the weekly digest's "new this week". One query for every subscriber's entities; at most
+    `per_entity` rows each, with each entity's full count in `total`."""
+    sql = f"""\
+SELECT entity_type, entity_id, recall_number, recall_class, record_date, recall_status, product,
+       firm, reason_text, root_cause, action, matched_by,
+       COUNT(*) OVER (PARTITION BY entity_type, entity_id) AS total
+FROM {tbl('entity_recalls')}
+WHERE {MANY_FILTER} AND first_loaded_at >= @since
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY entity_type, entity_id ORDER BY record_date DESC, recall_number) <= @per_entity"""
+    return Query("new_recalls_many", sql,
+                 {**_many(entities), "since": ("TIMESTAMP", since),
+                  "per_entity": ("INT64", int(per_entity))}, ("entity_recalls",))
+
+
+def new_reports_many(tbl: Table, entities: list[tuple[str, str]], since: str,
+                     per_entity: int = NEW_PER_ENTITY) -> Query:
+    """MAUDE reports of these entities that first reached PROD at or after `since`: report key,
+    event type and date received (entity_reports; the large maude table is not read)."""
+    sql = f"""\
+SELECT entity_type, entity_id, source_record_id AS mdr_report_key, event_type, record_date,
+       COUNT(*) OVER (PARTITION BY entity_type, entity_id) AS total
+FROM {tbl('entity_reports')}
+WHERE {MANY_FILTER} AND first_loaded_at >= @since
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY entity_type, entity_id ORDER BY record_date DESC, source_record_id DESC) <= @per_entity"""
+    return Query("new_reports_many", sql,
+                 {**_many(entities), "since": ("TIMESTAMP", since),
+                  "per_entity": ("INT64", int(per_entity))}, ("entity_reports",))
 
 
 def catalog(tbl: Table, entity_type: str, entity_id: str) -> Query:

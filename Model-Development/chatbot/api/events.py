@@ -8,22 +8,30 @@ router's test-set baseline (label mix, out_of_scope share, top score, unknown-wo
 What an event never holds: the question text, the search phrase, entity ids, the answer text,
 the client's address or any header that identifies the visitor. Only numbers, labels and
 versions. The one header value an event does carry is the Cloud Trace id, which Cloud Run
-generates for each request: it identifies a request, never a person. The question text is
-Tier 2 (a separate, protected store with notice to users), not part of this module.
+generates for each request: it identifies a request, never a person. The question text is kept
+only in a logged-in user's own history (api/history.py: a private bucket, deleted after 15 days,
+deletable by the user, with a notice on the sign-up and History pages), never in an event.
 
 Fields (SCHEMA_VERSION 1):
   event, schema_version, request_id, ts            "router_decision", 1, uuid4 hex, UTC ISO time
   model_version, rules_fingerprint,                which router / rules / templates answered;
-  template_fingerprint, dataset                    model_version is None for a router trained
+  template_fingerprint, intents_fingerprint,       model_version is None for a router trained
+  dataset
                                                    at build time (not from Artifact Registry)
   status                                           answer status ("answered", "refused", "help",
                                                    "unclear", "budget", "error", ...) or
                                                    "exception" if answer() raised
   reply_kind, labels, rule_hits                    router decision; rule_hits are pattern names
+  intent_kind, intent_used                         answer/intents.py: glossary, ranking,
+                                                   recall_list, compare or None, and whether the
+                                                   answer used it (added later in version 1:
+                                                   optional, absent in older events)
   scores, top_score, unclear                       router scores per label (6 labels)
   unknown_word_share                               share of words not in the router's vocabulary
   question_chars, question_words                   size of the question, not its content
   entity_given                                     the question came with an entity (device page)
+  suggested                                        the question was a suggested one (a click; added
+                                                   later in version 1, absent in older events)
   context_used                                     short-term memory: None, "previous_question"
                                                    or "entity" (which rule; never the previous
                                                    question's text)
@@ -68,7 +76,7 @@ def trace_id(headers) -> str | None:
 def build_event(out: dict | None, question: str, *, latency_ms: float, model_version: str | None,
                 dataset: str, entity_given: bool, status: str | None = None,
                 request_id: str | None = None, now: datetime | None = None,
-                trace: str | None = None) -> dict:
+                trace: str | None = None, suggested: bool = False) -> dict:
     """The event for one answer. Pure function.
 
     Args:
@@ -89,6 +97,9 @@ def build_event(out: dict | None, question: str, *, latency_ms: float, model_ver
         "model_version": model_version,
         "rules_fingerprint": out.get("rules_fingerprint"),
         "template_fingerprint": out.get("template_fingerprint"),
+        "intents_fingerprint": out.get("intents_fingerprint"),
+        "intent_kind": (out.get("intent") or {}).get("kind"),
+        "intent_used": bool(out.get("intent_used")),
         "dataset": dataset,
         "status": status or out.get("status"),
         "reply_kind": out.get("reply_kind"),
@@ -101,6 +112,7 @@ def build_event(out: dict | None, question: str, *, latency_ms: float, model_ver
         "question_chars": len(question),
         "question_words": len(question.split()),
         "entity_given": entity_given,
+        "suggested": bool(suggested),
         "context_used": out.get("context_used") if out.get("context_used") in CONTEXT_USED else None,
         "entity_types_found": sorted({e.get("type") for e in found if e.get("type")}),
         "n_entities": len(found),

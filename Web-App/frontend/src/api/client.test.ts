@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createHttpApi, entityPath } from "./client";
+import { LOGIN_INVALID_MESSAGE, REGISTER_INVALID_MESSAGE, createHttpApi, entityPath, setAuthToken } from "./client";
 import {
   ApiMessageError,
   NotFoundError,
@@ -151,5 +151,101 @@ describe("failures (handover §5)", () => {
       .catch((e) => e);
     ctrl.abort();
     expect(isAbortError(await pending)).toBe(true);
+  });
+});
+
+describe("accounts (/api/auth, api/auth.py)", () => {
+  const call = (fetchFn: ReturnType<typeof vi.fn>) => fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+  const headers = (init: RequestInit) => init.headers as Record<string, string>;
+
+  it("register: POST JSON to /api/auth/register", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ username: "emma", full_name: null }, 201));
+    await createHttpApi(cfg, fetchFn).register({ username: "emma", password: "s3cret pass", full_name: null });
+    const [url, init] = call(fetchFn);
+    expect(url).toBe("/api/auth/register");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ username: "emma", password: "s3cret pass", full_name: null });
+    expect(headers(init)["Content-Type"]).toBe("application/json");
+  });
+
+  it("login: POST form fields, not JSON", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ access_token: "t", token_type: "bearer" }));
+    const token = await createHttpApi(cfg, fetchFn).login("emma", "p@ss word&x=1");
+    expect(token.access_token).toBe("t");
+    const [url, init] = call(fetchFn);
+    expect(url).toBe("/api/auth/login");
+    expect(headers(init)["Content-Type"]).toBe("application/x-www-form-urlencoded");
+    expect(Object.fromEntries(new URLSearchParams(init.body as string))).toEqual({ username: "emma", password: "p@ss word&x=1" });
+  });
+
+  it("me: sends the token as a bearer header", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ username: "emma", full_name: null }));
+    await createHttpApi(cfg, fetchFn).me("abc.def.ghi");
+    const [url, init] = call(fetchFn);
+    expect(url).toBe("/api/auth/me");
+    expect(headers(init).Authorization).toBe("Bearer abc.def.ghi");
+  });
+
+  it("shows the API's own text for 401 and 409", async () => {
+    const api = createHttpApi(cfg, vi.fn(async () => jsonResponse({ status: "unauthorized", text: "Wrong username or password." }, 401)));
+    await expect(api.login("emma", "x")).rejects.toMatchObject({ httpStatus: 401, text: "Wrong username or password." });
+    const api2 = createHttpApi(cfg, vi.fn(async () => jsonResponse({ status: "conflict", text: "That username is taken." }, 409)));
+    await expect(api2.register({ username: "emma", password: "s3cret pass" })).rejects.toBeInstanceOf(ApiMessageError);
+  });
+
+  it("gives a form message for FastAPI's 422, which has no text of its own", async () => {
+    const reject = () => vi.fn(async () => jsonResponse({ detail: [{ loc: ["body", "username"], msg: "too short" }] }, 422));
+    await expect(createHttpApi(cfg, reject()).register({ username: "e", password: "x" })).rejects.toMatchObject({ text: REGISTER_INVALID_MESSAGE });
+    await expect(createHttpApi(cfg, reject()).login("", "")).rejects.toMatchObject({ text: LOGIN_INVALID_MESSAGE });
+  });
+
+  it("other calls still treat a 422 without text as the service being down", async () => {
+    const api = createHttpApi(cfg, vi.fn(async () => jsonResponse({ detail: [] }, 422)));
+    await expect(api.answer("x", null)).rejects.toBeInstanceOf(ServiceUnavailableError);
+  });
+});
+
+describe("history and the login token (/api/history)", () => {
+  afterEach(() => setAuthToken(null));
+  const init = (fetchFn: ReturnType<typeof vi.fn>, n = 0) => fetchFn.mock.calls[n] as unknown as [string, RequestInit];
+
+  it("sends no token while logged out", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ status: "help", text: "", sections: [] }));
+    await createHttpApi(cfg, fetchFn).answer("hi", null);
+    expect((init(fetchFn)[1].headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
+  it("sends the token with every call while logged in", async () => {
+    setAuthToken("abc.def.ghi");
+    const fetchFn = vi.fn(async () => jsonResponse({ status: "help", text: "", sections: [] }));
+    const api = createHttpApi(cfg, fetchFn);
+    await api.answer("hi", null);
+    await api.search("acme");
+    for (const n of [0, 1]) {
+      expect((init(fetchFn, n)[1].headers as Record<string, string>).Authorization).toBe("Bearer abc.def.ghi");
+    }
+  });
+
+  it("answer sends the page title as about, only when there is one", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ status: "help", text: "", sections: [] }));
+    const api = createHttpApi(cfg, fetchFn);
+    await api.answer("hi", { entity_type: "device", entity_id: "dev:1" }, { about: "AcmeAir" });
+    await api.answer("hi", null);
+    expect(JSON.parse(init(fetchFn, 0)[1].body as string).about).toBe("AcmeAir");
+    expect(JSON.parse(init(fetchFn, 1)[1].body as string)).not.toHaveProperty("about");
+  });
+
+  it("history: GET /api/history?limit=20", async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ chat: [], views: [], searches: [] }));
+    await createHttpApi(cfg, fetchFn).history();
+    expect(init(fetchFn)[0]).toBe("/api/history?limit=20");
+  });
+
+  it("recordSearch: POST /api/history/searches and accepts 204 with no body", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 204 }));
+    await expect(createHttpApi(cfg, fetchFn).recordSearch("acme")).resolves.toBeUndefined();
+    const [url, req] = init(fetchFn);
+    expect(url).toBe("/api/history/searches");
+    expect(JSON.parse(req.body as string)).toEqual({ query: "acme" });
   });
 });

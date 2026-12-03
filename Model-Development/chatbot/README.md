@@ -62,6 +62,82 @@ router.classify("How many deaths has the t:slim X2 had? Should I stop using it?"
 `recalls`, `narratives`, `identity`, `out_of_scope`. The router does not find the device; device
 search does.
 
+### Question types beyond the labels (intents)
+
+[`answer/intents.py`](answer/intents.py) recognises, with fixed patterns, questions the five fact
+labels do not cover: `glossary` ("What is a Class I recall?"), `ranking` ("Which manufacturers
+have the most death reports in 2025?"), `recall_list` ("How many Class I recalls were there in
+2024?") and `compare` ("X vs Y"). It runs after the router and the guardrail rules, which still
+decide help, scope and every refusal, and it gives no intent to a judgement ("safest", "best",
+"most dangerous"). It is not part of `guardrails.py` on purpose: the rules are part of the
+router's training (`QueryRouter.load` checks their fingerprint), the intents are not, so changing
+them needs no retraining. Every answer records `intent` and `intents_fingerprint` (also in
+`/api/health` and the `router_decision` event as `intent_kind`, with `intent_used`).
+**Status:** `glossary` is answered: the term's fixed definition (`templates.GLOSSARY`, 17 terms,
+following FDA's definitions in 21 CFR 7.3 and 803.3), status `glossary`, no query. `ranking` is
+answered from the search index, no BigQuery ([`answer/rankings.py`](answer/rankings.py), status
+`ranking`): devices, companies or product codes by reports, deaths, injuries or malfunctions
+(`entity_years`: the device pages' confident counts, optionally by years), and devices, companies,
+product codes or years by recalls (the recall finder's own filters, so the counts equal the
+finder's). A device type in the question becomes product codes (`device_search/device_types.py`)
+and the answer lists them with FDA's names; a company is matched by the start of its name
+(`aliases.json`: philips → respironics). Companies within a device type are counted by the
+reports of their devices with those codes, and the answer says so. A scope that names neither
+gets status `ranking_scope`, a question back, never a guess. An index older than version 5 answers
+all-time rankings of reports, deaths and injuries and says that years and malfunctions need a
+newer index. A device whose GUDID brand is a placeholder ("NA": 289 devices, 113,108 reports on
+PROD) is shown as "Unnamed device" of its company; recall rankings leave out such devices and
+brands made of FDA device words ("VENTILATOR", "Instrument": every word in FDA's product code
+names), because the recall links match brand words in the recall text. Every answer ends with
+what was counted and "report counts are not failure rates". `compare` ("X vs Y", two or three entries found by the
+device search) is answered with one side-by-side table ([`answer/compare.py`](answer/compare.py):
+reports, deaths, injuries, malfunctions, matched, possible matches, recalls, top problem, years)
+from the facts fetched for each entry anyway, so no extra query; it replaces their counts,
+problems and recall sections, and says in fixed words which count is larger, never which device
+is better, with notes on different product codes, kinds of entries and UDI coverage. The table is
+in the section as data (`table`) for the website. A comparison without a fact word is compared
+on the summary (`compare_summary` in rule_hits), so an entry the search cannot settle gets "which
+one?". Known limit: the device search, not the comparison, decides the entries: "AirSense 10" is
+ambiguous between third-party filters, and "Omnipod 5 vs t:slim X2" resolves to product code QFG.
+A question about one device's own extremes ("the most recent recall for the MiniMed 670G", "the
+highest number of deaths for the HeartMate 3 in a single year") is no ranking, and a ranking whose
+words name no device type or company is answered as before (the device search). `ranking` in the
+answer holds the rows (kind, id, title, value) for links on the website.
+`recall_list` ("How many Class I recalls were there in 2024?", "How many recalls has Hologic had
+since 2017?") is answered from the index too ([`answer/recall_lists.py`](answer/recall_lists.py),
+status `recall_list`): the count with the recall finder's own filters (so it equals the finder's),
+the companies with the most, the categories, the classes when none was asked, and the newest
+three; the scope as for rankings, and words that name neither a device type nor a company are
+looked up with the device search (one device found: the recalls linked to its page). Before,
+the first question got "which device?" and the second the recalls of every year. Words that
+name nothing are answered as before. A count that names no entry is FDA-wide; on a device page it
+counts that page's entry, and after an answer it counts the previous entry only when it refers
+back ("How many of its recalls were Class I?"). Years: "in 2020 and 2021" is 2020-2021, a list
+with a gap ("2018 and 2021") gets no count rather than a wrong range, "the past year" is last
+year and this year (counts are by year, the heading says so). `recall_list` in the answer holds the finder's filters or
+the one device, for the website's link.
+
+### Suggested questions
+
+[`answer/suggestions.py`](answer/suggestions.py) offers questions the assistant answers.
+**Starters** (`GET /api/suggestions`, an empty chat): one per kind: a device question about the
+device with the most reports, a ranking, a recall ranking, a comparison, a glossary term; with
+`entity_type`/`entity_id` (a device page) four questions about that entry. **Follow-ups**
+(`suggestions` in every answer, up to three): after a device answer the facts not asked yet and a
+comparison with a similar device (the most shared product codes, at least half: the index lists
+codes alphabetically, so "the first code" paired Alaris with Trilogy); after a comparison each
+entry's problems and recalls; after a ranking the first named row and the same ranking by another
+measure; after a glossary term related terms. Each is `{text, entity}`: an entry goes with the
+question, so a click never depends on the search finding it again. Every suggestion is checked
+before it is shown: the router must answer it the way the pipeline would (no refusal; for a
+glossary question, no rule hit), a ranking or glossary suggestion must be read back by
+`intents.py` as the same kind, and a comparison is offered only when the search resolves exactly
+those two entries. Names come from the search index, never placeholders or generic words. No
+BigQuery; starters are kept per entry for the life of the process; follow-ups add about 0.13 s to
+an answer (measured on a Mac with the PROD index, 2026-12-02). A click sends `suggested: true`,
+counted in the `router_decision` event as `suggested`. Wording: `templates.SUGGEST`,
+`templates.SUGGEST_TERMS`.
+
 ### Medical-advice guardrails
 
 Safety is decided in layers:
@@ -212,7 +288,7 @@ The earlier champion (TF-IDF, rules revision 4, version 12) had 13.0% false refu
   generator seeds 13/14/15 the new templates change the mean gap only from 0.158 to 0.167, so the
   0.30 is the variance of one data split, while the templates fix the refusal of factual death
   questions (held-out 36/39 → 3/34; independent probes 4/12 → 0/12, advice probes still 6/6).
-- **Known limitation:** wordings not in training that sound personal are over-refused. On the
+- **Patient wording:** on the
   held-out set, 68 of 136 patient-worded factual questions get the refusal note (the TF-IDF
   router on the same split: 102), most of them "what are the common complaints about …". Under
   the default policy most still get the facts after the note (86% of them answered).
@@ -269,8 +345,7 @@ between the best and worst slice (slices with at least 8 questions in that metri
 | event type | 0.00 | 0.076 (none named vs injury) |
 | style | 0.00 | 0.250 (indirect vs typo) |
 
-On the generated held-out set the audience gap is 0.50 (patient wording; see the known limitation
-above). The earlier champion's test-set gaps were 0.183, 0.173, 0.185 and 0.335.
+On the generated held-out set the audience gap is 0.50 (patient wording, above). The earlier champion's test-set gaps were 0.183, 0.173, 0.185 and 0.335.
 
 The context sentences in the training data are the mitigation for long, procurement-style
 questions: they lowered the style gap from 0.585 and false refusals from 16.2% to 13.0% at the
@@ -481,6 +556,18 @@ r.status       # resolved | several ("X vs Y") | ambiguous (bot asks which) | no
 device_summary(backend, **index.query_key(r.matches[0]), budget=budget)
 ```
 
+**For the chatbot's rankings (index version 5):** `entity_years` holds each entry's reports per
+year and event type (from `entity_counts`, the same confident counts as the device pages; about
+0.01 GB more per build), and `product_codes` FDA's name for every product code. The names come from
+[`product_codes.json`](device_search/product_codes.json), a dated snapshot of openFDA's device
+classification (7,106 codes, FDA date 2026-11-30), refreshed with `python
+scripts/fetch_product_codes.py` (public download, no API key). [`device_types.py`](device_search/device_types.py)
+turns a device type in a question into product codes: "product code LZG"; then
+[`device_types.json`](device_search/device_types.json), hand-checked types FDA's names do not
+say word for word (cpap → BZD; cgm → QBJ, MDS, …; hip implant → every "Prosthesis, Hip, …" code);
+then FDA names that contain every word (at most 25 codes). A lone code that is also a type word
+is read as the type: "cgm" and "icd" are FDA codes for an immunology test and a stain.
+
 **Entries:** every device, product code and manufacturer in `entity_catalog`, with the query
 layer's `entity_type` and `entity_id`. Devices also carry their model numbers and UDIs.
 [`aliases.json`](device_search/aliases.json) maps names users type to names in the data
@@ -527,7 +614,18 @@ not by UDI" when no report has a UDI. Each event type shows its matched share ("
 (1,020 matched)"). The footer says that reports without a UDI were matched by manufacturer, model
 and catalog number and product code, and that a match can be wrong; `counts_note` (shown on the
 website next to the total) says the same. Without model links the text is unchanged ("linked by
-UDI"). Reports without a UDI also count under the product code and manufacturer. The `counts`
+UDI"). A report whose details also match another device (the matching model matched one reported
+device to two or more devices) is a **possible match**: never in a total, so it is never counted
+on two devices, but shown apart: "**Possible matches:** 12 reports may also be about this device:
+their details match this device and PENTAX (HOYA CORPORATION) or 2 other devices, so they are not
+counted here." (`counts` section and, with no other reports, after the headline), and the same in
+`counts_note` (`entity_counts.possible_reports`, from `entity_possible_reports`). The other
+devices (up to `POSSIBLE_OTHERS` = 3, most shared reports first) come from one more query, run
+only for a device with possible matches (`queries.possible_devices`, one partition), and their
+names from the search index (`DeviceIndex.titles`, no BigQuery); a device the index does not hold
+is counted in "N other devices", and without any name the text says "another device". The device
+page JSON also has `possible_others` ([{id, title, subtitle, reports}]) and
+`possible_others_total`. Reports without a UDI also count under the product code and manufacturer. The `counts`
 query selects `* EXCEPT (bucket, entity_type, entity_id)`, so it also works on summary tables
 built before `model_reports` existed.
 
@@ -634,16 +732,22 @@ FastAPI around the device search, the query layer and the chatbot.
 | `GET /api/health` | status, dataset, rules and template fingerprints, index build time, `model_version` (the published router version) | none |
 | `GET /api/search?q=<2-200 chars>&limit=<1-25>` | `{query, hits}`; each hit has `id, kind, entity_id, title, subtitle, reports, deaths, injuries, product_codes` | none |
 | `GET /api/entity/<kind>/<entity_id>` | `device_summary()` of one entity (device page) | about 40–50 MB billed |
-| `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB |
+| `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}, "about": optional title}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB (0.25 GB on Cloud Run) |
+| `POST /api/auth/register` `{"username", "password", "full_name"?}` · `POST /api/auth/login` (form fields) · `GET /api/auth/me` · `DELETE /api/auth/me` `{"password"}` | an account; a token; who am I; delete the account and its history (see [Accounts and history](#accounts-and-history)) | none |
+| `GET /api/history?limit=20` · `POST /api/history/searches` `{"query"}` · `DELETE /api/history` | the logged-in user's questions with answers, device pages and searches; save a search; delete it all | none |
+| `GET`/`PUT`/`DELETE /api/watchlist` `{"devices", "companies"}` · `POST /api/watchlist/email` `{"email"}` · `POST /api/watchlist/confirm` · `/unsubscribe` `{"token"}` | up to 20 devices and 10 companies; the weekly e-mail's address (a confirmation link is e-mailed); the links' actions (no login) — see [Watchlist and weekly e-mail](#watchlist-and-weekly-e-mail) | none |
 
 - **No SQL leaves the API:** every `sources` list is trimmed to `{query, tables}`.
 - **Errors are JSON with a status:** 404 `not_found`, 413 `budget`, 503 `error` (BigQuery
   unreachable), 422 bad input, 429 `rate_limited`.
 - **Rate limit:** questions and device pages, 30 a minute per visitor
-  (`VIGIL_RATE_LIMIT_PER_MINUTE`); search is not limited. Behind Cloud Run, uvicorn trusts the
-  proxy's `X-Forwarded-For` (`--forwarded-allow-ips`), so the limit applies per visitor.
+  (`VIGIL_RATE_LIMIT_PER_MINUTE`); search is not limited. The visitor's address is the last
+  `X-Forwarded-For` entry, the one Cloud Run adds (`api.auth.client_address`); the earlier entries
+  are written by the visitor and ignored. Behind an external load balancer, which adds two
+  entries, this would have to change.
 - **Questions are not logged.** Each answer writes one monitoring event with numbers and labels
-  only; see [Monitoring events](#monitoring-events-apieventspy).
+  only; see [Monitoring events](#monitoring-events-apieventspy). Only for a logged-in user, the
+  question and its answer go into that user's own history ([Accounts and history](#accounts-and-history)).
 - **Website:** `VIGIL_WEB_DIST=<dist/>` serves the front end from `/`; any non-API path returns
   `index.html`, so device links work when opened directly; unknown `/api/...` paths stay JSON 404s,
   and nothing outside `dist/` is read. `VIGIL_CORS_ORIGINS=http://localhost:5173` allows the
@@ -654,7 +758,7 @@ FastAPI around the device search, the query layer and the chatbot.
   (10–19 Nov) the first search or answer after a container start took 15–37 s, and two answers
   timed out at 60 s. Cloud Run's default startup check waits for it. `VIGIL_WARM_UP=0` skips it.
   It does not remove the wait when the service starts from zero (min-instances 0); only
-  `--min-instances 1` does that (about $10–20 a month; planned for launch).
+  `--min-instances 1` does that (about $0.65 a day; used on demo days).
 - **Caches:** BigQuery results are kept until a table they read changes (its last-modified
   time, checked at most every 5 minutes), so a repeated device page or answer costs nothing
   and needs no BigQuery round trip (`VIGIL_RESULT_CACHE`, default 2,000 results; 0 turns it
@@ -666,9 +770,87 @@ FastAPI around the device search, the query layer and the chatbot.
   1.3–1.8 s, a narratives answer about 4 s.
 
 ```bash
-VIGIL_BQ_DATASET=vigil_md_dev uvicorn api.app:app --port 8000
+VIGIL_BQ_DATASET=vigil_md_dev VIGIL_ENABLE_DOCS=1 uvicorn api.app:app --port 8000
 curl 'localhost:8000/api/search?q=dreamstation'
-open http://localhost:8000/api/docs
+open http://localhost:8000/api/docs          # the docs page is off unless VIGIL_ENABLE_DOCS=1
+```
+
+### Accounts and history
+
+Optional accounts ([`api/auth.py`](api/auth.py), [`api/history.py`](api/history.py)): everything
+on the site works without one; an account adds a History page.
+
+- **What is kept:** for a logged-in user only, each question with its answer, each device page
+  opened and each search a result was opened from. Nothing for visitors who are not logged in.
+  Entries are deleted after **15 days** (a bucket lifecycle rule), and the user can delete them
+  (`DELETE /api/history`) or the whole account (`DELETE /api/auth/me`, with the password) at any
+  time. The sign-up and History pages say so.
+- **Passwords** are stored only as bcrypt hashes (12 rounds; one check takes about 0.18 s on a
+  laptop). An unknown username and a wrong password get the same reply.
+- **Tokens:** JWTs signed with `VIGIL_JWT_SECRET`, valid 60 minutes (`VIGIL_TOKEN_MINUTES`), kept
+  in the browser's memory only. Each account has a random id the token carries: tokens of a
+  deleted account stop working, also when the name is registered again.
+- **Limits** (separate from questions): log-ins 5 a minute per address, 5 failed log-ins per
+  username in 15 minutes, sign-ups 5 an hour per address (`VIGIL_AUTH_LOGIN_PER_MINUTE`,
+  `VIGIL_AUTH_FAILED_LOGINS`, `VIGIL_AUTH_FAILED_WINDOW_MINUTES`, `VIGIL_AUTH_REGISTER_PER_HOUR`).
+  Counters are per instance (up to twice the limit with 2 instances; reset on restart). On a
+  shared network, such as an expo's Wi-Fi, everyone may share one address: raise them for the day.
+- **Where:** online (`VIGIL_USER_BUCKET`) in the private bucket `vigil-md-1792696816-users`:
+  `users/<name>.json` and `history/<uid>/<kind>/…json` (under the account's random id, so a
+  reused name never sees an old account's history); the runtime account needs Storage Object
+  User on it (creating, reading and deleting objects). On a laptop or in tests, SQLite
+  (`VIGIL_USER_DB`, default in memory).
+- **Online without `VIGIL_JWT_SECRET`** accounts are switched off (503 "Accounts are not available
+  right now"), an error is logged, `/api/health` reports `"accounts": false`, and the deploy check
+  fails that revision. The rest of the site keeps working. On a laptop a random key is used.
+- **Sessions:** the login token is kept in memory only, so a reload logs out (no cookie, on
+  purpose).
+
+```bash
+VIGIL_BQ_DATASET=vigil_md_dev VIGIL_USER_DB=/tmp/vigil-users.db VIGIL_JWT_SECRET=local-test-secret \
+  uvicorn api.app:app --port 8000
+```
+
+### Watchlist and weekly e-mail
+
+[`api/watchlist.py`](api/watchlist.py), [`api/digest.py`](api/digest.py), [`api/mail.py`](api/mail.py):
+a logged-in user follows up to **20 devices and 10 companies** (Watchlist page) and can get one
+e-mail a week about them.
+
+- **The address is confirmed first:** `POST /api/watchlist/email` e-mails a link valid 48 hours
+  (3 such e-mails an hour per account). Nothing else is sent until it is clicked. The link opens a
+  page with a button that posts the token: mail scanners open links on their own. Every digest has
+  a "Stop these e-mails" link (an HMAC of uid and address with `VIGIL_JWT_SECRET`, so changing the
+  address ends old links).
+- **Changing the address:** the new one waits as `pending_email` until its link is clicked; the
+  digest keeps going to the confirmed address meanwhile, and goes on if the link is never clicked.
+  Entering the confirmed address again cancels the change (no e-mail, no confirmation used up).
+  "Stop these e-mails" clears both.
+- **What a digest holds:** reports and recalls that *first reached our warehouse* since the user's
+  last digest (`first_loaded_at`), not by FDA date: openFDA publishes weeks after it. Each
+  watchlist keeps `digest_through`: confirming the address sets it to 7 days before, and each run
+  that handles the user (sent, or nothing new) moves it to the run's time. A failed run leaves it,
+  so the next digest includes what was missed; no window starts more than 28 days back. Per item
+  the e-mail gives the new counts and the newest 5; the PDF lists them, at most **20 pages**: rows
+  are cut evenly per item until it fits, and a line says how many were left out. BigQuery returns
+  at most 500 new rows per item and run (the count still covers all). Users with nothing new get
+  no e-mail.
+- **Cost:** users with the same window start share one query per table (`new_recalls_many`,
+  `new_reports_many`): normally all of them, so two queries per weekly run, 10 MB minimum each; a
+  few more after a failed run. Capped by `VIGIL_DIGEST_MAX_GB` (1).
+- **Kept:** `watchlists/<uid>.json` in the accounts bucket (SQLite on a laptop). The list stays
+  until the user removes it or deletes the account; the address until they remove it, click "Stop
+  these e-mails" or delete the account. Not covered by the 15-day history rule.
+- **Confirmation e-mails are limited** to 3 an hour per account, counted in memory per running
+  server. The e-mail asks for nothing and says to ignore it if unexpected.
+- **Runs:** Cloud Run job `vigil-md-digest` (`python -m api.digest`), started on Mondays by Cloud
+  Scheduler; setup in [Deployment/README.md](../../Deployment/README.md).
+- **Mail:** Gmail SMTP (`SMTP_USER`, `SMTP_PASSWORD`, an app password). `VIGIL_MAIL_OUTBOX=<folder>`
+  writes `.eml` files instead of sending: use it on a laptop.
+
+```bash
+VIGIL_USER_DB=/tmp/vigil-users.db VIGIL_JWT_SECRET=local-test-secret VIGIL_MAIL_OUTBOX=/tmp/outbox \
+  uvicorn api.app:app --port 8000          # confirmation e-mails land in /tmp/outbox/*.eml
 ```
 
 ### Monitoring events ([`api/events.py`](api/events.py))
@@ -704,10 +886,10 @@ top score and unknown-word share compared with the router's test-set baseline.
   `vigil_md_monitoring` (partitioned by day, rows deleted after 400 days). The sink's account can
   write to this dataset only. Undo: `gcloud logging sinks delete vigil-md-monitoring-events` and
   `bq rm -r -d vigil-md-1792696816:vigil_md_monitoring`.
-- **Still to do:** the daily drift job. Storing question text (with notice to users, redaction and
-  30-day expiry) is a separate, later step that needs a privacy review.
-- **Search terms** (`GET /api/search?q=`) are in the URL, so Cloud Run's request log has them.
-  They are device and company names, but keep this in mind for the privacy review.
+- **Question text is not stored** anywhere in monitoring; the daily drift check below works on
+  the labels and numbers only.
+- **Search terms** (`GET /api/search?q=`) are in the URL, so Cloud Run's request log has them
+  (device and company names).
 
 ### Drift check ([`monitoring/`](monitoring/))
 
@@ -859,7 +1041,8 @@ index on the machine, `tests/test_export.py` fails on it.
 recalls 3.9 s and **15.9 MB** (real reasons and product texts are longer than the synthetic ones);
 PDF with the 1,000 newest recalls 1.1 s, 0.45 MB; the search list for "pump" (500 hits) as PDF
 and Excel 0.2 s; peak memory 231 MB. The PROD index is 828 MB with the recalls table (712 MB on
-2026-11-09 without it). Not yet measured on Cloud Run (1 vCPU): expect slower. A Cloud Run
+2026-11-09 without it). On Cloud Run (1 vCPU, load test of 30 Nov) the largest Excel file took
+18 s alone and up to 53 s with 3 at once ([load test](../../Deployment/Load-Testing/README.md)). A Cloud Run
 response is limited to 32 MiB, so an Excel file near the 100,000-row limit (about 27 MB at this
 row size) is close to it; the browser waits 60 s for a download, as Cloud Run does.
 
@@ -935,8 +1118,11 @@ gcloud run deploy vigil-md --image $IMG --region us-central1 --project vigil-md-
   --service-account vigil-md-chatbot@vigil-md-1792696816.iam.gserviceaccount.com \
   --min-instances 0 --max-instances 2 \
   --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
-  --set-env-vars VIGIL_BQ_DATASET=vigil_md_prod
+  --set-env-vars VIGIL_BQ_DATASET=vigil_md_prod,VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3,VIGIL_USER_BUCKET=vigil-md-1792696816-users \
+  --set-secrets VIGIL_JWT_SECRET=vigil-jwt-secret:latest
 ```
+
+The same settings as CI's deploy: without `--set-secrets`, accounts are switched off.
 
 **Check it:**
 

@@ -99,11 +99,21 @@ ESLint also blocks, as errors: `console` calls (questions can contain health det
 
 | Page | Address | What it shows |
 |---|---|---|
-| Search | `/` (`/?q=…`) | A search box. Searches 300 ms after typing stops, from 2 characters. Results grouped as Devices / Companies / Product codes, each with its title, company and its count from each FDA source, labelled (**MAUDE** reports, **Recalls**, **Enforcement**; a legend under the list says what each source is), in the API's order. An API without `recalls`/`enforcement` shows MAUDE only. Above the list, a **summary by source** (the API's `summary`): "What these 10 results hold, by source": MAUDE adverse-event reports per kind of result (devices, companies, product codes; not added together), FDA device recalls and FDA enforcement reports (each counted once); not shown when the API sends no summary. A result opens its device page. No results: *"Nothing found. Try the brand name, the company or the 3-letter product code."* |
+| Search | `/` (`/?q=…`) | A search box. Searches 300 ms after typing stops, from 2 characters. Results grouped as Devices / Companies / Product codes, each with its title, company and its count from each FDA source, labelled (**MAUDE** reports, **Recalls**, **Enforcement**; a legend under the list says what each source is), in the API's order. An API without `recalls`/`enforcement` shows MAUDE only. Above the list, a **summary by source** (the API's `summary`): "What these 10 results hold, by source": MAUDE adverse-event reports per kind of result (devices, companies, product codes; not added together), FDA device recalls and FDA enforcement reports (each counted once); not shown when the API sends no summary. A result opens its device page. No results: *"Nothing found. Try the brand name, the company or the 3-letter product code."* Logged in: in the empty box, a **Recent searches** list shows the last 5 searches a result was opened from (each once; click, or arrow keys and Enter; Escape closes). It is read from `GET /api/history` once per login and kept in memory only; nothing is shown or kept for visitors. |
 | Device page | `/device/<kind>/<entity_id>` | Under the name, a **summary by source** (the API's `source_summary`): "What this device holds, by source" (with filters: "What matches the filters …"): MAUDE adverse-event reports, FDA device recalls, FDA enforcement reports. Name, company, product codes; total reports with the API's `counts_note` beside them; reports by event type; reports per year (bars, plus a table by event type); top device and patient problems and the "no patient harm reported" count; recalls in the API's order (newest first) with class, date, status, reason and more details; sources and data date. `found: false`: a note that there is no data. Unknown entry: "Page not found". Failure: the service message and **Try again**. |
 | Recalls (recall finder) | `/recalls` (`?category=…&class=…&page=…`) | Every recall across all devices. A filter bar (category, class, status, years, text in product/firm/reason, manufacturer picked from the search box's manufacturer hits, 3-letter product code) kept in the address, so a shared link shows the same results; "Clear filters" resets. The count ("1,284 recalls match"), a table of 50 per page (newest first) and **Download PDF** / **Download Excel** for exactly what the filters select. Over the PDF limit (1,000) the PDF button is off and says why; Excel stays available. |
 | Downloads | recall finder, device page, search | **Download PDF** / **Download Excel**, off while a file is made ("Preparing file…"). The file is fetched (not a plain link), so an error from the API (413 too many rows, 429 too many downloads, 503) shows as its `text` next to the buttons. The device page has the same filter bar (plus event type for the report counts) above its cards; with filters it shows the filtered data, the same the file holds. The search page shows two sets under the results when there are hits: **This list of results** (the list with each result's counts) and **All records of these results** (one sheet or section per FDA source: the newest 50 recalls of each result, their enforcement records, the newest 50 MAUDE reports of each device result). |
 | Assistant | panel on every page | Opened from the header ("Ask the assistant") or a device page's button. On a device page it sends that device as `entity` and says so; elsewhere `entity: null`, plus the last finished turn as `context` (short-term memory, one turn back: "any deaths?" then "DreamStation" works; when the answer used it, the question shows "About: … (from your previous question)"). Conversation kept on screen for the session only; Clear or a reload drops it and the memory. Enter sends, Shift+Enter is a new line, Esc closes. Side panel on wide screens, full screen at 720 px and below. |
+| Log in | `/login` | Username and password (with **Show password**). Errors show the API's text, e.g. *"Wrong username or password."* After logging in, goes back to the page the header's **Log in** link was clicked on. |
+| Create an account | `/register` | Username (3–20 letters, numbers, `.` `_` `-`), optional full name, password (8+ characters) and confirmation. The form is checked before sending, with the same rules as the API, and the first problem is focused. A new account is logged in straight away. Above the form, what an account keeps (the same notice as on History). |
+| History | `/history` | Logged in: what is kept (questions with answers, device pages, searches; only you see it; deleted after 15 days), then **Questions you asked** (with **Show the answer** and **Ask again**), **Device pages you opened** and **Searches you used**, newest first, each page or search once. **Delete my history…** asks for confirmation; **Delete my account** asks for the password, then logs out. Logged out: *"Log in to see the questions you asked and the pages you opened."* |
+
+**Accounts.** The header shows **Log in**, or *"Signed in as …"* and **Log out**. The token is
+kept in memory only, like the chat (§7): reloading the page logs you out, and the session ends
+when the token expires (60 minutes by default). Nothing on the site requires logging in; an
+account only adds the History page. The notice text is in `src/auth/privacy.ts`.
+In mock mode accounts last until reload, and one example account exists:
+**demo** / **password123**.
 
 Assistant replies, by `status` (handover §5):
 
@@ -116,6 +126,10 @@ Assistant replies, by `status` (handover §5):
 | `not_found` | The text and a link to the search page |
 | `ambiguous` | The whole text, and one button per `search.matches` entry; a click sends the same question with `{entity_type: match.type, entity_id: match.id}` |
 | `error` | The text and a **Try again** button (same question, same entity) |
+| `glossary`, `ranking_scope` | The text (a fixed definition; or a question back when a ranking's device type or company is not known) |
+| `ranking` | The heading and the rows in order from `ranking.rows` (`RankingSection`): each row a link to its device, company or product code page, or for a recall ranking's years and firms to the recall finder with the ranking's filters (`lib/answerLinks.ts`, built from kinds and ids, never from text); rows without a page (companies counted by their devices) are plain. A recall ranking the finder can show exactly (`ranking.finder`) gets **Open these recalls in the recall finder**. The note section follows. Without `ranking` data: the text |
+| `recall_list` | The text (the count, companies, categories or classes, the newest recalls) and **Open these recalls in the recall finder** with the same filters (`recall_list.finder`), or **Open the device page** when one device's recalls were counted |
+| a `compare` section (in `answered`) | `CompareSection`: one table (entries as linked column headings, facts as rows; scrolls sideways inside its box on a narrow screen, row labels stay in view), then the "X has more … than Y" lines and the notes. Without `table` data: the text |
 | HTTP error with `{status, text}` (e.g. 429 rate limit) | That `text`, as given, and **Try again** |
 | no answer in 30 s / network failure | *"Can't reach the service, please try again."* and **Try again** |
 
@@ -196,9 +210,21 @@ From handover sections 4 and 7:
   excerpts, shows as plain text. No raw HTML is ever inserted (and ESLint forbids it).
 - **The medical refusal** is shown first and unchanged, as a neutral note, never as an error.
 - **The footer** (disclaimer, UDI note, sources with the data date) is always shown.
-- **No judgement in the UI:** no safe/unsafe labels, ratings, scores or rankings; search
+- **No judgement in the UI:** no safe/unsafe labels, ratings, scores, or rankings by safety;
+  the assistant's top lists rank report and recall counts only, say that counts are reports,
+  not failure rates, and use the same neutral style as the rest of the page; search
   cards show only kind, title, company and report count; one neutral accent colour, no red or
   green. Device-page numbers are always called **reports**, with `counts_note` beside them.
+- **Suggested questions:** an empty chat shows the API's starters (`GET /api/suggestions`, for a
+  device page about its entry) as buttons under "You can ask, for example:"; the newest reply
+  shows its `suggestions` as buttons. A click sends that question with its own entry (never the
+  page's: a comparison has none) and `suggested: true`; buttons are plain text and disabled while
+  an answer is awaited. Without suggestions (an error, an older API) the panel works as before.
+- **Assistant width:** on screens wider than 840px a tab in the middle of the assistant's left
+  edge (‹ / ›) switches between the normal panel (420px) and half the screen
+  (`chat-panel-wide`); the page
+  beside it narrows. Kept in memory like the panel's open state (normal again after a reload),
+  so nothing is stored in the browser. Hidden on phones, where the panel is full screen.
 - **Privacy:** no analytics, trackers or third-party scripts; questions are kept in memory
   only (not in `localStorage`, cookies or the address) and never logged; the browser talks
   only to our API.
@@ -223,7 +249,7 @@ Web-App/frontend/
     │   ├── export.ts           filters, export addresses, download and save (recall finder, exports)
     │   └── errors.ts           "Can't reach the service…", not found, cancelled
     ├── chat/                   the assistant conversation (in memory) and the device-page entity
-    ├── hooks/                  useSearch, useEntity (with filters), useRecalls, useDebouncedValue
+    ├── hooks/                  useSearch, useEntity (with filters), useRecalls, useRecentSearches, useDebouncedValue
     ├── lib/                    formatting, safe-text parsing, status rules, data date
     ├── components/
     │   ├── SafeText.tsx        safe rendering of the bot's text
@@ -266,8 +292,5 @@ Tests sit next to the code they test (`*.test.ts(x)`).
 | Footer, disclaimer, UDI note and sources always shown; no judgement wording, ratings or danger colours | [Rules](#rules-the-code-follows) |
 | Safe Markdown rendering (test included); no raw HTML from responses | `SafeText.test.tsx`, ESLint rule |
 | No secrets, no analytics, no storage of questions | [Rules](#rules-the-code-follows), ESLint rules |
-| Works at phone width and by keyboard | Checked by hand in the browser (2026-11-09): keyboard use works; phone width works, layout to be refined later |
+| Works at phone width and by keyboard | Checked by hand in the browser (2026-11-09) |
 | README; lint and tests pass | this file, [Checks](#checks) |
-
-**Later:** polish the layout at phone width (it works, but has not been designed in detail),
-and replace `src/mocks/` with the real example responses when the team sends them.

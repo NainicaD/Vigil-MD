@@ -19,7 +19,7 @@ INJECTION = "x'; DROP TABLE maude; --"
 TABLE_TO_QUERY = {"entity_catalog": "catalog", "entity_counts": "counts",
                   "entity_problems": "problems", "entity_recalls": "recalls",
                   "entity_reports": "narrative_candidates", "maude_text": "narrative_texts",
-                  "device_catalog": "device_details"}
+                  "device_catalog": "device_details", "entity_possible_reports": "possible_devices"}
 
 
 def name_of(sql):
@@ -221,6 +221,34 @@ def test_counts_note_shows_the_split_for_devices_only():
         summary.LINK_NOTE["manufacturer"]
 
 
+def test_possible_matches_are_counted_apart_and_never_in_the_totals():
+    rows = [{"year": 2024, "event_type": "Injury", "reports": 3, "model_reports": 1, "possible_reports": 2},
+            # only possible matches for this year and type: no year or event type in the totals
+            {"year": 2023, "event_type": "Death", "reports": 0, "model_reports": 0, "possible_reports": 4},
+            {"year": 2025, "event_type": "Injury", "reports": 2, "model_reports": 0, "possible_reports": None}]
+    out = summary.summarize_counts(rows)
+    assert (out["total_reports"], out["model_reports"], out["possible_reports"]) == (5, 1, 6)
+    assert out["by_event_type"] == {"Injury": 5} and out["by_year"] == {2024: {"Injury": 3}, 2025: {"Injury": 2}}
+    assert out["possible_by_event_type"] == {"Injury": 2, "Death": 4}
+    # a table built before possible matches existed
+    assert summary.summarize_counts([{"year": 2024, "event_type": "Injury", "reports": 3}])["possible_reports"] == 0
+
+
+def test_counts_note_names_possible_matches_last_for_devices_only():
+    note = summary.counts_note("device", {"total_reports": 1240, "model_reports": 190, "possible_reports": 42})
+    assert note.startswith("1,050 reports carry this device's UDI")
+    assert note.endswith("Possible matches: 42 more reports may be about this device, but their details "
+                         "also match another device. They are not counted above.")
+    one = summary.counts_note("device", {"total_reports": 5, "model_reports": 0, "possible_reports": 1})
+    assert one == (summary.LINK_NOTE["device"] + " Possible matches: 1 more report may be about this "
+                   "device, but its details also match another device. It is not counted above.")
+    # a device with possible matches only still says so next to its 0
+    assert "Possible matches: 3 more" in summary.counts_note("device", {"total_reports": 0, "possible_reports": 3})
+    assert summary.counts_note("manufacturer", {"total_reports": 5, "possible_reports": 4}) == \
+        summary.LINK_NOTE["manufacturer"]
+    assert summary.counts_note("product_code", {"total_reports": 5, "possible_reports": 4}) is None
+
+
 def test_counts_query_works_with_and_without_the_model_column():
     q = queries.counts(T, "device", "dev:1")
     assert "SELECT * EXCEPT (bucket, entity_type, entity_id)" in q.sql   # no fixed column list
@@ -280,6 +308,69 @@ def test_device_summary():
     assert [s["query"] for s in out["sources"]] == ["catalog", "counts", "problems", "recalls"]
     assert set(out["data_as_of"]) == {"entity_catalog", "entity_counts", "entity_problems",
                                       "entity_recalls"}
+
+
+def test_possible_devices_query_reads_one_partition_and_counts_every_other_device():
+    q = queries.possible_devices(T, "device", "dev:1")
+    queries.assert_read_only(q.sql)
+    assert "FROM `p.vigil_md_test.entity_possible_reports`, UNNEST(other_device_ids) AS other" in q.sql
+    assert queries.ENTITY_FILTER in q.sql and "COUNT(*) OVER () AS total_devices" in q.sql
+    assert q.params["limit"] == ("INT64", config.POSSIBLE_OTHERS) and q.tables == ("entity_possible_reports",)
+
+
+POSSIBLE_COUNTS = [{"year": 2025, "event_type": "Malfunction", "reports": 4, "model_reports": 1,
+                    "possible_reports": 7}]
+
+
+def test_a_device_with_possible_matches_names_the_other_devices():
+    client = FakeClient(rows={
+        "catalog": [{"title": "PENTAX Medical", "subtitle": "PENTAX MEDICAL CORPORATION", "product_codes": []}],
+        "counts": POSSIBLE_COUNTS,
+        "possible_devices": [{"device_id": "dev:a", "reports": 5, "total_devices": 4},
+                             {"device_id": "dev:b", "reports": 2, "total_devices": 4}]})
+    names = {"dev:a": ("PENTAX", "HOYA CORPORATION")}            # dev:b is not in the index
+    out = summary.device_summary(backend(client), "device", "dev:x", Budget(), names=lambda ids: names)
+    assert out["possible_others"] == [
+        {"id": "dev:a", "title": "PENTAX", "subtitle": "HOYA CORPORATION", "reports": 5},
+        {"id": "dev:b", "title": None, "subtitle": None, "reports": 2}]
+    assert out["possible_others_total"] == 4
+    assert out["counts_note"].endswith(
+        "Possible matches: 7 more reports may be about this device, but their details also match "
+        "PENTAX (HOYA CORPORATION) or 3 other devices. They are not counted above.")
+    assert [s["query"] for s in out["sources"]][-1] == "possible_devices"
+    assert "entity_possible_reports" in out["data_as_of"]
+
+
+def test_the_other_devices_are_read_only_when_there_are_possible_matches():
+    for counts, kind in ((POSSIBLE_COUNTS, "manufacturer"),
+                         ([{"year": 2025, "event_type": "Malfunction", "reports": 4}], "device")):
+        client = FakeClient(rows={"counts": counts})
+        out = summary.device_summary(backend(client), kind, "x", Budget())
+        assert "possible_devices" not in [n for n, _ in client.calls]
+        assert out["possible_others"] == [] and out["possible_others_total"] == 0
+
+
+def test_without_names_the_note_says_another_device():
+    client = FakeClient(rows={"counts": POSSIBLE_COUNTS,
+                              "possible_devices": [{"device_id": "dev:a", "reports": 7, "total_devices": 1}]})
+    out = summary.device_summary(backend(client), "device", "dev:x", Budget())
+    assert "also match another device. They are not counted above." in out["counts_note"]
+
+
+@pytest.mark.parametrize("others,total,text", [
+    ([], 0, "another device"),
+    ([{"title": "A", "subtitle": "Acme"}], 1, "A (Acme)"),
+    ([{"title": "A", "subtitle": "A"}], 1, "A"),                         # company = title: once
+    ([{"title": "A", "subtitle": ""}, {"title": "B", "subtitle": "Beta"}], 2, "A or B (Beta)"),
+    ([{"title": "A", "subtitle": ""}, {"title": "B", "subtitle": ""}, {"title": "C", "subtitle": ""}], 3,
+     "A, B or C"),
+    ([{"title": "A", "subtitle": ""}, {"title": "B", "subtitle": ""}, {"title": "C", "subtitle": ""}], 5,
+     "A, B, C or 2 other devices"),
+    ([{"title": "A", "subtitle": ""}, {"title": None, "subtitle": None}], 2, "A or 1 other device"),
+    ([{"title": None, "subtitle": None}], 1, "another device"),
+])
+def test_other_devices_text(others, total, text):
+    assert summary.other_devices_text(others, total) == text
 
 
 def test_unknown_entity_is_reported_not_found():

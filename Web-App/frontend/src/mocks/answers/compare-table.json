@@ -1,0 +1,150 @@
+{
+  "status": "answered",
+  "text": "**DreamStation** (Respironics): 2,146 reports linked by UDI in FDA MAUDE (2023–2025).\n\n**DreamStation** (Respironics): 2,146 reports linked by UDI in FDA MAUDE (2023–2025).\n\n**Side by side:**\n- **Reports:** DreamStation 2,146 · DreamStation 2,146\n- **Death reports:** DreamStation 1 · DreamStation 1\n- **Injury reports:** DreamStation 40 · DreamStation 40\n- **Malfunction reports:** DreamStation 2,100 · DreamStation 2,100\n- **Recalls:** DreamStation 4 · DreamStation 4\n- **Most reported device problem:** DreamStation Material Integrity Problem · DreamStation Material Integrity Problem\n- **Years with reports:** DreamStation 2023–2025 · DreamStation 2023–2025\n\nDreamStation and DreamStation have the same number of death reports (1).\nDreamStation and DreamStation have the same number of injury reports (40).\nDreamStation and DreamStation have the same number of malfunction reports (2,100).\nDreamStation and DreamStation have the same number of recalls (4).\n\nA device counts the reports linked to it, by UDI or matched by device details; a device whose reports seldom carry a UDI or the details to match them shows fewer reports than it has. Counts are reports, not failure rates: a device used by more people, or for more years, gets more reports. A report does not prove that the device caused the event.\n\nMAUDE reports are sent in by manufacturers, health professionals and patients. A report does not prove that the device caused the event, and report counts are not failure rates.\nReports without a UDI are not linked to a device, so the real number can be higher.\n**Sources:** FDA MAUDE and GUDID, FDA MAUDE reports, MAUDE problem codes, FDA recalls and enforcement (BigQuery, data as of 2026-11-07).",
+  "sections": [
+    {
+      "kind": "headline",
+      "entity": "dev:f0cdc15b4d63",
+      "text": "**DreamStation** (Respironics): 2,146 reports linked by UDI in FDA MAUDE (2023–2025)."
+    },
+    {
+      "kind": "headline",
+      "entity": "dev:2",
+      "text": "**DreamStation** (Respironics): 2,146 reports linked by UDI in FDA MAUDE (2023–2025)."
+    },
+    {
+      "kind": "compare",
+      "text": "**Side by side:**\n- **Reports:** DreamStation 2,146 · DreamStation 2,146\n- **Death reports:** DreamStation 1 · DreamStation 1\n- **Injury reports:** DreamStation 40 · DreamStation 40\n- **Malfunction reports:** DreamStation 2,100 · DreamStation 2,100\n- **Recalls:** DreamStation 4 · DreamStation 4\n- **Most reported device problem:** DreamStation Material Integrity Problem · DreamStation Material Integrity Problem\n- **Years with reports:** DreamStation 2023–2025 · DreamStation 2023–2025\n\nDreamStation and DreamStation have the same number of death reports (1).\nDreamStation and DreamStation have the same number of injury reports (40).\nDreamStation and DreamStation have the same number of malfunction reports (2,100).\nDreamStation and DreamStation have the same number of recalls (4).\n\nA device counts the reports linked to it, by UDI or matched by device details; a device whose reports seldom carry a UDI or the details to match them shows fewer reports than it has. Counts are reports, not failure rates: a device used by more people, or for more years, gets more reports. A report does not prove that the device caused the event.",
+      "table": {
+        "columns": [
+          {
+            "type": "device",
+            "id": "dev:f0cdc15b4d63",
+            "title": "DreamStation",
+            "subtitle": "Respironics"
+          },
+          {
+            "type": "device",
+            "id": "dev:2",
+            "title": "DreamStation",
+            "subtitle": "Respironics"
+          }
+        ],
+        "rows": [
+          {
+            "key": "reports",
+            "label": "Reports",
+            "values": [
+              2146,
+              2146
+            ]
+          },
+          {
+            "key": "deaths",
+            "label": "Death reports",
+            "values": [
+              1,
+              1
+            ]
+          },
+          {
+            "key": "injuries",
+            "label": "Injury reports",
+            "values": [
+              40,
+              40
+            ]
+          },
+          {
+            "key": "malfunctions",
+            "label": "Malfunction reports",
+            "values": [
+              2100,
+              2100
+            ]
+          },
+          {
+            "key": "recalls",
+            "label": "Recalls",
+            "values": [
+              4,
+              4
+            ]
+          },
+          {
+            "key": "top_problem",
+            "label": "Most reported device problem",
+            "values": [
+              "Material Integrity Problem",
+              "Material Integrity Problem"
+            ]
+          },
+          {
+            "key": "years",
+            "label": "Years with reports",
+            "values": [
+              "2023–2025",
+              "2023–2025"
+            ]
+          }
+        ]
+      },
+      "title": "**Side by side:**",
+      "differences": [
+        "DreamStation and DreamStation have the same number of death reports (1).",
+        "DreamStation and DreamStation have the same number of injury reports (40).",
+        "DreamStation and DreamStation have the same number of malfunction reports (2,100).",
+        "DreamStation and DreamStation have the same number of recalls (4)."
+      ],
+      "notes": "A device counts the reports linked to it, by UDI or matched by device details; a device whose reports seldom carry a UDI or the details to match them shows fewer reports than it has. Counts are reports, not failure rates: a device used by more people, or for more years, gets more reports. A report does not prove that the device caused the event."
+    },
+    {
+      "kind": "footer",
+      "text": "MAUDE reports are sent in by manufacturers, health professionals and patients. A report does not prove that the device caused the event, and report counts are not failure rates.\nReports without a UDI are not linked to a device, so the real number can be higher.\n**Sources:** FDA MAUDE and GUDID, FDA MAUDE reports, MAUDE problem codes, FDA recalls and enforcement (BigQuery, data as of 2026-11-07)."
+    }
+  ],
+  "search": {
+    "status": "several",
+    "phrase": "dreamstation vs airsense",
+    "matches": [
+      {
+        "type": "device",
+        "id": "dev:f0cdc15b4d63",
+        "title": "DreamStation",
+        "score": 0.95
+      },
+      {
+        "type": "device",
+        "id": "dev:2",
+        "title": "AirSense 10",
+        "score": 0.95
+      }
+    ]
+  },
+  "entities": [
+    {
+      "type": "device",
+      "id": "dev:f0cdc15b4d63",
+      "found": true,
+      "title": "DreamStation",
+      "subtitle": "Respironics",
+      "product_codes": [
+        "BZD"
+      ],
+      "total_reports": 2146,
+      "model_reports": 0
+    },
+    {
+      "type": "device",
+      "id": "dev:2",
+      "found": true,
+      "title": "DreamStation",
+      "subtitle": "Respironics",
+      "product_codes": [
+        "BZD"
+      ],
+      "total_reports": 2146,
+      "model_reports": 0
+    }
+  ]
+}

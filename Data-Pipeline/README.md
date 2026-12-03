@@ -6,9 +6,9 @@ Vigil MD links medical device records from four FDA sources. It finds records in
 
 Inspired by Kramer et al. (2012), *Security and Privacy Qualities of Medical Devices: An Analysis of FDA Postmarket Surveillance*, PLoS ONE.
 
-**Status (2026-11-21).** All 2016–2026 data is in BigQuery (RAW → STAGING → PROD, 26.9 million PROD rows). Three Airflow DAGs fetch, load, check and merge it daily. A load reaches PROD only after schema, value and anomaly checks; if a check fails, that source is not merged and an e-mail alert is sent. A bias analysis of PROD, with a reweighting fix, is in [`docs/BIAS_REPORT.md`](docs/BIAS_REPORT.md). About 670 tests run in CI for every pull request.
+**At a glance.** All 2016–2026 data is in BigQuery (RAW → STAGING → PROD, 26.9 million PROD rows). Three Airflow DAGs fetch, load, check and merge it daily. A load reaches PROD only after schema, value and anomaly checks; if a check fails, that source is not merged and an e-mail alert is sent. A bias analysis of PROD, with a reweighting fix, is in [`docs/BIAS_REPORT.md`](docs/BIAS_REPORT.md). About 680 tests run in CI for every pull request.
 
-**Contents:** [Quickstart](#quickstart) · [How the pipeline works](#how-the-pipeline-works) · [Data checks and alerts](#data-checks-and-alerts) · [Scheduling](#scheduling-pools-and-priorities) · [BigQuery tables](#bigquery-tables) · [Data validation](#data-validation-schema-and-statistics) · [Anomaly detection](#anomaly-detection) · [Bias analysis](#bias-analysis-and-mitigation) · [DVC](#data-versioning-with-dvc) · [Logging (ELK)](#logging-elk) · [Testing and CI](#testing-and-ci) · [Repository structure](#repository-structure) · [Troubleshooting](#everyday-commands-and-troubleshooting) · [Changes](#changes)
+**Contents:** [Quickstart](#quickstart) · [How the pipeline works](#how-the-pipeline-works) · [Data checks and alerts](#data-checks-and-alerts) · [Scheduling](#scheduling-pools-and-priorities) · [BigQuery tables](#bigquery-tables) · [Data validation](#data-validation-schema-and-statistics) · [Anomaly detection](#anomaly-detection) · [Bias analysis](#bias-analysis-and-mitigation) · [DVC](#data-versioning-with-dvc) · [Logging (ELK)](#logging-elk) · [Testing and CI](#testing-and-ci) · [Repository structure](#repository-structure) · [Troubleshooting](#everyday-commands-and-troubleshooting) · [Scope and operation](#scope-and-operation) · [Changelog](CHANGELOG.md)
 
 ---
 
@@ -308,16 +308,18 @@ MAUDE rows with one of its UDIs, i.e. exact UDI links only), a **product_code**,
 | Table | One row per | Contents |
 |---|---|---|
 | `device_catalog` | device | `device_id` (`'dev:'` + 12 hex of SHA-1 of `company_norm|brand_key`, the same id as the chatbot's search index), name, company, product codes, UDIs, top model numbers |
-| `entity_reports` | entity × report | event type and date: which reports belong to each entity; `link_method` for devices: `udi` (exact UDI link) or `model` (matching model, `link_maude_gudid_model`; a report linked both ways counts once, as `udi`) |
-| `entity_counts` | entity × year × event type | reports; `model_reports`: of these, the reports linked by the matching model |
+| `entity_reports` | entity × report | event type, date and `first_loaded_at` (when the report first reached PROD; the weekly digest's "new this week"): which reports belong to each entity; `link_method` for devices: `udi` (exact UDI link) or `model` (matching model, `link_maude_gudid_model`; a report linked both ways counts once, as `udi`) |
+| `entity_possible_reports` | device × report | possible matches: the matching model matched one reported device to GUDID records of two or more devices, so the report may be about any of them (`other_device_ids`); event type, date, `first_loaded_at`. Not in `entity_reports` and never in a total; empty without model links |
+| `entity_counts` | entity × year × event type | reports (confident links only); `model_reports`: of these, the reports linked by the matching model; `possible_reports`: possible matches, not in `reports` |
 | `entity_problems` | entity × problem term | top 25 device and patient terms by reports (no-information terms left out), plus one `no_harm` row; term lists in [`summary_config.py`](scripts/warehouse/summary_config.py) |
-| `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
+| `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action, `first_loaded_at`; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
 | `entity_catalog` | entity | title, company, product codes, top brand names, total reports, deaths, injuries, malfunctions (what a search index needs) |
 
 - **Daily:** the `build_summaries` task of `vigil_md_load` runs after every source's chain (also
   when one failed) with `--if-changed`: it rebuilds only the tables whose inputs changed since
   they were built (table metadata, free). Recall-only days rebuild `entity_recalls` (about
-  0.6 GB); MAUDE days about 11 GB; a new GUDID release all six (about 12 GB). The full load
+  0.6 GB); MAUDE days about 11 GB (about 1.25 GB more with model links, for the possible matches);
+  a new GUDID release all seven (about 12 GB). The full load
   always rebuilds all.
 - **Cost guard:** each statement is dry-run just before it runs; the build stops before passing
   `--max-gb` (30); every job has `maximum_bytes_billed`. A duplicate `device_id` stops it (exit 3).
@@ -330,7 +332,7 @@ python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --prin
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --estimate-only
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --if-changed
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --dataset vigil_md_dev
-# after a layout change (partitioning, clustering): drops and rebuilds the six summary tables only
+# after a layout change (partitioning, clustering): drops and rebuilds the summary tables only
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --recreate --yes-recreate
 ```
 
@@ -357,15 +359,15 @@ list: `schemas.LINK_COLUMNS`. This is the warehouse version of the DVC sample st
   the last load, streamed to parquet) → `score` (`s12`, the released bundle in
   `Model-Development/matching/models/` with the IE gate in the `ie_gate` param; memory one chunk
   per worker) → `load_links` (one transaction: delete the links of re-scored MAUDE rows, insert,
-  roll back on a duplicate pair; one link per reported device, `left_id` = report|device_seq: the
-  strongest match kind, then the highest score, so a report that lists several devices keeps one
-  link per device; then the table label `model_version`) → `build_summaries`
-  (`--if-changed`: `entity_reports.link_method = 'model'`, `entity_counts.model_reports`, so the
-  chatbot and the website count them). **Switch:** summaries include model links only for the
-  datasets in `dags/vigil_checks.py` `MODEL_LINK_SUMMARY_DATASETS` (`build_summaries.py
-  --model-links`). It holds `vigil_md_dev` only; `vigil_md_prod` is added after the chatbot that
-  labels model links is deployed, because older chatbot code would call them "linked by UDI".
-  Until then prod links are loaded but not shown. No candidates: the run skips. `full=true` re-scores every
+  roll back on a duplicate pair; one link per reported device (`left_id` = report|device_seq) and
+  site device (`device_catalog`, company + brand): the strongest match kind, then the highest
+  score; then the table label `model_version`) → `build_summaries` (`--if-changed`: a reported
+  device whose links fall under one device is a confident link, `entity_reports.link_method =
+  'model'`, `entity_counts.model_reports`; one with links under two or more devices is a
+  **possible match** on each, `entity_possible_reports`, `entity_counts.possible_reports`, shown
+  apart and never in a total). **Switch:** summaries include model links only for the datasets in
+  `dags/vigil_checks.py` `MODEL_LINK_SUMMARY_DATASETS` (`build_summaries.py --model-links`):
+  `vigil_md_dev` and, since 2026-12-02, `vigil_md_prod` (runbook section 7b). No candidates: the run skips. `full=true` re-scores every
   row (backfill); a link table made by another bundle or gate also makes the next run re-score
   every row. Each run sends one ELK record, `matching_run_metrics`: decision rates, score
   quantiles and histogram, `score_psi` against a baseline report, link counts. These are signals
@@ -694,105 +696,13 @@ $W scripts/warehouse/check_staging.py   --project vigil-md-1792696816 --source m
 
 ---
 
-## Known limitations and issues
+## Scope and operation
 
-- **MAUDE scope is 2016–2026 by design** (`START_YEAR` / `END_YEAR` in the DAGs). To extend it, change `END_YEAR` in `vigil_md_acquisition.py` and `vigil_md_full_load.py`.
-- **Exact links and model links run daily.** `build_links` (enforcement ↔ recall) runs in the warehouse DAGs. The ML matching model is trained and published by CI (`Model-Development/matching/`); `vigil_md_load` starts `vigil_md_matching`, which applies it to the MAUDE rows that changed (`docs/MATCHING_RUNBOOK.md`; the first prod run is a backfill by hand).
-- **The daily DAG runs only while the machine and Docker are running.** A missed run happens when Airflow next runs (`catchup=False` runs the most recent interval).
-- **Sleep stops running tasks.** Closing the laptop pauses Docker, and Airflow then stops the running task. A retry continues with the files not yet loaded (`load_log`). For long loads, keep the charger connected and the lid open.
-- Open issues are tracked in [`docs/issue.md`](docs/issue.md). Example: the parallel fetch tasks can overwrite `manifest_state.json` keys (#5).
+- **MAUDE covers 2016–2026** (`START_YEAR` / `END_YEAR` in the DAGs). To extend it, change `END_YEAR` in `vigil_md_acquisition.py` and `vigil_md_full_load.py`.
+- **Links run daily.** `build_links` (enforcement ↔ recall) runs in the warehouse DAGs. `vigil_md_load` then starts `vigil_md_matching`, which applies the published matching model (`Model-Development/matching/`) to the MAUDE rows that changed ([`docs/MATCHING_RUNBOOK.md`](docs/MATCHING_RUNBOOK.md)).
+- **Airflow runs on one machine with Docker.** A run that was due while the machine was off runs when Airflow starts again (`catchup=False`: the most recent interval). For long loads keep the machine awake and on power; an interrupted task resumes on retry with the files not yet loaded (`load_log`).
+- **History:** [`CHANGELOG.md`](CHANGELOG.md). **Open issues and known limitations:** [`../ISSUES.md`](../ISSUES.md); the numbered issue history of the pipeline is in [`docs/issue.md`](docs/issue.md).
 
----
-
-## Changes
-
-### 2026-11-21 — MAUDE re-exports: changed reports only, last-known UDI-DI
-
-- **Only new or changed MAUDE reports are loaded.** A re-export that only moves and reorders reports loads nothing (2026-11-02 → 03: 0 of 196,449 reports in 2016q1); the 2026-11-17 export would have loaded 6.6–13.2% per quarter instead of all of it ([`docs/issue.md`](docs/issue.md) #4, #17).
-- **Fingerprints created for all 249 files PROD holds** (2026-11-22, `bootstrap_fingerprints.py`; 21,499,882 reports, each file checked against its load-time content hash), so the next re-export already loads only changed reports.
-- **PROD keeps the last-known UDI-DI.** The 2026-11-17 export blanked the UDI-DI of about 1.4M rows; they were restored from the 2026-11-03 staging partition (62.1% of MAUDE rows have one again) and marked with `udi_di_removed_at` (#18).
-
-### 2026-11-17 to 2026-11-19 — MAUDE re-export, run state
-
-- **Full MAUDE re-export loaded** (249 files). The text step's scan cap is now 50 GB (was 40): this export needs 44.5 GB, so `events_text_maude` had stopped. The daily query quota stopped `load_raw_maude` too ([`docs/issue.md`](docs/issue.md) #17).
-- **A failed chain now fails the run** (`mark_run_failed`, #16). Before, the 2026-11-17 run showed "success" although MAUDE failed.
-
-### 2026-11-10 — Exact links (enforcement ↔ recall)
-
-- **New table** `vigil_md_prod.link_enforcement_recall` (40,447 links) and **view** `vigil_md_prod.links`: which enforcement action and recall product describe the same recall, by the FDA recall number. See [Exact links](#exact-links).
-- **DAGs:** a `build_links` task after every source in `vigil_md_load` (only when enforcement or recall changed) and `vigil_md_full_load` (always). This brings linking, run so far only on the DVC samples (`scripts/matching/exact_linking.py`), into Airflow.
-
-### 2026-11-07 — Daily summary tables
-
-- **New tables** in `vigil_md_prod`: `device_catalog`, `entity_reports`, `entity_counts`, `entity_problems`, `entity_recalls`, `entity_catalog`, pre-computed per device, product code and manufacturer. See [Daily summary tables](#daily-summary-tables).
-- **DAGs:** a `build_summaries` task after every source in `vigil_md_load` (only tables whose inputs changed) and `vigil_md_full_load` (all tables).
-
-### 2026-11-07 — MAUDE narratives for Malfunction reports
-
-- **`maude_text` now includes Malfunction reports** (team decision), so the chatbot can describe malfunctions without harm too: 24,397,943 texts from 20,897,284 reports on the 2026-11-03 export (before: 9,227,647 texts, Death and Injury only). `Other`, `No answer provided` and reports without an event type stay out.
-
-### 2026-11-07 — MAUDE event tables
-
-- **New tables** for the chatbot: `vigil_md_staging.maude_events_stg` (partitions expire after 14 days), `vigil_md_prod.maude_problems` (device and patient problem terms) and `vigil_md_prod.maude_text` (narrative text, filtered). See [MAUDE event tables](#maude-event-tables-problems-and-narrative-text).
-- **DAGs:** three tasks at the end of the MAUDE chain in `vigil_md_load` and `vigil_md_full_load` (`events_staging`, `events_problems`, `events_text`).
-- **DVC samples:** the `flatten` stage also writes `data/interim/maude_problems.parquet` and `maude_text.parquet`, with data contract tests.
-
-### 2026-11-04 — Repository layout: `Data-Pipeline/`
-
-- **Moved** `dags/`, `scripts/`, `tests/`, `docs/`, `reports/`, `data/`, `logs/`, `dvc.yaml`, `dvc.lock`, `pytest.ini`, `requirements.txt` and this README into `Data-Pipeline/` (course layout). File history is kept (renames).
-- **Unchanged at the root:** `docker-compose.yaml`, `docker-compose.elk.yml`, `.dvc/`, `.github/`, `elk/`, `.env`, so the Compose project, the Airflow database and the Elasticsearch data stay as they are.
-- **Updated paths:** the DAG folder and logs volume in `docker-compose.yaml`, Filebeat's logs path, `.gitignore`, CI (`working-directory: Data-Pipeline`). No Python code changed: paths are relative to each file.
-
-### 2026-11-02 to 2026-11-04 — Fixes
-
-- **Manufacturer names** ([`docs/issue.md`](docs/issue.md) #13): `manufacturer_name_norm` no longer cuts endings off real names ("Tesco" stays "tesco") and removes a legal suffix after punctuation ("Gentec(Shanghai)Corporation" → "gentec(shanghai)"). The STAGING and PROD rows were corrected.
-- **Newest export only** (#15): with several exports waiting, only the newest version of each file is loaded. Before, both were loaded, and a data check failed falsely.
-- **GUDID release** (#6, #7): picked by the newest date in the feed. A feed without a date now fails the run instead of downloading GUDID again every day.
-- **Logs and alerts** (#8, #10, #14): task logs appear while a script runs; the alert e-mail names the failed task; the shared DAG helpers are in `dags/vigil_helpers.py`.
-- **`log_summary`** (#9): counts only the newest export of each source.
-
-### 2026-10-27 — Pipeline checks, scheduling, CI
-
-- **Checks in the DAGs:** `validate` (schema, Great Expectations, statistics) and `check` (anomaly checks) between staging and the merge, in both warehouse DAGs. Exit code 3 fails the task without a retry. Enforced since 2026-10-27 (`CHECKS_ENFORCE = True`).
-- **Statistics for every load:** saved by the `validate` task; empty partitions and cost limits no longer fail it.
-- **Scheduling:** new pool `vigil_upload` for unzip; `validate` and `check` in `default_pool`; per-source priorities with `weight_rule="upstream"`. Small sources are ready in minutes instead of at the end of a run.
-- **Bias mitigation:** `bias_mitigation.py` (reweighting, held-out check, Fairlearn); `docs/BIAS_REPORT.md` section 6.
-- **CI** on GitHub Actions; **all direct dependencies pinned** in `requirements.txt`.
-- **Fixed:** the DAG tests could reset the real Airflow database; the full load and the acquisition `trigger_load` failed for runs without a logical date (CLI runs); the setup commands used one machine's container names (they now use the Compose service names).
-
-### 2026-10-26 — Bias slice analysis of PROD
-
-- **New `scripts/analysis/bias_slices.py`:** UDI availability, primary-DI match rate, end-to-end link coverage and field completeness by PROD-column slices; read-only SELECTs on `vigil_md_prod`, with a dry-run cost guard and `maximum_bytes_billed`.
-- **Results:** CSVs and `summary.json` in `data/interim/bias/` (git-ignored); report in [`docs/BIAS_REPORT.md`](docs/BIAS_REPORT.md). 37 mocked tests.
-
-### 2026-10-25 — GCS → BigQuery warehouse (RAW → STAGING → PROD)
-
-- **New BigQuery layers:** `vigil_md_raw.*_raw`, `vigil_md_staging.*_stg`, `vigil_md_prod.*`, `vigil_md_ops.load_log` (`scripts/warehouse/`).
-- **Incremental fetch:** `fetch_sources.py --mode incremental` (default) with per-partition fingerprint and SHA-256 checks, pending manifests, and a server-side copy for unchanged files.
-- **GUDID:** the XML release is converted to NDJSON during the fetch, with part and record counts checked against the XML header.
-- **Gzip NDJSON** in the unzip step: GUDID's conversion went from 4 h 53 min to 12 min 34 s.
-- **DAGs:** acquisition fetches only changed sources and starts the new `vigil_md_load`; new manual `vigil_md_full_load`.
-- **Tests:** 238 new mocked tests, shared in-memory GCS / HTTP fakes, and a Logstash guard.
-- **Fixed:** a failed conversion could leave a partial NDJSON file in GCS (`docs/issue.md` #12); the GUDID MERGE bounds query used an untyped NULL.
-
----
-
-## Roadmap
-
-- [x] Sample data pull, preprocessing and normalization (all 4 sources)
-- [x] Exact linking on the samples (108 MAUDE–GUDID links)
-- [x] Full bulk download (2016–2026) and incremental RAW → STAGING → PROD warehouse
-- [x] Airflow DAGs with Docker; ELK logging; DVC sample pipeline
-- [x] Schema validation, statistics and anomaly checks in the pipeline, with alerts
-- [x] Flow optimization (gzip NDJSON; pools and priorities from Gantt charts)
-- [x] Bias slice analysis and mitigation (`docs/BIAS_REPORT.md`)
-- [x] Tests in CI; pinned dependencies
-- [ ] Exact linking on the PROD tables as a DAG task
-- [ ] Candidate generation (blocking) and ML matching on the full data
-- [ ] Unified BigQuery database with provenance
-- [ ] Chat interface for recall history search
-
----
 
 ## Disclaimer
 

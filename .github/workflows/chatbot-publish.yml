@@ -165,6 +165,12 @@ jobs:
       REGION: us-central1
       SERVICE: vigil-md
       RUNTIME_SA: vigil-md-chatbot@vigil-md-1792696816.iam.gserviceaccount.com
+      # User accounts: a private bucket the runtime SA can create and read objects in; the
+      # login signing key is the Secret Manager secret vigil-jwt-secret (runtime SA: accessor).
+      USER_BUCKET: vigil-md-1792696816-users
+      # Watchlist e-mails (confirmation links and the weekly digest job): Gmail SMTP secrets
+      # vigil-smtp-user / vigil-smtp-password (runtime SA: accessor), links back to the site.
+      PUBLIC_URL: https://vigil-md-292904548224.us-central1.run.app
       DATASET: vigil_md_prod
       VERSION: ${{ needs.publish.outputs.version }}
     steps:
@@ -229,7 +235,8 @@ jobs:
           gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$PROJECT" \
             --service-account "$RUNTIME_SA" --min-instances 0 --max-instances 2 \
             --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
-            --set-env-vars VIGIL_BQ_DATASET="$DATASET",VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3 \
+            --set-env-vars VIGIL_BQ_DATASET="$DATASET",VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3,VIGIL_USER_BUCKET="$USER_BUCKET",VIGIL_PUBLIC_URL="$PUBLIC_URL" \
+            --set-secrets VIGIL_JWT_SECRET=vigil-jwt-secret:latest,SMTP_USER=vigil-smtp-user:latest,SMTP_PASSWORD=vigil-smtp-password:latest \
             --no-traffic --tag "$REV_TAG" --quiet
           describe() { gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT" "$@"; }
           echo "revision=$(describe --format='value(status.latestCreatedRevisionName)')" >> "$GITHUB_OUTPUT"
@@ -283,3 +290,16 @@ jobs:
           { echo "### Deployed to Cloud Run"; echo "";
             echo "- revision \`$REVISION\`, image \`$IMAGE\`"; echo "- router \`$VERSION\`, dataset \`$DATASET\`";
             echo "- the previous revision stays available: \`gcloud run services update-traffic $SERVICE --to-revisions <revision>=100\`"; } >> "$GITHUB_STEP_SUMMARY"
+
+      # The weekly digest (api/digest.py) runs as a Cloud Run job from the same image; Cloud
+      # Scheduler starts it on Mondays (Deployment/README.md). Updated only when traffic moved, so
+      # a held deploy does not change the job either.
+      - name: Update the weekly digest job
+        run: |
+          if [ -f deployment/HOLD ]; then echo "deploy hold: digest job left as it was"; exit 0; fi
+          gcloud run jobs deploy vigil-md-digest --image "$IMAGE" --region "$REGION" --project "$PROJECT" \
+            --service-account "$RUNTIME_SA" --command python --args=-m,api.digest \
+            --memory 1Gi --cpu 1 --max-retries 0 --task-timeout 15m \
+            --set-env-vars VIGIL_BQ_DATASET="$DATASET",VIGIL_USER_BUCKET="$USER_BUCKET",VIGIL_PUBLIC_URL="$PUBLIC_URL",VIGIL_DIGEST_MAX_GB=1 \
+            --set-secrets VIGIL_JWT_SECRET=vigil-jwt-secret:latest,SMTP_USER=vigil-smtp-user:latest,SMTP_PASSWORD=vigil-smtp-password:latest \
+            --quiet

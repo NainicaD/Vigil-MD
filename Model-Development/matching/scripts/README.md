@@ -17,7 +17,7 @@ Labels live in a separate file and are joined by `pair_id`. Models never see lab
 ## MLflow
 
 - Experiment name: `vigil-md-linkage`
-- Tracking: local `mlruns/` for now; shared server later
+- Tracking: see [`MLFLOW.md`](../../MLFLOW.md) (local store by default; `MLFLOW_TRACKING_URI` points to another server)
 
 ### Tags (every run)
 
@@ -40,7 +40,8 @@ Labels live in a separate file and are joined by `pair_id`. Models never see lab
 | precision_slice_<name>_<value> | Precision per slice at cutoff_p99 |
 | recall_slice_<name>_<value> | Recall per slice at cutoff_p99 |
 
-## Open decisions
+## Decisions
 
-- How INSUFFICIENT_EVIDENCE labels are treated
-- Review rate definition (proposed: two cutoffs, middle goes to human review)
+- **INSUFFICIENT_EVIDENCE** is decided by the IE gate before the model scores a pair (rules E4, C1 and M1 in
+  [`docs/EXPERIMENTS.md`](../docs/EXPERIMENTS.md)); hand labels may use it; the SQL training labels are MATCH or NON_MATCH, and pairs of an IE shape are kept out of the negatives.
+- **One cutoff:** `cutoff_p99`, the lowest score with 99% precision on validation. There is no human-review band.

@@ -97,16 +97,59 @@ def test_reports_count_once_per_entity():
     assert "GROUP BY source_record_id" in sql                          # one row per report
     assert "FROM links GROUP BY entity_type, entity_id, source_record_id" in sql    # one per entity
     counts, _ = S.select_sql("entity_counts", P, DS)
-    assert "COUNT(*) AS reports" in counts and "IFNULL(event_type, '(none)')" in counts
+    assert "COUNTIF(NOT possible) AS reports" in counts and "IFNULL(event_type, '(none)')" in counts
 
 
 def test_model_links_add_device_reports_marked_model():
     sql, _ = S.select_sql("entity_reports", P, DS, model_links=True)
     assert f"FROM `{P}.{DS}.link_maude_gudid_model` AS m JOIN udi_device AS d ON d.udi = m.right_id" in sql
-    assert "SPLIT(m.left_id, '|')[OFFSET(0)], 'model'" in sql           # report = source_record_id
+    assert "SPLIT(m.left_id, '|')[OFFSET(0)] AS source_record_id" in sql   # report = source_record_id
     assert "IF(LOGICAL_OR(link_method = 'udi'), 'udi', ANY_VALUE(link_method)) AS link_method" in sql
     counts, _ = S.select_sql("entity_counts", P, DS)
     assert "COUNTIF(link_method = 'model') AS model_reports" in counts
+
+
+def test_only_reported_devices_under_one_site_device_are_confident_model_links():
+    sql, _ = S.select_sql("entity_reports", P, DS, model_links=True)
+    assert "ARRAY_AGG(DISTINCT device_id ORDER BY device_id) AS devices\n  FROM model_device GROUP BY left_id" in sql
+    assert ("SELECT 'device', devices[OFFSET(0)], source_record_id, 'model'\n"
+            "  FROM model_left WHERE ARRAY_LENGTH(devices) = 1") in sql
+
+
+def test_possible_matches_are_reported_devices_under_two_or_more_site_devices():
+    sql, _ = S.select_sql("entity_possible_reports", P, DS, model_links=True)
+    assert "FROM model_left AS l, UNNEST(l.devices) AS device_id\n  WHERE ARRAY_LENGTH(l.devices) >= 2" in sql
+    # the other devices, without the row's own device
+    assert "ARRAY(SELECT o FROM UNNEST(l.devices) AS o WHERE o != device_id) AS others" in sql
+    assert "ARRAY(SELECT DISTINCT o FROM UNNEST(p.others) AS o ORDER BY o) AS other_device_ids" in sql
+    assert "GROUP BY device_id, source_record_id" in sql             # one row per device and report
+
+
+def test_a_possible_match_already_confident_on_that_device_is_left_out():
+    # e.g. a report with two device rows: one has the device's UDI, the other is a possible match
+    sql, _ = S.select_sql("entity_possible_reports", P, DS, model_links=True)
+    confident = sql[sql.index("confident AS ("):sql.index("pairs AS (")]
+    assert "JOIN udi_device AS d ON d.udi = r.udi_di" in confident
+    assert "FROM model_left WHERE ARRAY_LENGTH(devices) = 1" in confident
+    assert ("LEFT JOIN confident AS c ON c.device_id = p.device_id AND c.source_record_id = p.source_record_id\n"
+            "WHERE c.device_id IS NULL") in sql
+
+
+def test_without_model_links_the_possible_table_is_empty_with_the_same_columns():
+    sql, _ = S.select_sql("entity_possible_reports", P, DS)
+    assert "FROM UNNEST(CAST([] AS ARRAY<INT64>))" in sql and "link_maude_gudid_model" not in sql
+    for col, _ in schemas.SUMMARY_TABLES["entity_possible_reports"]:
+        if col != "bucket":
+            assert f"AS {col}" in sql, col
+
+
+def test_counts_keep_possible_matches_out_of_the_headline():
+    sql, _ = S.select_sql("entity_counts", P, DS)
+    assert f"FROM `{P}.{DS}.entity_possible_reports`" in sql
+    assert "COUNTIF(NOT possible) AS reports" in sql and "COUNTIF(possible) AS possible_reports" in sql
+    # catalog totals (search index, rankings) come from reports, so they stay confident-only
+    catalog, _ = S.select_sql("entity_catalog", P, DS)
+    assert "SUM(reports) AS reports" in catalog and "possible" not in catalog
 
 
 def test_without_a_model_link_table_there_is_no_model_part():
@@ -138,6 +181,14 @@ def test_device_recalls_need_a_shared_product_code_and_the_name_in_the_text():
     assert {"'product_code'", "'manufacturer'", "'device_name'"} <= set(re.findall(r"'[a-z_]+'", sql))
 
 
+def test_reports_and_recalls_carry_when_they_first_reached_prod():
+    # The weekly digest selects rows first loaded in the last 7 days.
+    reports, _ = S.select_sql("entity_reports", P, DS)
+    assert "MIN(first_loaded_at) AS first_loaded_at" in reports and "r.first_loaded_at" in reports
+    recalls, _ = S.select_sql("entity_recalls", P, DS)
+    assert "r.first_loaded_at" in recalls.split("FROM links", 1)[0]
+
+
 def test_catalog_totals_come_from_entity_counts():
     sql, _ = S.select_sql("entity_catalog", P, DS)
     assert f"FROM `{P}.{DS}.entity_counts`" in sql
@@ -162,7 +213,7 @@ def test_every_source_feeds_some_summary_table():
 
 def test_a_new_load_of_model_links_rebuilds_the_report_tables():
     assert S.tables_to_build({**SOURCES0, schemas.MODEL_LINK_TABLE: LATER}, FRESH) == \
-        ["entity_reports", "entity_counts", "entity_problems", "entity_catalog"]
+        ["entity_reports", "entity_possible_reports", "entity_counts", "entity_problems", "entity_catalog"]
     assert S.tables_to_build({**SOURCES0, schemas.MODEL_LINK_TABLE: None}, FRESH) == []   # no table yet
 
 
@@ -171,7 +222,7 @@ def test_a_new_load_of_model_links_rebuilds_the_report_tables():
     ({"recall": LATER}, ["entity_recalls"]),                         # the usual day
     ({"enforcement": LATER}, ["entity_recalls"]),
     ({"maude_problems": LATER}, ["entity_problems"]),
-    ({"maude": LATER}, ["entity_reports", "entity_counts", "entity_problems", "entity_catalog"]),
+    ({"maude": LATER}, ["entity_reports", "entity_possible_reports", "entity_counts", "entity_problems", "entity_catalog"]),
     ({"gudid": LATER}, S.ORDER),                                     # new GUDID: everything
 ])
 def test_only_tables_whose_inputs_changed_are_rebuilt(changed, expected):
@@ -274,7 +325,7 @@ def test_without_the_flag_a_new_load_of_model_links_rebuilds_nothing(client):
     assert run("--if-changed") == 0 and c.created == []
     c = client(modified=modified)
     assert run("--if-changed", "--model-links") == 0 and \
-        c.created == ["entity_reports", "entity_counts", "entity_problems", "entity_catalog"]
+        c.created == ["entity_reports", "entity_possible_reports", "entity_counts", "entity_problems", "entity_catalog"]
 
 
 def test_print_only_shows_the_model_link_part_only_with_the_flag(capsys):
@@ -287,7 +338,7 @@ def test_build_creates_every_table_in_order(client, capsys):
     c = client(modified={s: T0 for s in schemas.SUMMARY_SOURCES})
     assert run() == 0
     assert c.created == S.ORDER
-    assert "6 summary tables built" in capsys.readouterr().out
+    assert f"{len(schemas.SUMMARY_TABLES)} summary tables built" in capsys.readouterr().out
 
 
 def test_if_changed_skips_when_summaries_are_newer(client, capsys):
@@ -361,7 +412,7 @@ def test_estimate_marks_a_table_whose_input_has_an_old_layout_and_goes_on(client
                bad_dry=lambda sql: "model_reports" in sql)
     assert run("--estimate-only") == 0 and c.created == []
     out = capsys.readouterr().out
-    assert "entity_counts      n/a      (priced after entity_reports is rebuilt" in out
+    assert "entity_counts      n/a      (priced after entity_reports, entity_possible_reports is rebuilt" in out
     assert "entity_catalog" in out and "GB" in out.split("entity_catalog", 1)[1].splitlines()[0]
 
 
@@ -370,7 +421,7 @@ def test_a_dry_run_error_still_stops_a_real_build(client):
     c = client(modified={s: T0 for s in schemas.SUMMARY_SOURCES}, bad_dry=lambda sql: "model_reports" in sql)
     with pytest.raises(BadRequest):
         run()
-    assert c.created == ["device_catalog", "entity_reports"]
+    assert c.created == ["device_catalog", "entity_reports", "entity_possible_reports"]
 
 
 def test_a_dry_run_error_without_an_input_rebuilt_first_still_stops_the_estimate(client):
@@ -384,5 +435,5 @@ def test_print_only_makes_no_gcp_call(monkeypatch, capsys):
     for mod in [m for m in sys.modules if m.startswith("google.cloud")]:
         monkeypatch.delitem(sys.modules, mod)
     assert run("--print-only") == 0
-    assert capsys.readouterr().out.count("CREATE OR REPLACE TABLE") == 6
+    assert capsys.readouterr().out.count("CREATE OR REPLACE TABLE") == len(schemas.SUMMARY_TABLES) == 7
     assert not any(m.startswith("google.cloud") for m in sys.modules)
