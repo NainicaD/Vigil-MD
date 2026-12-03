@@ -3,7 +3,8 @@
 A one-time load test of the Vigil MD website and API with up to 200 simulated visitors. It
 finds how many visitors the Cloud Run settings carry (2 instances × 20 requests, 1 CPU, 2 GiB,
 60 s timeout) and what breaks first. It follows Nainica's plan "Vigil MD: one-time load test
-(200 visitors)", v3 of 29 Nov 2026.
+(200 visitors)", v3 of 29 Nov 2026. It ran on 30 Nov and again on 3 Dec, after the fixes
+(results at the end).
 
 | File | What it is |
 |---|---|
@@ -176,7 +177,7 @@ Measured numbers only; estimates are marked as such.
 | S1, limits lifted | 207 (23 of each of 9 endpoints) | 0 | p95: search 92 ms, recall finder 33 ms, exports 180 ms to 1.1 s, device page 2.2 s, answer 4.7 s |
 | S5, normal limits | 46 | 0 | files: 5 allowed, then 5 × 429 `rate_limited`; device pages: 30 allowed, then 5 × 429 |
 
-### Test day
+### First test day (30 Nov 2026)
 
 30 Nov 2026, from this laptop. Service: `vigil-md-loadtest`, image `app:loadtest-8a11b57`
 (`deployment-pipeline`), router `5d1584bb53b3-4b254b2`, `vigil_md_prod` (index built
@@ -289,9 +290,10 @@ across instances, per minute). Locust gave no high-CPU warning in any run.
 **BigQuery for the day:** 3.16 GB up to the end of run B (limit 20 GB); runs A, C and D read
 none.
 
-## Changes after the test day
+## Changes after the first test day
 
-The results above are from the test day (code of 29 Nov). Changed since (2026-11-30):
+The results above are from the first test day (code of 29 Nov). Changed on 2026-11-30, before
+the second test day below:
 
 1. **Run D's CSV:** `ColdStart` waits 5 s before it stops Locust, so the CSV is written.
 2. **The file check:** a recall Excel file must hold exactly as many recall rows as
@@ -306,4 +308,134 @@ The results above are from the test day (code of 29 Nov). Changed since (2026-11
    (1,200 requests) gave 8 errors and one class III Excel file with about half its rows before,
    none after. A unit test reproduces the bug with 16 threads (`tests/test_export.py`).
 
-Repeat runs on Cloud Run are listed in [`ISSUES.md`](../../ISSUES.md).
+## Second test day (3 Dec 2026, after the fixes)
+
+The same runs on Cloud Run with the code of 2 Dec: the SQLite fix above, router B and the
+changes merged since (#67 to #78). From this laptop, 15:27 to 16:33 UTC. Service:
+`vigil-md-loadtest`, revision `vigil-md-loadtest-00002-px6`, production image `app:14c3acd`,
+router `55c5e4e448f5-14c3acd`, `vigil_md_prod` (index built 2026-12-02 14:54 UTC); the same
+settings as on 30 Nov (0 to 2 instances, 1 CPU, 2 GiB, 20 requests per instance, 60 s timeout,
+all four rate limits lifted, 0.25 GB per question). Raw results in
+`D:\Vigil-MD-load-results\2026-12-03`. Locust gave no high-CPU warning.
+
+**In short:** the SQLite fix holds (no server errors and no wrong files), but the app is
+slower and uses more memory than on 30 Nov. Search and the recall finder carry about 40
+visitors instead of 60, the largest Excel file now times out when several run at once, and
+memory reached 89 % of 2 GiB. The cause is not known yet (see the end of this section).
+
+| Run | UTC start to end | Requests | Errors | Result |
+|---|---|---|---|---|
+| S1 on the service | 15:27:06 to 15:29:08 | 114 | 0 | pass: every endpoint, the new file check included |
+| A | 15:39:31 to 15:54:35 | 12,582 | 0 | about 40 visitors carried; CPU is the limit |
+| B | 15:54:57 to 15:59:58 | 642 | 0 | pass, but answers are slower |
+| C | 16:00:54 to 16:10:56 | 1,993 | 6 (0.3 %): six 504 timeouts | fail: largest Excel files time out |
+| 25 visitors | 16:11:24 to 16:16:25 | 1,783 | 0 | pass |
+| D | 16:31:44 to 16:32:49 | 2 | 0 | 57.4 s, 2.6 s under the timeout |
+
+The first start of run A (15:29:26) was stopped at 15:39:21 and is not counted: the laptop
+went into Modern Standby from 15:31:56 to 15:37:34, Locust froze at 80 visitors, and the 68
+"failures" when it woke were dropped client connections (status 0). A keep-awake helper
+(`SetThreadExecutionState`, no settings changed) ran for every run after that.
+
+The 25-visitor run is the A mix at a fixed count, for the scaling decision:
+
+```powershell
+locust -f locustfile.py VisitorA --headless -u 25 -r 5 -t 5m --host $URL --csv $R\run-25 --html $R\run-25.html
+```
+
+**30 Nov against 3 Dec**
+
+| Measure | Pass limit | 30 Nov (code of 29 Nov) | 3 Dec (code of 2 Dec) |
+|---|---|---|---|
+| Visitors carried (search and recall finder p95) | record | about 60 | **about 40** |
+| p95 search / recall finder at 60 visitors | 1 s | 0.42 s / 0.61 s | 3.1 s / 3.0 s |
+| p95 search / recall finder at 200 visitors | record | 14 s / 14 s | 19 s / 19 s |
+| Requests/s at saturation (2 copies) | record | 15 to 18 | 14 to 18 |
+| Server errors in run A | under 1 % | 30 HTTP 500s (0.22 %) | **0** |
+| Memory under load (run A) | 1.5 GiB (75 %) | 31 to 35 % | 48 % |
+| Run B: answer p95 | 10 s | 1.5 s | 6.6 s |
+| Run B: device page p95 | 5 s | 1.3 s | 2.1 s |
+| Run B: CPU | record | 3 to 5 % | about 20 to 40 % |
+| BigQuery billed, S1 to B | 20 GB | 3.16 GB | 2.61 GB |
+| Largest Excel file, alone | record | 17.8 s | 19.3 s |
+| 3 started together | no timeout | up to 52.5 s | up to 48.8 s |
+| 5 started together | record | up to 52.8 s, no timeout | **3 of 5 timed out (504)** |
+| 3 with 50 visitors | record | up to 18.3 s | **3 of 3 timed out (504)** |
+| Peak memory (run C) | 1.5 GiB (75 %) | 54 % (about 1.1 GiB) | **89 % (about 1.8 GiB)** |
+| Wrong files | none | 1 (6.7 KB, HTTP 200) | 0 (row-count check) |
+| Cold start plus largest file (run D) | 60 s | 43.6 s | **57.4 s** |
+| App warm-up of a new copy | record | 15.3 s | 22.2 s |
+
+Times of the largest Excel file are Cloud Run's (request log). Locust's are up to 18 s longer,
+because they include the 15.9 MB download to this laptop.
+
+**Run A** (median of Locust's 10-s windows at each visitor count; ms):
+
+| Visitors | Requests/s | p95 search | p95 recall finder | p95 small exports | Errors | Instances | CPU | Memory |
+|---|---|---|---|---|---|---|---|---|
+| 20 | 5.0 | 120 | 360 | 120 to 2,700 | 0 | 2 | 22 % | 48 % |
+| 40 | 9.4 | **795** | **910** | 580 to 2,800 | 0 | 2 | 70 % | 48 % |
+| 60 | 12.1 | 3,100 | 3,000 | 1,200 to 4,100 | 0 | 2 | 77 % | 48 % |
+| 80 | 14.9 | 4,350 | 5,400 | 3,100 to 5,500 | 0 | 2 | 83 % | 48 % |
+| 100 | 12.5 | 6,800 | 6,300 | 4,900 to 6,300 | 0 | 2 | 94 % | 48 % |
+| 140 | 17.5 | 7,400 | 6,800 | 4,200 to 8,300 | 0 | 2 | 93 % | 48 % |
+| 200 | 14.2 | 19,000 | 19,000 | 16,000 to 21,000 | 0 | 2 | 93 to 96 % | 48 % |
+
+- **Visitors carried: about 40.** At 40 visitors search and the recall finder were just under
+  1 s (0.8 s and 0.9 s); at 60 both were about 3 s. The 25-visitor run confirms the lower
+  end: 0 errors, p95 search 0.68 s, recall finder 0.88 s, PDF files up to 5.4 s.
+- **CPU is still the limit:** 93 to 96 % on both copies from 100 visitors. The slowest
+  request took 38 s; there were no timeouts.
+- **No server errors** in 12,582 requests (30 on 30 Nov): the per-thread connections fix the
+  SQLite bug under load.
+- Cloud Run's per-minute metrics run about a minute behind Locust; each row uses the minute
+  after the step started.
+
+**Run B** (10 visitors, 5 min, router B):
+
+| Request | Requests | p50 | p95 | Max | Errors |
+|---|---|---|---|---|---|
+| Search | 303 | 73 ms | 590 ms | 7.0 s | 0 |
+| Device page | 227 | 100 ms | 2.1 s | 8.5 s | 0 |
+| Answer | 112 | 400 ms | 6.6 s | 15.8 s | 0 |
+
+- Every p95 is within its limit, but answers are four times slower than on 30 Nov (1.5 s),
+  and the slowest took 15.8 s. CPU ran at about 20 to 40 % instead of 3 to 5 %. [`ISSUES.md`](../../ISSUES.md)
+  already lists slow two-device answers (8 to 21 s on 2 Dec).
+- **BigQuery bytes billed, 15:27 to 16:00:30 UTC (S1 to B): 2.61 GB** in 428 queries, 179 of
+  them from BigQuery's cache, 0.025 GB processed; the largest query billed 10.5 MB. The whole
+  project billed 2.65 GB that day up to then.
+
+**Run C** (largest Excel file: all 59,705 PROD recalls, 15.9 MB; Cloud Run's times):
+
+| Started together | Finished | Times | Timeouts (504) | Peak memory |
+|---|---|---|---|---|
+| 1 | 1 | 19.3 s | 0 | 53 % |
+| 3 | 3 | 18.0 s, 46.3 s, 48.8 s | 0 | 60 % |
+| 5 | 2 | 43.1 s, 44.9 s | 3 | 74 to 87 % |
+| 3, with 50 visitors | 0 | | 3 | 89 % (about 1.8 GiB) |
+
+- **H1 (exports pile up on one CPU) holds, and now goes over 60 s.** Of the 5 files, the 2 on
+  one copy finished and the 3 on the other all timed out. The last 3 all went to one copy
+  that was also serving the 50 visitors, and all timed out.
+- **H2 (an export slows the other pages) holds.** The 50 visitors' p95 was 3.0 s for search
+  and 3.5 s for the recall finder.
+- **H3 (memory) fails: 89 % of 2 GiB, over the 1.5 GiB limit.** A 504 ends the request but
+  most likely not the work: the app keeps building a timed-out file, so the 5-file burst was
+  probably still using memory when the last 3 started. Not checked in the app's logs.
+- No wrong files: every finished file held all 59,705 recall rows.
+
+**Run D** (no requests from 16:16:25 to 16:31:44 UTC, then 1 largest Excel file):
+
+- **57.4 s in Locust and 55.1 s in Cloud Run's log**: HTTP 200, 15.9 MB, 2.6 s under the 60 s
+  timeout from this laptop (16 s on 30 Nov).
+- Cloud Run started a new copy at 16:31:45.9, the server process at 16:31:53.3 and the app
+  was ready at 16:32:15.5: a warm-up of 22.2 s (15.3 s on 30 Nov). The file itself took
+  about 25 s after that.
+- **H4 (cold start plus a heavy request near 60 s) holds, but only just.** A slightly slower
+  start or a busier copy would pass 60 s. Run D's CSV is written now (the 5 s wait works).
+
+**Cause: open.** Between the two days the per-thread connections (#69), router B and the other
+merges (#77 model links on PROD, #78 assistant v2) all changed. These runs cannot tell them
+apart. A local run of `8a11b57` and `14c3acd` on the same index with the same visitors would;
+it is listed in [`ISSUES.md`](../../ISSUES.md), for after the demo days.
