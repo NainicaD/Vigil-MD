@@ -108,6 +108,7 @@ def test_report_only_never_fails_and_missing_input_is_exit_2(tmp_path, champion)
 
 
 def test_committed_champion_matches_the_released_model():
+    # only the fallback now: CI gates against the newest published version's champion_metrics.json
     champ = json.loads((ROOT / "ci/champion_metrics.json").read_text())
     m = champ["metrics"]
     assert champ["ie_gate"] is True and champ["model_name"] == "xgb_no_match_kind"
@@ -136,6 +137,8 @@ class FakeRun:
         self.calls.append(cmd)
         if "describe" in cmd:
             return subprocess.CompletedProcess(cmd, 0 if self.exists else 1, "", "")
+        if "files" in cmd:                              # files list: what the newest version holds
+            return subprocess.CompletedProcess(cmd, 0, "\n".join(f"p/files/{n}" for n in self.published), "")
         if "list" in cmd and self.list_error:
             return subprocess.CompletedProcess(cmd, 1, "", self.list_error)
         if "download" in cmd:
@@ -264,3 +267,39 @@ def test_unknown_cells_and_missing_columns_get_weight_one():
     w = ipw.row_weights(pd.DataFrame({"meta_mfr_tier": ["nowhere", "nowhere"], "meta_year": [1990, 1991]}))
     assert list(w) == [1.0, 1.0]
     assert list(ipw.row_weights(pd.DataFrame({"x": [1, 2, 3]}))) == [1.0, 1.0, 1.0]
+
+
+# ---------------------------------------------------------------------------- champion from the registry
+
+def test_fetch_champion_takes_the_newest_versions_file(tmp_path):
+    run = FakeRun(versions=LATEST.replace("v1.1.0", "v1.1.4") + "\n" + LATEST,
+                  published={"champion_metrics.json": {"source": "v1.1.4"}})
+    dest = tmp_path / "c.json"
+    assert pub.fetch_champion("matching-same-device", dest, run=run) == "v1.1.4"
+    assert json.loads(dest.read_text()) == {"source": "v1.1.4"}
+    assert any("v1.1.4" in c for c in run.calls if "download" in c)
+
+
+@pytest.mark.parametrize("versions, published", [(LATEST, {"manifest.json": {}}), ("", {})])
+def test_fetch_champion_is_none_for_an_old_version_or_an_empty_registry(tmp_path, versions, published):
+    dest = tmp_path / "c.json"
+    assert pub.fetch_champion("m", dest, run=FakeRun(versions=versions, published=published)) is None
+    assert not dest.exists()
+
+
+def test_gate_uses_the_registry_champion_and_falls_back_to_the_committed_one(tmp_path, champion, monkeypatch):
+    worse = json.loads(champion.read_text())
+    worse["metrics"]["all_precision"] = 0.5                  # a published champion the candidate easily beats
+    worse["source"] = "matching-same-device v1.1.4"
+
+    def fetched(package, dest, run=None):
+        dest.write_text(json.dumps(worse))
+        return "v1.1.4"
+    monkeypatch.setattr(pub, "fetch_champion", fetched)
+    d = _scores_dir(tmp_path, precision=0.9)                  # worse than the committed fixture (1.0 - 0.04)
+    args = ["--scores-dir", str(d), "--champion", str(champion), "--champion-from-registry", "matching-same-device"]
+    assert gate.main(args) == 0
+    assert json.loads((d / "gate.json").read_text())["champion"] == "matching-same-device v1.1.4"
+
+    monkeypatch.setattr(pub, "fetch_champion", lambda package, dest, run=None: None)
+    assert gate.main(args) == 1                               # fell back to the committed fixture

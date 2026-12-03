@@ -24,8 +24,6 @@ Last reviewed: 2026-12-02.
 
 | Issue | Effect | Fix idea |
 |---|---|---|
-| `ci/champion_metrics.json` is not updated after a publish (T2) | v1.1.3 was gated against v1.1.0's numbers (same model files, so no harm this time) | Keep the champion's metrics inside the published bundle |
-| Drift baseline is still v1.1.0's | `check_drift` skips until it is rebuilt | Rebuild the baseline for v1.1.3 |
 | The weekly UDI check (s14) measures model groups | Precision per site device, after the possible-match split, is not measured yet | Score s14 per site device |
 | Gate rules C1 and M1 were written from the errors they fix, and there is one hand-labelled sheet | The hand-sheet precision (1.000) and the UDI-check 0.992 are optimistic | A second, independent hand-labelled sheet |
 | The retraining loop has not run end to end live | Training, the gate, publishing and `sync_bundle`'s switch to v1.1.3 ran live; the Airflow trigger, the shared 7-day cooldown, the drift trigger and its e-mail are covered by tests only | One live loop on `vigil_md_dev` (T7) |
@@ -66,7 +64,7 @@ Last reviewed: 2026-12-02.
 - [ ] Cloud Scheduler: create the Monday 08:00 (New York) job for `vigil-md-digest`, then run the job once by hand.
 - [ ] Airflow: unpause `vigil_md_matching` (a run from the 2 Dec load is queued), then `vigil_md_acquisition`.
 - [ ] Set the BigQuery daily quota back to 52,429 MiB by 2026-12-04 (raised to 0.1 TiB for the 2 Dec rollout).
-- [ ] Rebuild the matching drift baseline for v1.1.3; run the weekly matching check and regenerate `MODEL_METRICS.md`.
+- [ ] Run the weekly matching check and regenerate `MODEL_METRICS.md`.
 - [ ] Disable version 1 of the secret `vigil-smtp-password`.
 - [ ] A teammate on another network signs up and logs in on the live site.
 - [ ] Check one router event in Logs Explorer (trace field format).

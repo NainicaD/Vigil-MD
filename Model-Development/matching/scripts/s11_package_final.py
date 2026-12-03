@@ -22,6 +22,7 @@ Usage (from anywhere, after s06, s08 and ci/gate.py with VIGIL_EXP=final_v1; cod
     python scripts/s11_package_final.py --exp final_v1 --semver 1.0.0 [--print-only]
 """
 import argparse
+import datetime
 import hashlib
 import json
 import re
@@ -37,6 +38,7 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from ci.gate import candidate_metrics  # noqa: E402
 from ci.publish import next_patch, publish  # noqa: E402
 from vigil_model import predict  # noqa: E402
 from vigil_model.same_device_features import IE_GATE_VERSION  # noqa: E402
@@ -187,8 +189,13 @@ else:
 client.set_registered_model_alias(args.package, args.alias, release.version)
 print(f"MLflow {args.package} version {release.version} @{args.alias} (from {source} v{found[0].version})")
 
+# the next CI run gates against this (ci/gate.py --champion-from-registry), same shape as --write-champion
+champion = candidate_metrics(scores_dir, args.model)
+champion.update({"source": f"{args.package} {version}", "written": datetime.date.today().isoformat()})
+(bundle_dir / "champion_metrics.json").write_text(json.dumps(champion, indent=2) + "\n")
+
 # same layout as the chatbot-query-router versions in Artifact Registry (vigil-md-models)
-files = ["model.json", "tfidf.pkl", "meta.json", "README.txt"]
+files = ["model.json", "tfidf.pkl", "meta.json", "README.txt", "champion_metrics.json"]
 manifest = {
     "package": args.package, "version": version, "semver": semver,
     "tags": [f"mlflow-v{release.version}", f"git-{sha[:7]}"],

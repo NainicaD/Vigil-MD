@@ -6,6 +6,8 @@ Changes to the data pipeline, newest first. Issue numbers (#) refer to [`docs/is
 
 - **A retraining started by the matching DAGs rebuilds the features from current PROD** (`refresh_data=true` in `dispatch_body`); before, it reused the cached features and ended as "no change". The labels stay `label_set_v2`.
 - **The data-drift trigger** (`matching-monitoring.yml`) **now respects the same 7-day cooldown** as the DAGs and e-mails the team the drift and the decision (`ci/drift_email.py`).
+- **The model gate compares with the newest published model** (T2): `s11` puts `champion_metrics.json` in every bundle and CI gates against the newest version's file (`ci/gate.py --champion-from-registry`); before, the committed v1.1.0 numbers were never updated. **`sync_bundle` downloads every file `manifest.json` lists** (`bundle_files`), so a bundle with the new file is not rejected as damaged.
+- **Score-drift baseline for v1.1.3** (`reports/score_baseline.json`, from the 2026-12-01 full prod run). Since the switch to v1.1.3, `check_drift` had skipped `score_psi` (baseline from v1.1.0); the score histogram is identical, because v1.1.3 has v1.1.0's model files.
 
 ## 2026-12-02 — Matching-model links on PROD, with possible matches
 

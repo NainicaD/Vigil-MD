@@ -362,7 +362,7 @@ def sync_bundle(package: str = BUNDLE_PACKAGE, session=None, root: Path = REPO) 
     root: the Data-Pipeline folder (tests pass a temporary one)."""
     import shutil  # pylint: disable=import-outside-toplevel
     import tempfile  # pylint: disable=import-outside-toplevel
-    from vigil_checks import BUNDLE_FILES, MATCHING_DIR, bundle_problems, bundle_to_use  # pylint: disable=import-outside-toplevel
+    from vigil_checks import MATCHING_DIR, bundle_files, bundle_problems, bundle_to_use  # pylint: disable=import-outside-toplevel
 
     models_rel = f"{MATCHING_DIR}/models"           # relative to Data-Pipeline/, as the bundle param
     models = root / models_rel
@@ -405,7 +405,11 @@ def sync_bundle(package: str = BUNDLE_PACKAGE, session=None, root: Path = REPO) 
     partial.chmod(0o755)                              # mkdtemp makes it readable by its owner only
     try:
         download_bundle_file(package, version, "manifest.json", partial / "manifest.json", session)
-        for file_name in BUNDLE_FILES:
+        try:
+            listed = _read_manifest(partial)
+        except ValueError:            # not JSON: step 4 rejects the bundle, as before
+            listed = {}
+        for file_name in bundle_files(listed):   # the four files and any other file the manifest lists
             download_bundle_file(package, version, file_name, partial / file_name, session)
     except Exception as e:  # pylint: disable=broad-except
         shutil.rmtree(partial, ignore_errors=True)
