@@ -6,7 +6,7 @@ READMEs describe what is built and how it works; anything still open is listed h
 - Data pipeline issue history (numbered, with fixes): [`Data-Pipeline/docs/issue.md`](Data-Pipeline/docs/issue.md)
 - Data pipeline changes: [`Data-Pipeline/CHANGELOG.md`](Data-Pipeline/CHANGELOG.md)
 
-Last reviewed: 2026-12-02.
+Last reviewed: 2026-12-03.
 
 ---
 
@@ -55,7 +55,7 @@ Last reviewed: 2026-12-02.
 | No cleanup rule for the `vigil-md` image repository | Images accumulate | A rule that keeps the images of rollback revisions |
 | Phone-width layout works but is not designed in detail; `src/mocks/` holds made-up example responses | Cosmetic | Design pass; real example responses |
 | The deployment has not been replicated on a fresh machine | Replication steps in [`Deployment/README.md`](Deployment/README.md) are untested end to end | Run them on a clean machine |
-| Load test not repeated on Cloud Run after the fixes | Results are from the code of 29 Nov | Repeat runs B and D on router B, and A or C after the search-index connection fix |
+| The app is slower and uses more memory than on 30 Nov (load test of 3 Dec, [`Deployment/Load-Testing/README.md`](Deployment/Load-Testing/README.md)) | Search and the recall finder carry about 40 visitors in run A instead of 60; the largest Excel file (all recalls) timed out (504) with 5 at once and with 3 during 50 visitors; memory peaked at 89 % of 2 GiB; a cold start plus that file took 57.4 s of the 60 s. The SQLite fix holds: no server errors, no wrong files | Find the cause: #69 (per-thread connections), router B or #77/#78. A local run of `8a11b57` and `14c3acd` with the same visitors, after the demo days (8 Dec) |
 
 ---
 
@@ -72,7 +72,7 @@ Last reviewed: 2026-12-02.
 - [ ] Check one router event in Logs Explorer (trace field format).
 - [ ] Renew `VIGIL_GITHUB_TOKEN` before it expires (30 to 60 days from 2026-11-24).
 - [ ] `npm audit` fixes for dev-only packages after 2026-12-11 (two-week rule for new versions).
-- [ ] Remove the load-test service `vigil-md-loadtest`, its image and the local worktree when no longer needed.
+- [x] Remove the load-test service `vigil-md-loadtest`, its image and the local worktree when no longer needed.
 - [ ] Delete the branch `matching-backfill-ready` after Hitika confirms nothing is left on her copy.
 
 ### Demo days (7 and 8 December)
@@ -80,6 +80,7 @@ Last reviewed: 2026-12-02.
 - [ ] Cloud Run min instances 1 on recording and demo days, back to 0 after.
 - [ ] Raise the `VIGIL_AUTH_*` sign-up and login limits (venue Wi-Fi shares one address); set them back after.
 - [ ] No full loads or re-scores on those days.
+- [ ] Demo with filtered recall lists (a class, a year range or a company), not the full recall Excel file: all 59,705 recalls take about 20 s alone and timed out (504) with several at once in the load test of 3 Dec.
 
 ### Team (owners as assigned on 2026-11-27)
 
