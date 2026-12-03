@@ -161,6 +161,7 @@ def test_a_reason_starts_the_workflow_mails_and_records(fakes):
     (repo, wf, body), = fakes["started"]
     assert (repo, wf) == ("NainicaD/Vigil-MD", "model-training.yml")
     assert body == {"ref": "main", "inputs": {"reason": "UDI precision 0.884 < 0.90", "publish": "true",
+                                              "refresh_data": "true",
                                               "package": "matching-same-device", "semver": "auto"}}
     (msg, fields), = fakes["elk"]
     assert msg == "matching_retrain_triggered" and fields["outcome"] == "started"

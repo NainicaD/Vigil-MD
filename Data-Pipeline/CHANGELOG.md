@@ -2,6 +2,11 @@
 
 Changes to the data pipeline, newest first. Issue numbers (#) refer to [`docs/issue.md`](docs/issue.md). Open issues and pending work for the whole project are in [`../ISSUES.md`](../ISSUES.md).
 
+## 2026-12-03 — Retraining triggers: fresh features, one shared cooldown
+
+- **A retraining started by the matching DAGs rebuilds the features from current PROD** (`refresh_data=true` in `dispatch_body`); before, it reused the cached features and ended as "no change". The labels stay `label_set_v2`.
+- **The data-drift trigger** (`matching-monitoring.yml`) **now respects the same 7-day cooldown** as the DAGs and e-mails the team the drift and the decision (`ci/drift_email.py`).
+
 ## 2026-12-02 — Matching-model links on PROD, with possible matches
 
 - **One model link per reported device and site device** (`load_model_links.py`): a reported device whose matches fall under two or more site devices is a *possible match* on each of them and is counted apart, never in a device's totals (PR #77).

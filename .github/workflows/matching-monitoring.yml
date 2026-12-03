@@ -110,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          since=$(date -u -d '7 days ago' +%Y-%m-%d)
+          since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)     # exact 7 days, as in Airflow
           recent=$(gh run list --workflow model-training.yml --event workflow_dispatch \
                      --created ">=$since" --json databaseId --jq length)
           if [ "$recent" -gt 0 ]; then
@@ -126,10 +126,11 @@ jobs:
           fi
           echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
 
-      # Guidelines 5.5: one e-mail to the team address. Without the secrets it is skipped; an e-mail
-      # problem never fails the run.
+      # Guidelines 5.5: one e-mail to the team address, also when starting the retraining failed
+      # (always(); the subject then says the step did not run). Without the secrets it is skipped;
+      # an e-mail problem never fails the run.
       - name: E-mail the drift and the retraining decision
-        if: steps.drift.outputs.code == '3'
+        if: always() && steps.drift.outputs.code == '3'
         continue-on-error: true
         env:
           SMTP_USER: ${{ secrets.SMTP_USER }}

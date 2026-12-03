@@ -359,12 +359,14 @@ run names the bundle in use.
 
 | Model | Threshold | What happens |
 |---|---|---|
-| Matching | precision below 0.90, or score drift (PSI) above 0.2 (Airflow) | the DAG starts `model-training` with `publish=true`; at most one run per 7 days |
+| Matching | precision below 0.90, or score drift (PSI) above 0.2 (Airflow) | the DAG starts `model-training` with fresh features and `publish=true` |
 | Matching | data drift (`matching-monitoring.yml`) | starts `model-training` with fresh features and `publish=true` |
 | Router | drift (`router-monitoring.yml`) | the run fails and opens one issue "Router drift detected" with the report and a retraining checklist |
 
-A started matching run pulls the current data, retrains, validates on the hand labels and the
-gate, and publishes only a model that passes; otherwise the champion stays. Airflow then takes a
+Both matching triggers share one cooldown: at most one retraining run per 7 days (they count the
+same manual runs of `model-training`). A started matching run pulls the current data, retrains,
+validates on the hand labels and the gate, and publishes only a model that passes; otherwise the
+champion stays. Airflow then takes a
 published model into use. The router is retrained by a person on purpose: its training data are
 generated questions and its test set is hand-written, so new traffic needs review before it
 becomes training data.
@@ -375,6 +377,7 @@ becomes training data.
 |---|---|
 | Matching retraining started | e-mail from Airflow (`VIGIL_ALERT_EMAIL_TO`); a run skipped by the cooldown is logged to ELK only |
 | Matching training result (published, champion kept, no change, failed) | e-mail from `model-training` (`ci/notify.py`) |
+| Matching data drift (started, cooldown or simulated) | e-mail from `matching-monitoring.yml` (`ci/drift_email.py`) and the failed-run e-mail |
 | A new matching model taken into use, or the registry unreachable (the bundle in use is kept) | e-mail from `sync_bundle` |
 | Router drift | GitHub issue and the failed-run e-mail |
 | A failed task or workflow run | Airflow failure e-mail; GitHub e-mails the person who pushed |

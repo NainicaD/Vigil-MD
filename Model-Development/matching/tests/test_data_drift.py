@@ -147,12 +147,14 @@ def test_drift_retraining_shares_the_seven_day_cooldown():
     assert " ".join(run.split()).index(check) < run.index("gh workflow run")
     assert trigger["id"] == "retrain" and 'outcome=$outcome" >> "$GITHUB_OUTPUT"' in run
     assert "exit 1" not in run                                 # failing moved to the last step
+    assert "date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ" in run  # exact 7 days, as the Airflow trigger
 
 
 def test_drift_email_step_is_skippable_and_keeps_secrets_in_env():
     steps = _monitor_steps()
     mail = next(s for s in steps if s.get("name", "").startswith("E-mail the drift"))
-    assert mail["if"] == "steps.drift.outputs.code == '3'" and mail["continue-on-error"] is True
+    # always(): the team hears about a drift also when starting the retraining failed
+    assert mail["if"] == "always() && steps.drift.outputs.code == '3'" and mail["continue-on-error"] is True
     for secret in ("SMTP_USER", "SMTP_PASSWORD", "ALERT_EMAIL_TO"):
         assert mail["env"][secret] == f"${{{{ secrets.{secret} }}}}"
         assert "secrets." not in mail["run"]
