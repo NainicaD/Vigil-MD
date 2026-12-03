@@ -1,11 +1,14 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useMaybeAuth } from "../auth/authStore";
 import { SearchResults } from "../components/SearchResults";
 import { SourceSummary } from "../components/SourceSummary";
 import { RECORDS_PER_RESULT } from "../api/export";
 import { DownloadButtons } from "../components/export/DownloadButtons";
+import { Icon, type IconName } from "../components/icons";
+import { useChat } from "../chat/chatStore";
+import { paths } from "../routes";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useRecentSearches } from "../hooks/useRecentSearches";
 import { MIN_QUERY_LENGTH, useSearch } from "../hooks/useSearch";
@@ -69,9 +72,14 @@ export function SearchPage() {
   const tooShort = text.trim().length > 0 && text.trim().length < MIN_QUERY_LENGTH;
 
   return (
-    <div className="page">
-      <h1>Search FDA device reports and recalls</h1>
-      <p className="lead">Find a device, a company or a 3-letter FDA product code, then open its page.</p>
+    <div className="page search-page">
+      <section className="hero">
+        <p className="hero-date">
+          <Icon name="calendar" size={14} />
+          {TODAY.format(new Date())}
+        </p>
+        <h1>Search FDA device reports and recalls</h1>
+        <p className="lead">Find a device, a company or a 3-letter FDA product code, then open its page.</p>
 
       <form className="search-form" role="search" onSubmit={(e) => e.preventDefault()}>
         <label htmlFor="search-input" className="label">
@@ -131,6 +139,9 @@ export function SearchPage() {
           </div>
         )}
       </form>
+      </section>
+
+      {text.trim() === "" && <QuickActions loggedIn={!!auth?.user} />}
 
       <div className="search-state" aria-live="polite">
         {tooShort && <p className="hint">Type at least {MIN_QUERY_LENGTH} characters.</p>}
@@ -140,7 +151,7 @@ export function SearchPage() {
       {state.status === "done" && state.hits.length > 0 && state.summary && <SourceSummary summary={state.summary} />}
       {state.status === "done" && <SearchResults hits={state.hits} onOpen={rememberSearch} />}
       {state.status === "done" && state.hits.length > 0 && (
-        <>
+        <section className="card downloads-card" aria-label="Download these results">
           <DownloadButtons target={{ kind: "search", q: query.trim() }} noun="results" title="This list of results" />
           <DownloadButtons
             target={{ kind: "records", q: query.trim() }}
@@ -148,8 +159,50 @@ export function SearchPage() {
             title="All records of these results"
             description={`MAUDE reports, recalls and enforcement records, by source: the newest ${RECORDS_PER_RESULT} of each for the ${state.hits.length} results shown (MAUDE reports for devices only).`}
           />
-        </>
+        </section>
       )}
     </div>
+  );
+}
+
+const TODAY = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" });
+
+/** Below an empty search box: where else to start (UI audit §5.3). */
+function QuickActions({ loggedIn }: { loggedIn: boolean }) {
+  const { setOpen } = useChat();
+  return (
+    <section className="quick" aria-labelledby="quick-heading">
+      <h2 id="quick-heading" className="section-title">
+        Other ways to start
+      </h2>
+      <div className="quick-grid">
+        <QuickLink to={paths.recalls()} icon="recall" tone="t1" title="Browse recalls" text="Every FDA device recall, with filters and downloads." />
+        <button type="button" className="quick-card" onClick={() => setOpen(true)}>
+          <span className="tile-icon t2">
+            <Icon name="chat" />
+          </span>
+          <span className="quick-title">Ask a question</span>
+          <span className="quick-text">For example: how many reports does a device have?</span>
+        </button>
+        {loggedIn && (
+          <QuickLink to={paths.history()} icon="history" tone="t3" title="Your questions and pages" text="Everything you asked or opened while logged in." />
+        )}
+        {loggedIn && (
+          <QuickLink to={paths.watchlist()} icon="watch" tone="t4" title="Your watched devices" text="E-mails when a watched device gets new reports or recalls." />
+        )}
+      </div>
+    </section>
+  );
+}
+
+function QuickLink({ to, icon, tone, title, text }: { to: string; icon: IconName; tone: string; title: string; text: string }) {
+  return (
+    <Link to={to} className="quick-card">
+      <span className={`tile-icon ${tone}`}>
+        <Icon name={icon} />
+      </span>
+      <span className="quick-title">{title}</span>
+      <span className="quick-text">{text}</span>
+    </Link>
   );
 }

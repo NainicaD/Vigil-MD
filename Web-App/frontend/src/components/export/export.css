@@ -15,7 +15,7 @@
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 12px 14px;
+  padding: 14px 16px;
   margin: 12px 0;
   display: grid;
   gap: 10px;
@@ -59,10 +59,10 @@
 .filter-input,
 .filter-select {
   font: inherit;
-  font-size: 0.92rem;
-  padding: 5px 8px;
+  font-size: 0.9rem;
+  padding: 7px 10px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--surface);
   color: var(--ink);
   min-width: 0;
@@ -111,28 +111,75 @@
   min-height: 1.4em;
 }
 
+/* The recall list card: title and downloads on one row, then the table. */
+.table-card {
+  padding: 0;
+  overflow: hidden;
+}
+.table-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 18px 20px 6px;
+}
+.table-card-head .downloads {
+  margin: 0;
+  justify-items: end;
+}
+.table-card > .notice {
+  margin: 12px 20px 20px;
+}
+.table-card > .pager {
+  margin: 0;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+
 .recall-table-wrap {
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-top: 1px solid var(--line);
   background: var(--surface);
 }
 .recall-table {
   width: 100%;
+  min-width: 960px; /* scroll sideways instead of breaking words (UI audit §5.1) */
   border-collapse: collapse;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
 }
 .recall-table th,
 .recall-table td {
   text-align: left;
   vertical-align: top;
-  padding: 7px 9px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--line);
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+.recall-table tbody tr:hover {
+  background: var(--surface-2);
 }
 .recall-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
   color: var(--muted);
+  font-size: 0.78rem;
   font-weight: 600;
   white-space: nowrap;
+}
+.recall-table td:nth-child(3),
+.recall-table td:nth-child(4) {
+  min-width: 7.5rem;
+}
+.recall-table td:nth-child(5),
+.recall-table td:nth-child(6) {
+  min-width: 10rem;
+}
+.recall-table td:nth-child(7) {
+  min-width: 18rem;
 }
 .recall-table td.nowrap {
   white-space: nowrap;

@@ -47,7 +47,10 @@ export function RecallsPage() {
         Every FDA medical device recall. Narrow the list with the filters, then download exactly what you see.
       </p>
 
-      <FilterBar scope="recalls" />
+      <section className="card filter-card" aria-label="Filter recalls">
+        <h2 className="card-title">Filters</h2>
+        <FilterBar scope="recalls" />
+      </section>
 
       <div className="search-state" aria-live="polite">
         {state.status === "loading" && !data && <p className="hint">Loading…</p>}
@@ -63,9 +66,14 @@ export function RecallsPage() {
       </div>
 
       {data && (
-        <div className={state.status === "loading" ? "updating" : undefined}>
-          <DownloadButtons target={{ kind: "recalls" }} filters={filters} count={data.total} />
-          {data.data_as_of && <p className="muted">Data as of {data.data_as_of}.</p>}
+        <section className={state.status === "loading" ? "card table-card updating" : "card table-card"} aria-label="Recall list">
+          <div className="table-card-head">
+            <div>
+              <h2 className="card-title">Recall list</h2>
+              {data.data_as_of && <p className="muted small">Data as of {data.data_as_of}.</p>}
+            </div>
+            <DownloadButtons target={{ kind: "recalls" }} filters={filters} count={data.total} />
+          </div>
           {data.total === 0 ? (
             <p className="notice">No recalls match these filters.</p>
           ) : (
@@ -89,7 +97,7 @@ export function RecallsPage() {
               </nav>
             </>
           )}
-        </div>
+        </section>
       )}
     </div>
   );

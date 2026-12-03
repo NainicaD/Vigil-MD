@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type CSSProperties } from "react";
 import { formatNumber } from "../../lib/format";
 
 /**
@@ -18,14 +18,15 @@ export function YearChart({ byYear }: { byYear: Record<string, Record<string, nu
   return (
     <section className="card" aria-labelledby="years-heading">
       <h2 id="years-heading">Reports per year</h2>
-      <ul className="bars">
+      <ul className="bars" style={{ "--n": years.length } as CSSProperties}>
         {years.map((year, i) => {
           const total = totals[i] ?? 0;
           return (
             <li key={year} className="bar-row">
               <span className="bar-label">{year}</span>
               <span className="bar-track" aria-hidden="true">
-                <span className="bar-fill" style={{ width: `${(total / max) * 100}%` }} />
+                {/* --v: the bar's share of the largest year; a column on wide screens, a row on phones */}
+                <span className="bar-fill" style={{ "--v": `${(total / max) * 100}%` } as CSSProperties} />
               </span>
               <span className="bar-value">{formatNumber(total)}</span>
             </li>
