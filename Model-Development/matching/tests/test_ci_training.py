@@ -226,13 +226,15 @@ def test_gate_blocks_publishing(wf):
     assert gate < publish, names
     assert "--report-only" not in steps[gate]["run"]        # a worse model fails the job
     assert "if" not in steps[gate]                          # the gate always runs after training
+    # the champion is the newest published version of the package (T2: v1.1.3 was gated against v1.1.0)
+    assert '--champion-from-registry "$PACKAGE"' in steps[gate]["run"]
+    assert any(s.get("uses", "").startswith("google-github-actions/setup-gcloud") and "if" not in s
+               for s in steps[:gate])
     # the real package only from main (deployment-pipeline), a test package from any branch (batch-scorer)
     publish_if = ("success() && ((github.event_name == 'push' && steps.inputs.outputs.changed == 'true') || "
                   "(github.event_name == 'workflow_dispatch' && inputs.publish "
                   "&& (github.ref == 'refs/heads/main' || inputs.package != 'matching-same-device')))")
     assert steps[publish]["if"] == publish_if
-    setup = next(s for s in steps if s.get("uses", "").startswith("google-github-actions/setup-gcloud"))
-    assert setup["if"] == publish_if
     assert "--lineage ci" in steps[publish]["run"] and '--semver "$SEMVER"' in steps[publish]["run"]
     assert '--package "$PACKAGE"' in steps[publish]["run"]
     assert "--print-only" not in steps[publish]["run"]

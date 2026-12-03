@@ -75,6 +75,27 @@ def published_decisions(version: str, package: str, run=subprocess.run) -> tuple
     return decisions(read["manifest.json"], read["meta.json"])
 
 
+def fetch_champion(package: str, dest: Path, run=subprocess.run) -> str | None:
+    """Download champion_metrics.json of the newest published version to dest; its version, or None when
+    the registry is empty or that version has no such file (v1.1.3 and older). gcloud errors raise: a
+    silent fallback to the committed file is what let v1.1.3 be gated against v1.1.0."""
+    top = newest(package, run)
+    if top is None:
+        return None
+    version = "v{}.{}.{}".format(*top)
+    files = run(["gcloud", "artifacts", "files", "list", "--project", PROJECT, "--location", LOCATION,
+                 "--repository", REPOSITORY, "--package", package, "--version", version, "--format=value(name)"],
+                capture_output=True, text=True, check=True).stdout
+    if not re.search(r"(^|[:/])champion_metrics\.json\s*$", files, re.M):
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        run(["gcloud", "artifacts", "generic", "download", *ar_args(package), "--version", version,
+             "--name", "champion_metrics.json", "--destination", tmp], capture_output=True, text=True, check=True)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(next(Path(tmp).rglob("champion_metrics.json")).read_text())
+    return version
+
+
 def publish(bundle_dir: Path, version: str, package: str, annotations: dict, *, gate_json: Path, root: Path,
             print_only: bool, run=subprocess.run) -> int:
     upload = ["gcloud", "artifacts", "generic", "upload", *ar_args(package), "--version", version,

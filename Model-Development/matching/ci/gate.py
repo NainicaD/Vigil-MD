@@ -3,7 +3,9 @@
 Reads, from one scores dir (data/scores in CI, data/runs/<exp>/scores locally):
   <model>_hand.json     eval/s08_evaluate_hand.py --out-json (hand-sheet metrics and slices)
   train_metrics.json    scripts/s06_train_models.py (test-split metrics per model)
-and compares them with ci/champion_metrics.json (committed) under the rules in ci/gate.json:
+and compares them with the champion (--champion-from-registry: the newest published version's
+champion_metrics.json, which s11 puts in every bundle; else ci/champion_metrics.json, committed) under the
+rules in ci/gate.json:
   floors     always fail when broken
   ceilings   fail when broken; only warn if the champion already broke it and the candidate is no worse
   tolerance  not worse than the champion by more than this
@@ -139,6 +141,8 @@ def main(argv=None) -> int:
     p.add_argument("--scores-dir", type=Path, default=ROOT / "data/scores")
     p.add_argument("--candidate", default="xgb_no_match_kind", help="model name (the released recipe)")
     p.add_argument("--champion", type=Path, default=ROOT / "ci/champion_metrics.json")
+    p.add_argument("--champion-from-registry", metavar="PACKAGE",
+                   help="use the newest published version's champion_metrics.json; --champion if it has none")
     p.add_argument("--rules", type=Path, default=ROOT / "ci/gate.json")
     p.add_argument("--out-dir", type=Path, help="default: --scores-dir")
     p.add_argument("--summary", type=Path, help="append the checks as Markdown (GITHUB_STEP_SUMMARY)")
@@ -147,6 +151,17 @@ def main(argv=None) -> int:
     p.add_argument("--source", default="", help="with --write-champion: where the numbers come from")
     a = p.parse_args(argv)
     out_dir = a.out_dir or a.scores_dir
+
+    if a.champion_from_registry and not a.write_champion:
+        sys.path.insert(0, str(ROOT))
+        from ci import publish  # imported only here: gcloud is needed only with this flag
+        fetched = out_dir / "champion_metrics.json"
+        version = publish.fetch_champion(a.champion_from_registry, fetched)
+        if version:
+            a.champion = fetched
+            print(f"champion: {a.champion_from_registry} {version} (from the registry)")
+        else:
+            print(f"champion: {a.champion} (newest published version has no champion_metrics.json)")
 
     try:
         cand = candidate_metrics(a.scores_dir, a.candidate)

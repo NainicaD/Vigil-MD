@@ -193,7 +193,7 @@ How a release is built:
 2. Commit everything. `s11` refuses to publish from a tree with uncommitted files, so that the `git-<sha7>` annotation names the code that built the bundle.
 3. With the MLflow server running, set `MLFLOW_TRACKING_URI=http://localhost:5000`, so that only the server writes `mlflow.db`.
 4. Run `python scripts/s11_package_final.py --exp <exp> --semver <x.y.z>`. It checks that the bundle reproduces s06's hand-sheet scores, and registers the MLflow version with its alias and tags. Then it uploads the bundle and writes the annotations. It refuses when the gate did not pass (pass `--gate` for another `gate.json`), and it skips an existing version or a model identical to the newest version. `--print-only` prints the `gcloud` commands and uploads nothing.
-5. When the release must become the gate's reference: `python ci/gate.py --scores-dir <its scores> --write-champion --source "<release>"`, then commit `ci/champion_metrics.json`.
+5. Publishing makes the release the gate's reference: the bundle carries `champion_metrics.json`, and CI gates against the newest published version (`ci/gate.py --champion-from-registry`). `ci/champion_metrics.json` is only the fallback for versions without that file (v1.1.3 and older).
 
 Teammates need `roles/artifactregistry.reader` on the repository. The bundle's `README.txt` lists the limits: this is a test model, not a validated one.
 

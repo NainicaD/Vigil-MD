@@ -40,8 +40,11 @@ code runs, and (on main) retrains the models on the real BigQuery data.
 - The job **fails** (exit 3) if training leaves incomplete or broken outputs: no `cutoffs.json`, a model
   without scores, scores that do not match the hand sheet, a score outside [0, 1], or a model with no
   MLflow run. That check does not look at metric values.
-- **Model gate** (`ci/gate.py`, rules in `ci/gate.json`, reference numbers in `ci/champion_metrics.json`
-  = release v1.1.0, IE gate `e6_e3b_c1`): `xgb_no_match_kind` must meet the floors (hand recall ≥ 0.99, strict hand precision
+- **Model gate** (`ci/gate.py --champion-from-registry matching-same-device`, rules in `ci/gate.json`).
+  The champion is the `champion_metrics.json` in the newest published version: `s11` writes it into every
+  bundle, so a publish moves the champion. If that version has no such file (v1.1.3 and older), the gate
+  uses the committed `ci/champion_metrics.json` (release v1.1.0, IE gate `e6_e3b_c1`). The log and
+  `gate.json` name the champion that was used: `xgb_no_match_kind` must meet the floors (hand recall ≥ 0.99, strict hand precision
   ≥ 0.90, test precision ≥ 0.98), stay under the ceilings (IE and NON_MATCH accept rates, and the widest
   precision / recall gap between the `strat_model_usable` and `strat_mfr_size` slices), and be no worse
   than the champion by more than the tolerances. A ceiling the champion already breaks only warns if the
@@ -177,4 +180,5 @@ The real chain is in the Model-Development README ("The training chain"). To gat
   the order of the stages, the cost guards, the cache key, the uploaded files, and that publishing
   comes after the gate. `tests/test_gate.py` checks the gate, publishing and the IPW weights.
 - The gate rules (`ci/gate.json`): change them only before looking at a new result, and write the date
-  in `_comment`. A new champion: `python ci/gate.py --scores-dir <its scores> --write-champion --source "<release>"`.
+  in `_comment`. A champion is set by publishing. The committed fallback only matters until the newest version has its
+  own file; to change it: `python ci/gate.py --scores-dir <its scores> --write-champion --source "<release>"`.
