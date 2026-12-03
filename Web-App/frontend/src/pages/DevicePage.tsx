@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { filterParams } from "../api/export";
 import { isEntityKind, type EntityKind, type EntityResponse } from "../api/types";
@@ -11,6 +11,7 @@ import { RecallsList } from "../components/device/RecallsList";
 import { ReportCounts } from "../components/device/ReportCounts";
 import { YearChart } from "../components/device/YearChart";
 import { useChat } from "../chat/chatStore";
+import { Icon } from "../components/icons";
 import { useEntity } from "../hooks/useEntity";
 import { KIND_LABEL } from "../lib/format";
 import { paths } from "../routes";
@@ -91,39 +92,49 @@ function EntityContent({
   return (
     <>
       <header className="entity-head">
-        <span className="tag">{kindLabel}</span>
-        <h1>{e.title || entityId}</h1>
-        {e.subtitle && <p className="entity-company">{e.subtitle}</p>}
-        {codes.length > 0 && (
-          <p className="entity-codes">
-            <span className="label-inline">{codes.length === 1 ? "Product code: " : "Product codes: "}</span>
-            {codes.join(", ")}
-          </p>
-        )}
+        <div className="entity-head-text">
+          <span className="tag">{kindLabel}</span>
+          <h1>{e.title || entityId}</h1>
+          {e.subtitle && <p className="entity-company">{e.subtitle}</p>}
+          {codes.length > 0 && (
+            <p className="entity-codes">
+              <span className="label-inline">{codes.length === 1 ? "Product code: " : "Product codes: "}</span>
+              {codes.join(", ")}
+            </p>
+          )}
+        </div>
         <AskButton />
       </header>
 
       {e.found && data.source_summary && <PageSourceSummaryBox summary={data.source_summary} kind={e.type} />}
 
       {e.found && (
-        <section aria-label="Filter and download">
+        <FilterPanel filters={filters}>
           <FilterBar scope="entity" />
           <DownloadButtons
             target={{ kind: "entity", entityKind: e.type, entityId }}
             filters={filters}
             count={data.recalls?.total ?? 0}
           />
-        </section>
+        </FilterPanel>
       )}
 
       {!e.found ? (
         <p className="notice">{NO_DATA_MESSAGE}</p>
       ) : (
-        <div className={updating ? "cards updating" : "cards"}>
-          <ReportCounts counts={data.counts} note={data.counts_note} />
-          <YearChart byYear={data.counts?.by_year ?? {}} />
-          <ProblemsList problems={data.problems ?? { device: [], patient: [], no_harm_reports: null }} />
-          <RecallsList recalls={data.recalls ?? { total: 0, shown: [] }} />
+        <div className={updating ? "cards dash-grid updating" : "cards dash-grid"}>
+          <div className="dash-main">
+            <YearChart byYear={data.counts?.by_year ?? {}} />
+          </div>
+          <div className="dash-side">
+            <ReportCounts counts={data.counts} note={data.counts_note} />
+          </div>
+          <div className="dash-wide">
+            <ProblemsList problems={data.problems ?? { device: [], patient: [], no_harm_reports: null }} />
+          </div>
+          <div className="dash-wide">
+            <RecallsList recalls={data.recalls ?? { total: 0, shown: [] }} />
+          </div>
         </div>
       )}
 
@@ -132,11 +143,41 @@ function EntityContent({
   );
 }
 
+/**
+ * Filters and downloads fold behind one button, so the numbers stay near the top of the page.
+ * Open from the start when the link already has filters, so it is clear what the numbers cover.
+ */
+function FilterPanel({ filters, children }: { filters: URLSearchParams; children: ReactNode }) {
+  const active = [...new Set(filters.keys())].length;
+  const [open, setOpen] = useState(active > 0);
+  return (
+    <div className="filter-panel">
+      <button
+        type="button"
+        className="btn secondary filter-toggle"
+        aria-expanded={open}
+        aria-controls="entity-filters"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="layers" />
+        {open ? "Hide filters and downloads" : "Filters and downloads"}
+        {active > 0 && <span className="filter-count">{active === 1 ? "1 filter on" : `${active} filters on`}</span>}
+      </button>
+      {open && (
+        <section id="entity-filters" className="card filter-card" aria-label="Filter and download">
+          {children}
+        </section>
+      )}
+    </div>
+  );
+}
+
 function AskButton() {
   const { open, setOpen } = useChat();
   if (open) return null;
   return (
-    <button type="button" className="btn secondary ask-btn" onClick={() => setOpen(true)}>
+    <button type="button" className="btn ask-btn" onClick={() => setOpen(true)}>
+      <Icon name="chat" />
       Ask the assistant about this
     </button>
   );

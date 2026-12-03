@@ -56,10 +56,10 @@ export function DownloadButtons({
         </p>
       )}
       <div className="download-buttons">
-        <button type="button" className="btn" disabled={busy !== null || overPdf || empty} onClick={() => get("pdf")}>
+        <button type="button" className="btn secondary" disabled={busy !== null || overPdf || empty} onClick={() => get("pdf")}>
           Download PDF
         </button>
-        <button type="button" className="btn" disabled={busy !== null || overExcel || empty} onClick={() => get("xlsx")}>
+        <button type="button" className="btn secondary" disabled={busy !== null || overExcel || empty} onClick={() => get("xlsx")}>
           Download Excel
         </button>
       </div>

@@ -12,7 +12,12 @@ import legacy from "../mocks/entities/device-acme-legacy.json";
 import { DevicePage, NO_DATA_MESSAGE } from "./DevicePage";
 
 const entity = vi.fn();
-vi.mock("../api/client", () => ({ api: { entity: (...args: unknown[]) => entity(...args) } }));
+vi.mock("../api/client", () => ({
+  api: {
+    entity: (...args: unknown[]) => entity(...args),
+    entityFiltered: (...args: unknown[]) => entity(...args), // a link with filters
+  },
+}));
 
 function renderAt(path: string) {
   return render(
@@ -140,5 +145,27 @@ describe("DevicePage (handover §3, §4)", () => {
     renderAt("/device/gadget/x");
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeInTheDocument();
     expect(entity).not.toHaveBeenCalled();
+  });
+
+  it("folds filters and downloads behind one button, so the numbers come first", async () => {
+    entity.mockResolvedValue(acmeair as EntityResponse);
+    renderAt("/device/device/dev%3A000000acme01");
+    const toggle = await screen.findByRole("button", { name: /filters and downloads/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Filter and download" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Reports" })).toBeInTheDocument();
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Filter and download" })).toBeInTheDocument();
+  });
+
+  it("starts with the filters open when the link already has some", async () => {
+    entity.mockResolvedValue(acmeair as EntityResponse);
+    renderAt("/device/device/dev%3A000000acme01?event=death");
+    const toggle = await screen.findByRole("button", { name: /hide filters and downloads/i });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveTextContent("1 filter on");
+    expect(screen.getByRole("region", { name: "Filter and download" })).toBeInTheDocument();
   });
 });
