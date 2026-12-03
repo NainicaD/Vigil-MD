@@ -7,6 +7,7 @@ import { paths, type ReturnState } from "../routes";
 import { ChatPanel } from "./chat/ChatPanel";
 import { ChatToggle } from "./chat/ChatToggle";
 import { Icon, type IconName } from "./icons";
+import { ThemeToggle } from "./ThemeToggle";
 import "./export/export.css";
 
 /** "Good morning" etc. by the visitor's clock; with their name when logged in. */
@@ -146,6 +147,7 @@ export function Layout({ children }: { children: ReactNode }) {
             </span>
           )}
           <span className="header-spacer" />
+          <ThemeToggle />
           <ChatToggle />
         </header>
         <div className="shell">
