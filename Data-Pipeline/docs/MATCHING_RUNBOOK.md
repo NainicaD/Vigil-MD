@@ -47,7 +47,7 @@ Nothing to download by hand. The first task of both matching DAGs, `sync_bundle`
 - Artifact Registry cannot be used (no network, no login, no permission): it uses the intact bundle already on disk chosen by the same rule, and e-mails "[Vigil-MD] Matching model registry not reachable; vX.Y.Z on disk used" with the error. With none on disk, the task fails.
 - A file whose sha256 differs from `manifest.json`: the task fails. That bundle is never used.
 
-Only bundles that passed the model gate are published, so the newest version is an approved one. The run that downloads a version sends the e-mail "[Vigil-MD] Matching model vX.Y.Z now in use" (`VIGIL_ALERT_EMAIL_TO`). Git ignores the `models/` folder. `tfidf.pkl` is a pickle file: use only bundles from this registry.
+Only bundles that passed the model gate are published, so the newest version is an approved one. The run that downloads a version sends the e-mail "[Vigil-MD] Matching model matching-same-device vX.Y.Z now in use" (with "TEST: " in front for any other package) (`VIGIL_ALERT_EMAIL_TO`). Git ignores the `models/` folder. `tfidf.pkl` is a pickle file: use only bundles from this registry.
 
 The containers reach Artifact Registry with the mounted gcloud login (`gcloud auth application-default login`, step 2). Your account needs Artifact Registry Reader on `vigil-md-models`. The Airflow image has no gcloud CLI; `sync_bundle` calls the REST API.
 
@@ -65,7 +65,7 @@ A new model means:
   The Variable lives in the Airflow database of that machine only.
 - For one run: the DAG param `bundle`, a folder relative to `Data-Pipeline/`. It wins over the Variable. Empty (the default) = the Variable, else the newest published model.
 
-**Test.** The test package `matching-same-device-test` has no version (deleted on 2026-11-27). First publish one with the test of section 8b (`retrain_semver` `0.0.1`). Then trigger a matching DAG on dev with conf `{"dataset": "vigil_md_dev", "bundle_package": "matching-same-device-test"}`: it downloads that version and e-mails "now in use"; a second run finds it on disk. A test never changes the bundle prod uses. Afterwards delete the test version (it writes to the registry, so agree it with the team first):
+**Test.** The test package `matching-same-device-test` holds v0.0.1 from the live retraining test of 2026-12-03 (section 8b); a new test can use it, or publish the next version with `retrain_semver` `auto`. Then trigger a matching DAG on dev with conf `{"dataset": "vigil_md_dev", "bundle_package": "matching-same-device-test"}`: it downloads that version and e-mails "now in use"; a second run finds it on disk. A test never changes the bundle prod uses. Afterwards delete the test version (it writes to the registry, so agree it with the team first):
 ```bash
 gcloud artifacts versions delete v0.0.1 --package matching-same-device-test \
   --repository vigil-md-models --location us-central1 --project vigil-md-1792696816
@@ -188,7 +188,7 @@ At most one retraining is started per 7 days: if a manual (`workflow_dispatch`) 
 
 Setup, once: create a fine-grained GitHub token (GitHub → Settings → Developer settings → Fine-grained tokens) for this repository only, with the permission "Actions: read and write". Put it in `.env` as `VIGIL_GITHUB_TOKEN` and recreate the containers (`docker compose up -d`). Without the token everything runs as before, and a needed retrain fails its task, so the failure e-mail goes out.
 
-Test or demo (on `vigil_md_dev`, without a real drop): trigger `vigil_md_matching_check` with conf `{"dataset": "vigil_md_dev", "retrain_precision": 0.99, "retrain_ref": "<your branch>", "retrain_package": "matching-same-device-test", "retrain_semver": "0.0.1"}`. The test package keeps a test from becoming a real release; `0.0.1` because `auto` needs an existing version (the package is empty since 2026-11-27; while a test version exists, later tests use `auto`). Until the workflow with the `reason` and `publish` inputs is on `main`, GitHub refuses a start on `main` (HTTP 422), so set `retrain_ref` to the branch that has it.
+Test or demo (on `vigil_md_dev`, without a real drop): run `vigil_md_matching_check` once with conf `{"dataset": "vigil_md_dev", "retrain_precision": 1.0, "retrain_ref": "main", "retrain_package": "matching-same-device-test", "retrain_semver": "auto"}`, for example with `airflow dags test` in the worker, which leaves the DAG paused (unpausing it would also start the missed scheduled run on prod). `retrain_precision` 1.0 makes any precision below perfect start a retraining (dev measured 0.992 on 2026-12-03). The test package keeps a test from becoming a real release; `auto` gives the next test version (`0.0.1` only for an empty package). The 7-day cooldown counts this run too. Then `airflow tasks test vigil_md_matching sync_bundle -t '{"bundle_package": "matching-same-device-test"}'` downloads the test bundle without changing the one prod uses. This whole loop ran live on 2026-12-03: retraining started, model-training published `matching-same-device-test` v0.0.1 (byte-identical to v1.1.3), and `sync_bundle` downloaded it.
 
 ## 9. Where to look
 

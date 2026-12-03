@@ -240,6 +240,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         logging.warning("VIGIL_JWT_SECRET is not set: using a random key for this process")
         secret = secrets.token_urlsafe(32)
     history = watchlists = None
+    guard = hist.WriteGuard()     # a late history write never undoes a delete (api/history.py)
     if accounts:
         if online:
             store, history = auth.GcsUserStore(bucket), hist.GcsHistory(bucket)
@@ -250,7 +251,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
             watchlists = watch.SqliteWatchlist(path)
 
         def delete_user_data(uid: str) -> None:     # before the account itself is deleted
-            history.delete_all(uid)
+            guard.delete(uid, lambda: history.delete_all(uid))
             watchlists.delete(uid)
         auth_router, current_user = auth.create_router(store, secret, rounds=auth_rounds,
                                                        limits=auth_limits,
@@ -272,12 +273,16 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         account. An account from before uids existed gets no history."""
         if user is None or not user.uid or history is None:
             return
+        ticket = guard.ticket(user.uid)      # now, while the request runs: before any later delete
+
+        def add():
+            if isinstance(user, auth.Identity) and not auth.account_matches(store, user):
+                return
+            history.add(user.uid, kind, {**record, "created_at": hist.now_iso()})
 
         def write():
             try:
-                if isinstance(user, auth.Identity) and not auth.account_matches(store, user):
-                    return
-                history.add(user.uid, kind, {**record, "created_at": hist.now_iso()})
+                guard.write(user.uid, ticket, add)
             except Exception:  # pylint: disable=broad-except
                 logging.warning("could not save %s history", kind, exc_info=True)
         background.add_task(write)
@@ -431,7 +436,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         """Deletes all of the user's history (questions, device pages, searches)."""
         limited(request)
         try:
-            history.delete_all(user.uid)
+            guard.delete(user.uid, lambda: history.delete_all(user.uid))
         except Exception:  # pylint: disable=broad-except
             logging.exception("history delete failed")
             raise HTTPException(status_code=503, detail={
