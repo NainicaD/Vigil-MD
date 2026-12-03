@@ -233,7 +233,11 @@ python scripts/m01_data_drift.py check --simulate udi_drop                      
   Mondays 08:00 UTC and by hand (with a `simulate` choice for demos). On drift it starts
   `model-training` with `refresh_data=true` (features rebuilt from current PROD, the same
   reviewed label set) and `publish=true`: a model that passes the gate is published, one that
-  fails it is not and the champion stays. The run is marked failed, so GitHub e-mails the alert.
+  fails it is not and the champion stays. Not if a manual (`workflow_dispatch`) run of
+  `model-training` started in the last 7 days: the same cooldown as the Airflow trigger. The team
+  gets an e-mail with the drift and the decision (started, cooldown, simulated, or the step did
+  not run; [`ci/drift_email.py`](ci/drift_email.py)), and the run is marked failed, so GitHub
+  e-mails the alert too.
   It uses the matching CI account (`GCP_SERVICE_ACCOUNT`), which already reads `vigil_md_prod`.
 - **Baseline** ([`monitor/data_baseline.json`](monitor/data_baseline.json), rebuilt 2026-11-22 after
   the UDI-DI restore, 0.31 GB billed): 3,418,835 rows of report months 2025-11 to 2026-10; UDI

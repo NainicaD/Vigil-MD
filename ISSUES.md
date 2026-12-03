@@ -28,8 +28,7 @@ Last reviewed: 2026-12-02.
 | Drift baseline is still v1.1.0's | `check_drift` skips until it is rebuilt | Rebuild the baseline for v1.1.3 |
 | The weekly UDI check (s14) measures model groups | Precision per site device, after the possible-match split, is not measured yet | Score s14 per site device |
 | Gate rules C1 and M1 were written from the errors they fix, and there is one hand-labelled sheet | The hand-sheet precision (1.000) and the UDI-check 0.992 are optimistic | A second, independent hand-labelled sheet |
-| `matching-monitoring.yml` has no 7-day cooldown | Two drift triggers in one week could start two retrainings (the Airflow trigger has a cooldown) | Same cooldown as the Airflow trigger (Nandita, N2) |
-| The retraining loop has not run end to end live | Training, the gate, publishing and `sync_bundle`'s switch to v1.1.3 ran live; the Airflow trigger, its cooldown and e-mails and the drift trigger are covered by tests only | One live loop on `vigil_md_dev` (T7) |
+| The retraining loop has not run end to end live | Training, the gate, publishing and `sync_bundle`'s switch to v1.1.3 ran live; the Airflow trigger, the shared 7-day cooldown, the drift trigger and its e-mail are covered by tests only | One live loop on `vigil_md_dev` (T7) |
 
 ### Assistant (router and answers)
 
@@ -87,4 +86,3 @@ Last reviewed: 2026-12-02.
 - [ ] Hitika: a test that `LINK_KIND_ORDER` is the same in `load_model_links.py` and s12; remaining deployment items (firewalls).
 - [ ] Abhishek: data poisoning; encryption at rest and in transit; key management (Cloud KMS); sensitivity analysis and random attacks.
 - [ ] Satwik: validating retraining; horizontal against vertical scaling (now at most 2 instances, 1 vCPU).
-- [ ] Nandita: N1 (`refresh_data` in the DAG's training request) and N2 (cooldown and e-mail for `matching-monitoring.yml`).

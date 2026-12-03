@@ -56,12 +56,13 @@ def test_dispatch_body_publishes_and_caps_the_reason():
     assert body["ref"] == "main" and body["inputs"]["publish"] == "true"
     assert len(body["inputs"]["reason"]) == 200
     assert body["inputs"]["package"] == "matching-same-device" and body["inputs"]["semver"] == "auto"
+    assert body["inputs"]["refresh_data"] == "true"
 
 
 def test_dispatch_body_for_a_test_package():
     body = C.dispatch_body("monitoring/retrain-trigger", "r", "matching-same-device-test", "0.0.1")
-    assert body["inputs"] == {"reason": "r", "publish": "true", "package": "matching-same-device-test",
-                              "semver": "0.0.1"}
+    assert body["inputs"] == {"reason": "r", "publish": "true", "refresh_data": "true",
+                              "package": "matching-same-device-test", "semver": "0.0.1"}
 
 
 def test_dispatch_inputs_exist_in_the_workflow():
@@ -160,6 +161,7 @@ def test_a_reason_starts_the_workflow_mails_and_records(fakes):
     (repo, wf, body), = fakes["started"]
     assert (repo, wf) == ("NainicaD/Vigil-MD", "model-training.yml")
     assert body == {"ref": "main", "inputs": {"reason": "UDI precision 0.884 < 0.90", "publish": "true",
+                                              "refresh_data": "true",
                                               "package": "matching-same-device", "semver": "auto"}}
     (msg, fields), = fakes["elk"]
     assert msg == "matching_retrain_triggered" and fields["outcome"] == "started"
