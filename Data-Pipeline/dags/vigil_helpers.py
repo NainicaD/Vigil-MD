@@ -116,6 +116,7 @@ def send_email(subject: str, html: str) -> bool:
     when the settings are missing; a send error is logged, not raised. True if sent."""
     import smtplib
     from email.mime.text import MIMEText
+    from email.utils import formataddr
 
     to = os.environ.get("VIGIL_ALERT_EMAIL_TO")
     smtp_user = os.environ.get("AIRFLOW__SMTP__SMTP_USER")
@@ -129,7 +130,7 @@ def send_email(subject: str, html: str) -> bool:
 
     msg = MIMEText(html, "html")
     msg["Subject"] = subject
-    msg["From"] = smtp_user
+    msg["From"] = formataddr(("Vigil MD alerts", smtp_user))   # the sender shows as "Vigil MD alerts <address>", easy to tell apart from the weekly digest ("Vigil MD")
     msg["To"] = to
     try:
         with smtplib.SMTP("smtp.gmail.com", 587) as s:

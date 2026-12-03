@@ -67,6 +67,7 @@ Last reviewed: 2026-12-03.
 - [ ] Set the BigQuery daily quota back to 52,429 MiB by 2026-12-04 (raised to 0.1 TiB for the 2 Dec rollout).
 - [ ] Run the weekly matching check and regenerate `MODEL_METRICS.md`.
 - [ ] Disable version 1 of the secret `vigil-smtp-password`.
+- [ ] Send the alerts from the digest's Gmail account too, with one app password per system: Airflow (`AIRFLOW__SMTP__*` in `.env`, then recreate the containers) and GitHub (repository secrets `SMTP_USER`, `SMTP_PASSWORD`); then delete the old app password.
 - [ ] A teammate on another network signs up and logs in on the live site.
 - [ ] Check one router event in Logs Explorer (trace field format).
 - [ ] Renew `VIGIL_GITHUB_TOKEN` (the fine-grained token `vigil-md-retrain-trigger`) before it expires on 2026-12-24.
