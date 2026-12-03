@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { filterParams } from "../api/export";
 import { isEntityKind, type EntityKind, type EntityResponse } from "../api/types";
@@ -109,15 +109,14 @@ function EntityContent({
       {e.found && data.source_summary && <PageSourceSummaryBox summary={data.source_summary} kind={e.type} />}
 
       {e.found && (
-        <section className="card filter-card" aria-label="Filter and download">
-          <h2 className="card-title">Filter and download</h2>
+        <FilterPanel filters={filters}>
           <FilterBar scope="entity" />
           <DownloadButtons
             target={{ kind: "entity", entityKind: e.type, entityId }}
             filters={filters}
             count={data.recalls?.total ?? 0}
           />
-        </section>
+        </FilterPanel>
       )}
 
       {!e.found ? (
@@ -141,6 +140,35 @@ function EntityContent({
 
       <DataSources sources={data.sources} dataAsOf={data.data_as_of} />
     </>
+  );
+}
+
+/**
+ * Filters and downloads fold behind one button, so the numbers stay near the top of the page.
+ * Open from the start when the link already has filters, so it is clear what the numbers cover.
+ */
+function FilterPanel({ filters, children }: { filters: URLSearchParams; children: ReactNode }) {
+  const active = [...new Set(filters.keys())].length;
+  const [open, setOpen] = useState(active > 0);
+  return (
+    <div className="filter-panel">
+      <button
+        type="button"
+        className="btn secondary filter-toggle"
+        aria-expanded={open}
+        aria-controls="entity-filters"
+        onClick={() => setOpen(!open)}
+      >
+        <Icon name="layers" />
+        {open ? "Hide filters and downloads" : "Filters and downloads"}
+        {active > 0 && <span className="filter-count">{active === 1 ? "1 filter on" : `${active} filters on`}</span>}
+      </button>
+      {open && (
+        <section id="entity-filters" className="card filter-card" aria-label="Filter and download">
+          {children}
+        </section>
+      )}
+    </div>
   );
 }
 
