@@ -10,7 +10,7 @@ import { Icon, type IconName } from "./icons";
 import "./export/export.css";
 
 /** "Good morning" etc. by the visitor's clock; with their name when logged in. */
-export function greeting(name?: string | null, hour = new Date().getHours()): string {
+function greeting(name?: string | null, hour = new Date().getHours()): string {
   const part = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   return name ? `${part}, ${name}` : part;
 }
