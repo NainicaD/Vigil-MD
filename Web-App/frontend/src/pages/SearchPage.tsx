@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useContext, useEffect, useState, type KeyboardEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useMaybeAuth } from "../auth/authStore";
@@ -7,7 +7,7 @@ import { SourceSummary } from "../components/SourceSummary";
 import { RECORDS_PER_RESULT } from "../api/export";
 import { DownloadButtons } from "../components/export/DownloadButtons";
 import { Icon, type IconName } from "../components/icons";
-import { useChat } from "../chat/chatStore";
+import { ChatContext } from "../chat/chatStore";
 import { paths } from "../routes";
 import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { useRecentSearches } from "../hooks/useRecentSearches";
@@ -169,7 +169,8 @@ const TODAY = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long",
 
 /** Below an empty search box: where else to start (UI audit §5.3). */
 function QuickActions({ loggedIn }: { loggedIn: boolean }) {
-  const { setOpen } = useChat();
+  // Optional: the page also renders without the assistant (e.g. in tests); then no "Ask" card.
+  const chat = useContext(ChatContext);
   return (
     <section className="quick" aria-labelledby="quick-heading">
       <h2 id="quick-heading" className="section-title">
@@ -177,13 +178,15 @@ function QuickActions({ loggedIn }: { loggedIn: boolean }) {
       </h2>
       <div className="quick-grid">
         <QuickLink to={paths.recalls()} icon="recall" tone="t1" title="Browse recalls" text="Every FDA device recall, with filters and downloads." />
-        <button type="button" className="quick-card" onClick={() => setOpen(true)}>
-          <span className="tile-icon t2">
-            <Icon name="chat" />
-          </span>
-          <span className="quick-title">Ask a question</span>
-          <span className="quick-text">For example: how many reports does a device have?</span>
-        </button>
+        {chat && (
+          <button type="button" className="quick-card" onClick={() => chat.setOpen(true)}>
+            <span className="tile-icon t2">
+              <Icon name="chat" />
+            </span>
+            <span className="quick-title">Ask a question</span>
+            <span className="quick-text">For example: how many reports does a device have?</span>
+          </button>
+        )}
         {loggedIn && (
           <QuickLink to={paths.history()} icon="history" tone="t3" title="Your questions and pages" text="Everything you asked or opened while logged in." />
         )}
