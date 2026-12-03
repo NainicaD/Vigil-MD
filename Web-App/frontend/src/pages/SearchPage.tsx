@@ -74,10 +74,6 @@ export function SearchPage() {
   return (
     <div className="page search-page">
       <section className="hero">
-        <p className="hero-date">
-          <Icon name="calendar" size={14} />
-          {TODAY.format(new Date())}
-        </p>
         <h1>Search FDA device reports and recalls</h1>
         <p className="lead">Find a device, a company or a 3-letter FDA product code, then open its page.</p>
 
@@ -164,8 +160,6 @@ export function SearchPage() {
     </div>
   );
 }
-
-const TODAY = new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" });
 
 /** Below an empty search box: where else to start (UI audit §5.3). */
 function QuickActions({ loggedIn }: { loggedIn: boolean }) {

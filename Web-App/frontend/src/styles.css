@@ -465,16 +465,6 @@ h2 {
 .hero .label {
   color: rgb(255 255 255 / 92%);
 }
-.hero-date {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 12px;
-  padding: 3px 10px;
-  border-radius: 99px;
-  background: rgb(255 255 255 / 16%);
-  font-size: 0.8rem;
-}
 .hero .search-input {
   border-color: transparent;
   box-shadow: 0 4px 14px rgb(0 0 0 / 18%);
@@ -844,8 +834,24 @@ a.btn {
   margin: 1rem 0 0.5rem;
 }
 
-.filter-card {
+.filter-panel {
   margin: 0 0 16px;
+}
+.filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.filter-count {
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+.filter-card {
+  margin: 10px 0 0;
 }
 .filter-card .filter-bar {
   border: 0;
