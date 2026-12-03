@@ -24,7 +24,6 @@ Last reviewed: 2026-12-02.
 
 | Issue | Effect | Fix idea |
 |---|---|---|
-| `ci/champion_metrics.json` is not updated after a publish (T2) | v1.1.3 was gated against v1.1.0's numbers (same model files, so no harm this time) | Keep the champion's metrics inside the published bundle |
 | Drift baseline is still v1.1.0's | `check_drift` skips until it is rebuilt | Rebuild the baseline for v1.1.3 |
 | The weekly UDI check (s14) measures model groups | Precision per site device, after the possible-match split, is not measured yet | Score s14 per site device |
 | Gate rules C1 and M1 were written from the errors they fix, and there is one hand-labelled sheet | The hand-sheet precision (1.000) and the UDI-check 0.992 are optimistic | A second, independent hand-labelled sheet |

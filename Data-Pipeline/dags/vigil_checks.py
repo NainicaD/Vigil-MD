@@ -159,6 +159,18 @@ RETRAIN_SEMVER = "auto"         # newest + 1 patch; a test package's first versi
 # or an older one that decides exactly like it (bundle_to_use). Only bundles that passed the model gate
 # are published, so the newest one is approved.
 BUNDLE_FILES = ("model.json", "tfidf.pkl", "meta.json", "README.txt")   # what manifest.json must list
+_PLAIN_FILE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def bundle_files(manifest: dict) -> list[str]:
+    """The files of a published bundle to download: BUNDLE_FILES, then every other file manifest.json
+    lists (champion_metrics.json in bundles published from 2026-12-03 on, for the model gate).
+    bundle_problems checks every listed file, so a listed file left out of the download would reject
+    the bundle. A listed name that is not a plain file name (a path, "..") is not downloaded, so
+    bundle_problems reports it missing and the bundle is not used. Pure function."""
+    listed = manifest.get("sha256", {}) if isinstance(manifest, dict) else {}
+    extra = sorted(n for n in listed if n not in BUNDLE_FILES and _PLAIN_FILE_NAME.fullmatch(str(n)))
+    return [*BUNDLE_FILES, *extra]
 # An Airflow Variable holding a bundle folder (relative to Data-Pipeline/) pins both matching DAGs to
 # it, scheduled runs included, until the Variable is deleted (rollback). The DAG param bundle still
 # wins for one run.

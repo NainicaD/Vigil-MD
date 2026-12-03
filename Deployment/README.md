@@ -62,7 +62,7 @@ Artifact Registry repository `vigil-md-models` (generic):
 | Package | Version name | Holds |
 |---|---|---|
 | `chatbot-query-router` | `<rules fingerprint>-<commit>`, e.g. `55c5e4e448f5-6dd2578` | `model.joblib`, `meta.json`, `model.onnx`, `tokenizer.json`, `manifest.json` |
-| `matching-same-device` | `vMAJOR.MINOR.PATCH`, e.g. `v1.1.3` | `model.json`, `tfidf.pkl`, `meta.json`, `manifest.json`, `README.txt` |
+| `matching-same-device` | `vMAJOR.MINOR.PATCH`, e.g. `v1.1.3` | `model.json`, `tfidf.pkl`, `meta.json`, `manifest.json`, `README.txt`; after v1.1.3 also `champion_metrics.json` (the gate's reference) |
 
 Every version stays, so a rollback deploys an older one. A matching model that decides like the
 newest one is not published again. The router is published once for each commit that changes the

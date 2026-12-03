@@ -171,6 +171,7 @@ Generic repositories reject tags (HTTP 501), so the `mlflow` and `git` identifie
 - `meta.json`: cutoff, feature columns, lineage and hand-sheet results
 - `manifest.json`: sha256 of each file
 - `README.txt`
+- `champion_metrics.json` (versions published after v1.1.3): the model's gate metrics; the next CI run gates against it
 
 ```bash
 gcloud artifacts generic download --project vigil-md-1792696816 --location us-central1 \
