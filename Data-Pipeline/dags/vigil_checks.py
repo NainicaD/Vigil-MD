@@ -254,8 +254,9 @@ def recent_run(runs: list[dict], now: datetime, days: int = RETRAIN_COOLDOWN_DAY
 def dispatch_body(ref: str, reason: str, package: str = RETRAIN_PACKAGE,
                   semver: str = RETRAIN_SEMVER) -> dict:
     """The body of the workflow_dispatch call: train from ref and publish to package if the gate
-    passes. A test on a branch gives a test package, so it never becomes a real release. Pure."""
-    return {"ref": ref, "inputs": {"reason": reason[:200], "publish": "true",
+    passes. A test on a branch gives a test package, so it never becomes a real release. Pure.
+    The triggered run rebuilds the features from current prod (refresh_data); labels stay label_set_v2."""
+    return {"ref": ref, "inputs": {"reason": reason[:200], "publish": "true", "refresh_data": "true",
                                    "package": package, "semver": semver}}
 
 
