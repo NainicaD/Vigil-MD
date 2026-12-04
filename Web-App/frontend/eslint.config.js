@@ -35,6 +35,12 @@ export default tseslint.config(
         { object: "window", property: "localStorage", message: "Do not store questions (handover §7)." },
         { object: "window", property: "sessionStorage", message: "Do not store questions (handover §7)." },
       ],
+      // The same without "window." (only src/auth/authStore.ts may keep the log-in session).
+      "no-restricted-globals": [
+        "error",
+        { name: "localStorage", message: "Do not store questions (handover §7)." },
+        { name: "sessionStorage", message: "Do not store questions (handover §7)." },
+      ],
     },
   },
   {
