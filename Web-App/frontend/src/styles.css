@@ -1047,20 +1047,24 @@ a.btn {
 /* Tables that scroll sideways show their scroll bar all the time. Macs hide scroll bars until
    you scroll, so on a narrow screen nothing told you there were more columns. */
 .table-scroll,
-.recall-table-wrap {
+.recall-table-wrap,
+.recall-scroll-top {
   scrollbar-width: thin; /* Firefox */
   scrollbar-color: var(--muted) var(--surface-2);
 }
 .table-scroll::-webkit-scrollbar,
-.recall-table-wrap::-webkit-scrollbar {
+.recall-table-wrap::-webkit-scrollbar,
+.recall-scroll-top::-webkit-scrollbar {
   height: 10px;
 }
 .table-scroll::-webkit-scrollbar-track,
-.recall-table-wrap::-webkit-scrollbar-track {
+.recall-table-wrap::-webkit-scrollbar-track,
+.recall-scroll-top::-webkit-scrollbar-track {
   background: var(--surface-2);
 }
 .table-scroll::-webkit-scrollbar-thumb,
-.recall-table-wrap::-webkit-scrollbar-thumb {
+.recall-table-wrap::-webkit-scrollbar-thumb,
+.recall-scroll-top::-webkit-scrollbar-thumb {
   background: var(--muted);
   border-radius: 99px;
   border: 2px solid var(--surface-2);
@@ -1785,4 +1789,17 @@ a.ranking-row:focus-visible .ranking-title {
   margin-top: 1.25rem;
   max-width: 440px;
   box-shadow: none;
+}
+
+/* The recalls table's second scroll bar, above it (RecallsPage): only the bar shows. */
+.recall-scroll-top {
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-top: 1px solid var(--line);
+}
+.recall-scroll-top[hidden] {
+  display: none;
+}
+.recall-scroll-top > div {
+  height: 1px;
 }

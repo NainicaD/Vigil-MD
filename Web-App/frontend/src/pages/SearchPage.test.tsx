@@ -46,15 +46,15 @@ describe("SearchPage (handover §3)", () => {
     await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
     expect(search.mock.calls[0]?.[0]).toBe("acme");
 
-    const devices = await screen.findByRole("region", { name: /devices/i });
+    const devices = await screen.findByRole("region", { name: "1 device found" });
     const link = within(devices).getByRole("link", { name: /acme pump/i });
     expect(link).toHaveAttribute("href", "/device/device/dev%3A1");
     expect(link).toHaveTextContent("1,234 reports");
     expect(link).toHaveTextContent("Example Co.");
     expect(link).not.toHaveTextContent(/death|injur/i); // only kind, title, company, reports
-    expect(screen.getByRole("region", { name: /companies/i })).toHaveTextContent("1 report");
+    expect(screen.getByRole("region", { name: "1 company found" })).toHaveTextContent("1 report");
     expect(screen.getByRole("link", { name: /acme co\./i })).toHaveAttribute("href", "/device/manufacturer/acme%20co");
-    expect(screen.getByRole("region", { name: /product codes/i })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "1 product code found" })).toBeInTheDocument();
   });
 
   it("labels each result's counts with their FDA source and offers both downloads", async () => {
