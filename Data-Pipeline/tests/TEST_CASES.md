@@ -281,6 +281,7 @@ Skipped when Airflow isn't installed. No `dag.test()`: the tasks call real scrip
 | `test_acquisition_schedule_is_unchanged`, `test_acquisition_branch_targets`, `test_acquisition_trigger_rules`, `test_acquisition_has_no_warehouse_tasks`, `test_fetch_one_source_uses_incremental_mode` | Acquisition DAG: schedule, branch targets (`trigger_load`), trigger rules, no loading tasks left, incremental fetch |
 | `test_trigger_load_starts_the_loading_dag_once` | `trigger_load` starts `vigil_md_load` with `conf={"ingest_date": "{{ ds }}"}`, a fixed run id and `skip_when_already_exists`, so a retried acquisition does not load twice |
 | `test_branch_*` (5) | `check_manifest`: changed sources only, new GUDID snapshot, pending files only (→ `trigger_load`), no update; a feed without a dated GUDID release raises (issue #6) |
+| `test_an_unreachable_gudid_feed_*` (4) | `check_manifest`: NLM's feed times out or answers HTTP 504 → GUDID counts as unchanged, the openFDA changes are still fetched (issue #19) |
 | `test_log_summary_counts_only_the_newest_export` | `log_summary` counts the newest export folder per source, not older versions (issue #9) |
 | `test_load_dag_is_triggered_only`, `test_load_dag_chain` (4) | Loading DAG: no schedule, `max_active_runs=1`, 4 chains in pool `vigil_warehouse`, each chain → alert |
 | `test_resolve_ingest_date` (3), `test_resolve_ingest_date_rejects_missing_or_bad` (2), `test_load_step_uses_the_triggered_ingest_date` | `ingest_date`: trigger conf, then param, then `ds`; missing or bad dates raise |

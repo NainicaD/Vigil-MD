@@ -2,6 +2,10 @@
 
 Changes to the data pipeline, newest first. Issue numbers (#) refer to [`docs/issue.md`](docs/issue.md). Open issues and pending work for the whole project are in [`../ISSUES.md`](../ISSUES.md).
 
+## 2026-12-04 — An unreachable GUDID feed no longer blocks the daily run
+
+- **`check_manifest`** treats GUDID as unchanged for a run when NLM's feed cannot be reached, and still fetches the changed openFDA sources (#19). On 2026-12-04 a new recall export waited because NLM timed out.
+
 ## 2026-12-03 — Retraining triggers: fresh features, one shared cooldown
 
 - **The retraining loop ran end to end live** (on `vigil_md_dev`, test package): the weekly check started a retraining, `model-training` rebuilt the features from PROD, passed the gate and published `matching-same-device-test` v0.0.1, and `sync_bundle` downloaded it with its `champion_metrics.json`. The retrained `model.json` and `tfidf.pkl` are byte-identical to v1.1.3.
