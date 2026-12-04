@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { filterParams, type RecallRow } from "../api/export";
 import { DownloadButtons } from "../components/export/DownloadButtons";
@@ -103,38 +103,86 @@ export function RecallsPage() {
   );
 }
 
+/**
+ * A second scroll bar above the table, moving with the one below it, so a long table can be
+ * scrolled sideways without first going to its bottom. Shown only when the table is wider than
+ * its box. Mouse and touch only: keyboard users scroll the table itself (aria-hidden, no tab stop).
+ */
+function useTopScrollbar() {
+  const topRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const top = topRef.current;
+    const wrap = wrapRef.current;
+    const table = wrap?.querySelector("table");
+    if (!top || !wrap || !table) return;
+    const inner = top.firstElementChild as HTMLElement | null;
+    const fit = () => {
+      if (inner) inner.style.width = `${table.scrollWidth}px`;
+      top.hidden = table.scrollWidth <= wrap.clientWidth + 1;
+    };
+    fit();
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+    observer?.observe(wrap);
+    observer?.observe(table);
+
+    // Each bar follows the other; the check stops them from echoing each other's scroll.
+    const follow = (from: HTMLElement, to: HTMLElement) => () => {
+      if (to.scrollLeft !== from.scrollLeft) to.scrollLeft = from.scrollLeft;
+    };
+    const fromTop = follow(top, wrap);
+    const fromWrap = follow(wrap, top);
+    top.addEventListener("scroll", fromTop);
+    wrap.addEventListener("scroll", fromWrap);
+    return () => {
+      observer?.disconnect();
+      top.removeEventListener("scroll", fromTop);
+      wrap.removeEventListener("scroll", fromWrap);
+    };
+  }, []);
+
+  return { topRef, wrapRef };
+}
+
 function RecallTable({ rows }: { rows: RecallRow[] }) {
+  const { topRef, wrapRef } = useTopScrollbar();
   return (
-    <div className="recall-table-wrap">
-      <table className="recall-table">
-        <caption className="visually-hidden">Recalls, newest first</caption>
-        <thead>
-          <tr>
-            <th scope="col">Date</th>
-            <th scope="col">Class</th>
-            <th scope="col">Status</th>
-            <th scope="col">Category</th>
-            <th scope="col">Firm</th>
-            <th scope="col">Product</th>
-            <th scope="col">Reason</th>
-            <th scope="col">Recall number</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={`${r.recall_number}-${i}`}>
-              <td className="nowrap">{r.record_date?.slice(0, 10) ?? "Not given"}</td>
-              <td className="nowrap">{r.recall_class ?? "Not given"}</td>
-              <td>{r.recall_status ?? "Not given"}</td>
-              <td>{r.category}</td>
-              <td>{r.firm ?? ""}</td>
-              <td>{r.product ?? ""}</td>
-              <td>{cut(r.reason_text, REASON_CHARS)}</td>
-              <td className="nowrap">{r.recall_number ?? ""}</td>
+    <>
+      <div className="recall-scroll-top" ref={topRef} aria-hidden="true" hidden>
+        <div />
+      </div>
+      <div className="recall-table-wrap" ref={wrapRef}>
+        <table className="recall-table">
+          <caption className="visually-hidden">Recalls, newest first</caption>
+          <thead>
+            <tr>
+              <th scope="col">Date</th>
+              <th scope="col">Class</th>
+              <th scope="col">Status</th>
+              <th scope="col">Category</th>
+              <th scope="col">Firm</th>
+              <th scope="col">Product</th>
+              <th scope="col">Reason</th>
+              <th scope="col">Recall number</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={`${r.recall_number}-${i}`}>
+                <td className="nowrap">{r.record_date?.slice(0, 10) ?? "Not given"}</td>
+                <td className="nowrap">{r.recall_class ?? "Not given"}</td>
+                <td>{r.recall_status ?? "Not given"}</td>
+                <td>{r.category}</td>
+                <td>{r.firm ?? ""}</td>
+                <td>{r.product ?? ""}</td>
+                <td>{cut(r.reason_text, REASON_CHARS)}</td>
+                <td className="nowrap">{r.recall_number ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
