@@ -1730,6 +1730,19 @@ a.ranking-row:focus-visible .ranking-title {
   font-size: 1.05rem;
   margin: 0 0 0.75rem;
 }
+/* Watchlist "Weekly e-mail": room between the address box and its button, and between that
+   button and "Remove my watchlist and address" (a separate action). */
+.watch-email-form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.watch-email-form .input {
+  justify-self: stretch;
+}
+.watch-remove {
+  margin-top: 18px;
+}
 .history-list {
   list-style: none;
   margin: 0;
