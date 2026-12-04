@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -381,6 +381,60 @@ describe("rankings and comparisons (answer data)", () => {
 
 
 describe("panel width (wide screens)", () => {
+  // A 1600px window: half is 800px, the widest a drag allows is 992px (room for the sidebar and page).
+  const wideWindow = () => vi.stubGlobal("innerWidth", 1600);
+  const handle = () => screen.getByRole("separator", { name: "Resize the assistant" });
+  const panelWidth = () => document.getElementById("chat-panel")!.style.width;
+
+  it("resizes with the arrow keys on its edge, within limits", async () => {
+    wideWindow();
+    renderPanel();
+    expect(handle()).toHaveAttribute("aria-valuenow", "420");
+    expect(handle()).toHaveAttribute("aria-valuemin", "320");
+    expect(handle()).toHaveAttribute("aria-valuemax", "992");
+
+    handle().focus();
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(handle()).toHaveAttribute("aria-valuenow", "460");
+    expect(panelWidth()).toBe("460px");
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(panelWidth()).toBe("380px");
+    await userEvent.keyboard("{Home}");
+    expect(panelWidth()).toBe("320px");
+    await userEvent.keyboard("{End}");
+    expect(panelWidth()).toBe("992px");
+    vi.unstubAllGlobals();
+  });
+
+  it("resizes by dragging its left edge, and the tab still goes back to normal", () => {
+    wideWindow();
+    renderPanel();
+    const panel = document.getElementById("chat-panel")!;
+    fireEvent.pointerDown(handle(), { button: 0, clientX: 1000, pointerId: 1 });
+    expect(document.body).toHaveClass("chat-resizing");
+    act(() => {
+      handle().dispatchEvent(new MouseEvent("pointermove", { clientX: 600 })); // 400px to the left
+    });
+    expect(panelWidth()).toBe("820px");
+    act(() => {
+      handle().dispatchEvent(new MouseEvent("pointerup"));
+    });
+    expect(document.body).not.toHaveClass("chat-resizing");
+
+    // Wider than half the screen: the tab offers "narrow", which drops the dragged width.
+    fireEvent.click(screen.getByRole("button", { name: "Make the assistant narrow" }));
+    expect(panelWidth()).toBe("");
+    expect(panel).not.toHaveClass("chat-panel-wide");
+    expect(handle()).toHaveAttribute("aria-valuenow", "420");
+    vi.unstubAllGlobals();
+  });
+
+  it("marks the × as the phone-only close button", () => {
+    renderPanel();
+    // Hidden by CSS above 720px, where the top bar's "Close assistant" and Esc close the panel.
+    expect(screen.getByRole("button", { name: "Close the assistant" })).toHaveClass("chat-close");
+  });
+
   it("switches between the normal width and half the screen", async () => {
     renderPanel();
     const panel = document.getElementById("chat-panel")!;
