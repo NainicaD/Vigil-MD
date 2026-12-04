@@ -7,6 +7,7 @@ import { paths, type ReturnState } from "../routes";
 import { ChatPanel } from "./chat/ChatPanel";
 import { ChatToggle } from "./chat/ChatToggle";
 import { Icon, type IconName } from "./icons";
+import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import "./export/export.css";
 
@@ -88,9 +89,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <aside className="sidebar" id="sidebar" aria-label="Site">
         <div className="sidebar-top">
           <Link to={paths.search()} className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              V
-            </span>
+            <Logo />
             Vigil MD
           </Link>
           <button type="button" className="icon-btn ghost nav-close" onClick={() => setNavOpen(false)}>
