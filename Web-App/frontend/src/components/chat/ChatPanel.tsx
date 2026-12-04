@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { api } from "../../api/client";
 import { MAX_QUESTION_LENGTH, type Suggestion } from "../../api/types";
 import { contextAbout, useChat } from "../../chat/chatStore";
@@ -7,16 +7,38 @@ import { SuggestionButtons } from "./SuggestionButtons";
 
 export const CHAT_TOGGLE_ID = "chat-toggle";
 
+/** Panel widths in pixels: the normal one, and the narrowest a drag can make it. */
+export const CHAT_NORMAL_WIDTH = 420;
+export const CHAT_MIN_WIDTH = 320;
+/** How much one arrow key press on the resize handle changes the width. */
+const KEY_STEP = 40;
+/** Room kept for the sidebar and the page beside the panel. */
+const SIDEBAR_WIDTH = 248;
+const MIN_PAGE_WIDTH = 360;
+
+function halfWidth(): number {
+  return Math.max(CHAT_NORMAL_WIDTH, window.innerWidth / 2);
+}
+
+function maxWidth(): number {
+  return Math.max(CHAT_NORMAL_WIDTH, Math.min(window.innerWidth * 0.7, window.innerWidth - SIDEBAR_WIDTH - MIN_PAGE_WIDTH));
+}
+
+function clampWidth(width: number): number {
+  return Math.round(Math.min(maxWidth(), Math.max(CHAT_MIN_WIDTH, width)));
+}
+
 /**
  * The assistant panel, available on every page (handover §3). On a device page the
  * question is sent with that device as `entity`; elsewhere `entity: null`.
- * Side panel on wide screens (normal width, or half the screen with the tab on its left edge),
- * full
- * screen on phones. Esc closes it.
+ * Side panel on wide screens: normal width, half the screen with the tab on its left edge, or
+ * any width in between by dragging that edge (or arrow keys on it). Full screen on phones,
+ * where the × closes it; elsewhere the top bar's button and Esc do. Esc closes it everywhere.
  */
 export function ChatPanel() {
   const chat = useChat();
-  const { turns, pending, pageEntity, setOpen, wide, setWide } = chat;
+  const { turns, pending, pageEntity, setOpen, wide, setWide, width, setWidth } = chat;
+  const panelRef = useRef<HTMLElement>(null);
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -78,6 +100,49 @@ export function ChatPanel() {
     }
   }
 
+  // The width now: one the visitor dragged to, or the tab's normal / half-screen width.
+  const current = width ?? (wide ? halfWidth() : CHAT_NORMAL_WIDTH);
+  const isHalf = width === null ? wide : width >= halfWidth() - 1;
+
+  /** The tab: half the screen, or back to normal (a dragged width counts as normal below half). */
+  function toggleHalf() {
+    setWidth(null);
+    setWide(!isHalf);
+  }
+
+  function onResizeStart(e: PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    const startX = e.clientX;
+    const startWidth = panelRef.current?.getBoundingClientRect().width || current;
+    handle.setPointerCapture?.(e.pointerId);
+    document.body.classList.add("chat-resizing");
+    // The panel is on the right: dragging left makes it wider.
+    const move = (ev: globalThis.PointerEvent) => setWidth(clampWidth(startWidth + startX - ev.clientX));
+    const stop = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+      document.body.classList.remove("chat-resizing");
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+  }
+
+  function onResizeKey(e: KeyboardEvent<HTMLDivElement>) {
+    const next =
+      e.key === "ArrowLeft" ? current + KEY_STEP
+      : e.key === "ArrowRight" ? current - KEY_STEP
+      : e.key === "Home" ? CHAT_MIN_WIDTH
+      : e.key === "End" ? maxWidth()
+      : null;
+    if (next === null) return;
+    e.preventDefault();
+    setWidth(clampWidth(next));
+  }
+
   const closeOnPhone = () => {
     if (window.matchMedia?.("(max-width: 720px)").matches) setOpen(false);
   };
@@ -85,20 +150,36 @@ export function ChatPanel() {
   return (
     <aside
       id="chat-panel"
-      className={wide ? "chat-panel chat-panel-wide" : "chat-panel"}
+      ref={panelRef}
+      className={wide && width === null ? "chat-panel chat-panel-wide" : "chat-panel"}
+      style={width === null ? undefined : { width }}
       aria-labelledby="chat-title"
       onKeyDown={onKeyDown}
     >
-      {/* A tab on the panel's left edge: normal width or half the screen. */}
+      {/* The panel's left edge: drag it (or use the arrow keys on it) to any width. */}
+      <div
+        className="chat-resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the assistant"
+        aria-valuemin={CHAT_MIN_WIDTH}
+        aria-valuemax={Math.round(maxWidth())}
+        aria-valuenow={Math.round(current)}
+        tabIndex={0}
+        title="Drag to resize. Arrow keys work too."
+        onPointerDown={onResizeStart}
+        onKeyDown={onResizeKey}
+      />
+      {/* A tab on that edge: one click for half the screen, and back to normal. */}
       <button
         type="button"
         className="chat-edge"
-        onClick={() => setWide(!wide)}
-        aria-pressed={wide}
-        aria-label={wide ? "Make the assistant narrow" : "Make the assistant half the screen"}
-        title={wide ? "Make the assistant narrow" : "Make the assistant half the screen"}
+        onClick={toggleHalf}
+        aria-pressed={isHalf}
+        aria-label={isHalf ? "Make the assistant narrow" : "Make the assistant half the screen"}
+        title={isHalf ? "Make the assistant narrow" : "Make the assistant half the screen"}
       >
-        <span aria-hidden="true">{wide ? "›" : "‹"}</span>
+        <span aria-hidden="true">{isHalf ? "›" : "‹"}</span>
       </button>
       <div className="chat-head">
         <h2 id="chat-title">Assistant</h2>
@@ -108,7 +189,8 @@ export function ChatPanel() {
               Clear
             </button>
           )}
-          <button type="button" className="icon-btn" onClick={() => setOpen(false)} aria-label="Close the assistant">
+          {/* Phones only (CSS): there the panel covers the top bar's "Close assistant". */}
+          <button type="button" className="icon-btn chat-close" onClick={() => setOpen(false)} aria-label="Close the assistant">
             ×
           </button>
         </div>
