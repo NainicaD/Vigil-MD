@@ -109,4 +109,4 @@ def test_the_sender_is_named_vigil_md_alerts(monkeypatch):
         monkeypatch.setenv(k, v)
     monkeypatch.setattr(notify.smtplib, "SMTP", FakeSMTP)
     assert notify.send("s", "<p>h</p>") is True
-    assert sent[0]["From"] == "Vigil MD alerts <bot@example.com>" and sent[0]["To"] == "team@example.com"
+    assert sent[0]["From"] == "Vigil MD Alerts <bot@example.com>" and sent[0]["To"] == "team@example.com"

@@ -284,8 +284,10 @@ Settings → Secrets and variables → Actions (names only; values are not store
 
 - **Variables:** `GCP_WIF_PROVIDER`, `GCP_PUBLISH_SA`, `GCP_DEPLOY_SA`, `GCP_MONITOR_SA`,
   `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `GCP_PROJECT_ID`.
-- **Secrets** (result e-mails): `SMTP_USER`, `SMTP_PASSWORD` (a Gmail app password),
-  `ALERT_EMAIL_TO`.
+- **Secrets** (result e-mails): `SMTP_USER`, `SMTP_PASSWORD` (a Gmail app password, `github-actions`,
+  of the digest's Gmail account), `ALERT_EMAIL_TO`. Set on 2026-12-04; before that they were missing,
+  so the training-result and drift e-mails were skipped (the runs only logged "e-mail skipped").
+  Airflow sends from the same account with its own app password (`AIRFLOW__SMTP__*` in `.env`).
 
 A workflow whose variables are missing says so on its run page and skips the steps that need
 them.
@@ -373,7 +375,7 @@ becomes training data.
 
 ## 8. Notifications [§5.5]
 
-Alert e-mails (Airflow, `model-training`, `matching-monitoring`) come from the sender name **Vigil MD alerts**; the weekly digest comes from **Vigil MD**.
+Alert e-mails (Airflow, `model-training`, `matching-monitoring`) come from the sender name **Vigil MD Alerts**; the weekly digest comes from **Vigil MD**.
 
 | When | Who is told, how |
 |---|---|
