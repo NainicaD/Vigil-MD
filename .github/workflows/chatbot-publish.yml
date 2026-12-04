@@ -6,14 +6,16 @@
 #                     (query_router/champion_metrics.json). Worse safety or accuracy fails here.
 #   3. publish        query_router/publish.py uploads the model only if its test numbers equal the
 #                     approved champion's; a version that already exists is skipped.
-#   4. deploy         (job "deploy", after a publish on a push) builds the website + API image with
-#                     that published router and the vigil_md_prod search index, starts it on Cloud
-#                     Run as a new revision with NO traffic, checks it (api/deploy_check.py), and
+#   4. deploy         (job "deploy", after a publish on a push or a manual run from main) builds
+#                     the website + API image with that published router and the vigil_md_prod
+#                     search index, starts it on Cloud Run as a new revision with NO traffic,
+#                     checks it (api/deploy_check.py), and
 #                     only then moves all traffic to it. If the check fails, the revision that was
 #                     serving keeps serving (rollback without a step). The service stays private.
 #
 # Runs on pushes to main that touch the chatbot or the website (a merged pull request), or by hand
-# (Actions -> chatbot-publish -> Run workflow; a manual run publishes but does not deploy).
+# (Actions -> chatbot-publish -> Run workflow; a manual run deploys only from main, from another
+# branch it publishes but does not deploy).
 # GCP access is keyless (Workload Identity Federation). The publish account can only write to the
 # vigil-md-models repository; the deploy account (GCP_DEPLOY_SA) can
 # push images to vigil-md, deploy and call the vigil-md service, and read vigil_md_prod for the
@@ -153,7 +155,9 @@ jobs:
   deploy:
     needs: publish
     if: >-
-      github.event_name == 'push' && needs.publish.outputs.version != ''
+      (github.event_name == 'push'
+       || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+      && needs.publish.outputs.version != ''
       && vars.GCP_WIF_PROVIDER != '' && vars.GCP_DEPLOY_SA != ''
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -208,6 +212,8 @@ jobs:
 
       # The index only changes when the daily summary tables or the index code change. Rebuilding it
       # at most once a week (or when device_search/ changes) keeps most deploys free of queries.
+      # A fresh index sooner: delete the cache entry search-index-<dataset>-<hash>-<week> (Actions ->
+      # Caches), then run this workflow by hand from main.
       - name: Restore the search index
         id: index-cache
         uses: actions/cache@v4
