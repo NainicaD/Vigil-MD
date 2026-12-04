@@ -11,6 +11,25 @@ export const FULL_NAME_MAX_LENGTH = 100;
 export const USERNAME_HINT = "3 to 20 letters, numbers, dots, dashes or underscores.";
 export const PASSWORD_HINT = `At least ${PASSWORD_MIN_LENGTH} characters.`;
 
+export interface UsernameCheck {
+  id: "length" | "characters";
+  label: string;
+  met: boolean;
+}
+
+/** The username rules, each met or not yet, for the checklist under the box while typing. */
+export function usernameChecks(username: string): UsernameCheck[] {
+  const value = username.trim();
+  return [
+    { id: "length", label: "3 to 20 characters", met: value.length >= 3 && value.length <= 20 },
+    {
+      id: "characters",
+      label: "Only letters, numbers, dots, dashes or underscores (no spaces)",
+      met: value.length > 0 && /^[A-Za-z0-9_.-]+$/.test(value),
+    },
+  ];
+}
+
 export interface RegisterForm {
   username: string;
   fullName: string;
