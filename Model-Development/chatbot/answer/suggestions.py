@@ -16,6 +16,7 @@ fixed (templates.SUGGEST).
 from __future__ import annotations
 
 import datetime as dt
+import re
 
 from answer import intents
 from answer import rankings
@@ -26,10 +27,16 @@ MIN_OVERLAP = 0.5            # a peer device shares at least half of the two pro
 LABEL_ORDER = ("problems", "recalls", "narratives", "counts", "identity")
 
 
+# GUDID lists some variants of one product as brands ending in a number in brackets ("Dexcom G7
+# GSS (161)", "(160)", "(1)"): fine on their own pages, but they read like codes in an example
+# question. Grouping them into one site device is open in ISSUES.md.
+_VARIANT_SUFFIX = re.compile(r"\(\s*\d+\s*\)\s*$")
+
+
 def _ok_name(title: str | None) -> bool:
     t = (title or "").strip()
     return bool(t) and t.lower() not in rankings.PLACEHOLDER_NAMES and not rankings.generic_brand(t) \
-        and t != templates.RANKING_UNNAMED and len(t) <= 60
+        and t != templates.RANKING_UNNAMED and len(t) <= 60 and not _VARIANT_SUFFIX.search(t)
 
 
 def _con(index):

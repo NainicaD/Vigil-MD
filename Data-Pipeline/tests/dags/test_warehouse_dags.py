@@ -129,7 +129,7 @@ def branch(acq, fake_gcp, monkeypatch):
     client.bucket.return_value = bucket
     client.list_blobs.side_effect = bucket.client.list_blobs
 
-    def run(dates, snapshot, pending=False, link=None):
+    def run(dates, snapshot, pending=False, link=None, rss=None):
         if pending:
             bucket.store["manifests/pending/maude/20261024T060000Z.json"] = b"[]"
         link = link or f"https://accessgudid.nlm.nih.gov/x/gudid_full_release_{snapshot}.zip"
@@ -138,7 +138,12 @@ def branch(acq, fake_gcp, monkeypatch):
         def get(url, timeout=None):
             if "download.json" in url:
                 return types.SimpleNamespace(json=lambda: manifest)
+            if rss == "timeout":                        # NLM does not answer (2026-12-04)
+                raise TimeoutError("read timed out")
+            if rss == "504":                            # NLM answers with an error page
+                return types.SimpleNamespace(status_code=504, content=b"<html>Gateway Timeout</html>")
             return types.SimpleNamespace(
+                status_code=200,
                 content=f"<rss><channel><item><link>{link}</link></item></channel></rss>".encode())
         monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=get))
         return acq.check_manifest()
@@ -526,3 +531,16 @@ def test_a_failed_chain_fails_the_run(dagbag, dag_id):
     assert {"build_summaries", "build_links"} <= m.upstream_task_ids
     for src in SOURCES:
         assert f"load.{chain_steps(src)[-1]}_{src}" in m.upstream_task_ids
+
+
+@pytest.mark.parametrize("rss", ["timeout", "504"])
+def test_an_unreachable_gudid_feed_does_not_block_openfda(branch, rss, caplog):
+    """2026-12-04: NLM timed out and the run failed, so a new openFDA recall export was not fetched.
+    Now GUDID counts as unchanged for that run and the openFDA change is still fetched."""
+    assert branch(dict(SAME, recall="R2"), "20261201", rss=rss) == ["fetch.fetch_recall", "trigger_load"]
+    assert "GUDID feed unreachable" in caplog.text
+
+
+@pytest.mark.parametrize("rss", ["timeout", "504"])
+def test_an_unreachable_gudid_feed_alone_is_no_update(branch, rss):
+    assert branch(SAME, "20261201", rss=rss) == "no_update"

@@ -29,14 +29,14 @@
     "catalog_eq_catalog": 248828,
     "contains": 83655
   },
-  "bundle_version": "v1.1.0",
+  "bundle_version": "v1.1.3",
   "cutoff": 0.6179018616676331,
   "ie_gate": "e6_e3b_c1_m1",
-  "seconds": 4170.5,
+  "seconds": 2570.3,
   "n_pool_rows": 10674670,
   "n_chunks": 353,
   "n_chunks_resumed": 0,
-  "pairs_per_s": 4254.4,
-  "chunk_seconds_max": 33.653,
-  "peak_rss_mb": 870.2
+  "pairs_per_s": 6919.5,
+  "chunk_seconds_max": 22.53,
+  "peak_rss_mb": 822.9
 }

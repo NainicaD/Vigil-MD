@@ -197,6 +197,39 @@ def test_a_needed_retrain_without_a_token_fails_the_task(fakes, monkeypatch):
     assert fakes["started"] == []
 
 
+def test_send_email_names_the_sender_vigil_md_alerts(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def ehlo(self):
+            pass
+
+        def starttls(self):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def send_message(self, msg):
+            sent.append(msg)
+    monkeypatch.setenv("VIGIL_ALERT_EMAIL_TO", "team@example.com")
+    monkeypatch.setenv("AIRFLOW__SMTP__SMTP_USER", "bot@example.com")
+    monkeypatch.setenv("AIRFLOW__SMTP__SMTP_PASSWORD", "p")
+    import smtplib
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    assert H.send_email("s", "<p>h</p>") is True
+    assert sent[0]["From"] == "Vigil MD Alerts <bot@example.com>"
+
+
 def test_send_email_skips_without_settings(monkeypatch, caplog):
     monkeypatch.delenv("VIGIL_ALERT_EMAIL_TO", raising=False)
     assert H.send_email("s", "<p>h</p>") is False

@@ -82,3 +82,31 @@ def test_an_smtp_error_is_reported_not_raised(monkeypatch, capsys):
     monkeypatch.setattr(notify.smtplib, "SMTP", Boom)
     assert notify.send("s", "h") is False
     assert capsys.readouterr().out.strip() == "e-mail not sent: OSError"     # no settings in the output
+
+
+def test_the_sender_is_named_vigil_md_alerts(monkeypatch):
+    sent = []
+
+    class FakeSMTP:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def starttls(self):
+            pass
+
+        def login(self, user, password):
+            pass
+
+        def send_message(self, msg):
+            sent.append(msg)
+    for k, v in (("SMTP_USER", "bot@example.com"), ("SMTP_PASSWORD", "p"), ("ALERT_EMAIL_TO", "team@example.com")):
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(notify.smtplib, "SMTP", FakeSMTP)
+    assert notify.send("s", "<p>h</p>") is True
+    assert sent[0]["From"] == "Vigil MD Alerts <bot@example.com>" and sent[0]["To"] == "team@example.com"

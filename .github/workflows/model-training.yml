@@ -221,11 +221,13 @@ jobs:
       - name: Check the outputs and write the run summary
         run: python ci/check_training_outputs.py --require-mlflow --title "Training run ${{ github.sha }} (trials=${{ env.TRIALS }})" --summary "$GITHUB_STEP_SUMMARY"
 
-      # Fails the job when the new model is worse than ci/champion_metrics.json or a bias gap is too
-      # wide, so nothing is published and the champion stays (the rollback).
+      # Fails the job when the new model is worse than the champion or a bias gap is too wide, so
+      # nothing is published and the champion stays (the rollback). The champion is the newest
+      # published version's champion_metrics.json; ci/champion_metrics.json if it has none.
+      - uses: google-github-actions/setup-gcloud@v2
       - name: Model gate (metrics and bias vs the champion)
         id: gate
-        run: python ci/gate.py --summary "$GITHUB_STEP_SUMMARY"
+        run: python ci/gate.py --champion-from-registry "$PACKAGE" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload models, MLflow data and scores
         if: always()
@@ -247,8 +249,6 @@ jobs:
       # (step "inputs") or a run started with publish=true (the retraining triggers), the real
       # package only from main. s11 refuses again if gate.json did not pass or the tree has
       # uncommitted files, and skips an existing version or the same decisions.
-      - uses: google-github-actions/setup-gcloud@v2
-        if: success() && ((github.event_name == 'push' && steps.inputs.outputs.changed == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish && (github.ref == 'refs/heads/main' || inputs.package != 'matching-same-device')))
       - name: Publish the gated model to Artifact Registry (s11)
         id: publish
         if: success() && ((github.event_name == 'push' && steps.inputs.outputs.changed == 'true') || (github.event_name == 'workflow_dispatch' && inputs.publish && (github.ref == 'refs/heads/main' || inputs.package != 'matching-same-device')))

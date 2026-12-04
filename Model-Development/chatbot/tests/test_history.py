@@ -246,3 +246,76 @@ def test_the_delete_buttons_work_from_another_origin(monkeypatch):
                                            "Access-Control-Request-Method": "DELETE",
                                            "Access-Control-Request-Headers": "authorization"})
     assert r.status_code == 200 and "DELETE" in r.headers["access-control-allow-methods"]
+
+
+# --- a late write never undoes a delete (WriteGuard) -------------------------------------------
+
+def test_a_write_scheduled_before_a_delete_is_skipped():
+    g, written = history.WriteGuard(), []
+    ticket = g.ticket("u1")                                  # the answer is sent, the write is queued
+    g.delete("u1", lambda: None)                             # the user deletes the history
+    assert g.write("u1", ticket, lambda: written.append(1)) is False and written == []
+    assert g.write("u1", g.ticket("u1"), lambda: written.append(2)) is True and written == [2]
+    assert g.write("u2", g.ticket("u2"), lambda: written.append(3)) is True   # other users unaffected
+
+
+def test_a_failed_delete_does_not_skip_writes():
+    g, written = history.WriteGuard(), []
+    ticket = g.ticket("u1")
+
+    def broken():
+        raise OSError("bucket unreachable")
+    with pytest.raises(OSError):
+        g.delete("u1", broken)
+    assert g.write("u1", ticket, lambda: written.append(1)) is True and written == [1]
+
+
+def test_a_write_already_running_finishes_before_the_delete_runs():
+    import threading
+    g, order = history.WriteGuard(), []
+    started, release = threading.Event(), threading.Event()
+
+    def slow_write():
+        started.set()
+        release.wait(5)
+        order.append("write")
+    w = threading.Thread(target=g.write, args=("u1", g.ticket("u1"), slow_write))
+    w.start()
+    started.wait(5)
+    d = threading.Thread(target=g.delete, args=("u1", lambda: order.append("delete")))
+    d.start()
+    d.join(0.2)
+    assert d.is_alive() and order == []                      # the delete waits for the write
+    release.set()
+    w.join(5)
+    d.join(5)
+    assert order == ["write", "delete"]                      # so the delete removes that entry too
+
+
+def _deferred_writes(monkeypatch):
+    """Holds history writes back, like a background task that has not run yet."""
+    pending, real_write = [], history.WriteGuard.write
+    monkeypatch.setattr(history.WriteGuard, "write",
+                        lambda self, uid, ticket, do: pending.append((self, uid, ticket, do)))
+    return pending, lambda: [real_write(*p) for p in pending]
+
+
+def test_a_late_write_does_not_bring_an_entry_back_after_delete(monkeypatch):
+    pending, run_pending = _deferred_writes(monkeypatch)
+    c = make_client()
+    alice = log_in(c)
+    ask(c, alice)                                            # answered; its history write is pending
+    assert len(pending) == 1
+    assert c.request("DELETE", "/api/history", headers=alice).status_code == 204
+    assert run_pending() == [False]                          # the late write is skipped
+    assert c.get("/api/history", headers=alice).json() == {"chat": [], "views": [], "searches": []}
+
+
+def test_a_late_write_does_not_bring_an_entry_back_after_account_delete(monkeypatch):
+    pending, run_pending = _deferred_writes(monkeypatch)
+    c = make_client()
+    alice = log_in(c)
+    ask(c, alice)
+    assert c.request("DELETE", "/api/auth/me", json={"password": "correct horse"},
+                     headers=alice).status_code == 204
+    assert run_pending() == [False]

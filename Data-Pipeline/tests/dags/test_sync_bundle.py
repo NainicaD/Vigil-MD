@@ -120,6 +120,23 @@ def test_a_manifest_without_hashes_fails_every_file(tmp_path):
     assert len(C.bundle_problems(tmp_path / "b", {})) == len(C.BUNDLE_FILES)
 
 
+# ── bundle_files ─────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("listed, extra", [
+    (list(C.BUNDLE_FILES), []),                                              # v1.1.3 and older
+    ([*C.BUNDLE_FILES, "champion_metrics.json"], ["champion_metrics.json"]),  # from 2026-12-03 on (T2)
+    (["champion_metrics.json", "z.txt", "a.json"], ["a.json", "champion_metrics.json", "z.txt"]),
+    (["../escape.json", "sub/file.json", ".hidden", ""], []),                 # not plain file names
+])
+def test_bundle_files_are_the_four_and_every_other_listed_file(listed, extra):
+    assert C.bundle_files({"sha256": dict.fromkeys(listed, "x")}) == [*C.BUNDLE_FILES, *extra]
+
+
+@pytest.mark.parametrize("manifest", [{}, {"sha256": {}}, None, []])
+def test_bundle_files_without_a_usable_manifest_are_the_four(manifest):
+    assert C.bundle_files(manifest) == list(C.BUNDLE_FILES)
+
+
 # ── sync_bundle (Artifact Registry replaced by a fake) ───────────────────────
 
 import json  # noqa: E402
@@ -169,14 +186,14 @@ class FakeRegistry:
         return FakeResponse(content=data)
 
 
-def _published(version: str, model: str | None = None, gate: str = "e6_e3b_c1") -> dict:
+def _published(version: str, model: str | None = None, gate: str = "e6_e3b_c1", extra: dict | None = None) -> dict:
     """The files of one published bundle, with a manifest that matches them. model: the name of the
     model and encoder files' contents (default: the version, so every version is another model);
     two versions with the same model and gate decide alike."""
     model = model or version
     files = {"model.json": f"{model} model.json".encode(), "tfidf.pkl": f"{model} tfidf.pkl".encode(),
              "meta.json": json.dumps({"version": version, "cutoff": 0.6179, "ie_gate": gate}).encode(),
-             "README.txt": f"{version} README.txt".encode()}
+             "README.txt": f"{version} README.txt".encode(), **(extra or {})}
     manifest = {"version": version, "sha256": {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}
     return {**files, "manifest.json": json.dumps(manifest).encode()}
 
@@ -393,7 +410,7 @@ def test_an_empty_bundle_param_uses_the_newest_published_one(monkeypatch, new, m
     H.choose_bundle(params={"bundle": "", "bundle_package": "matching-same-device-test"},
                     ti=FakeTaskInstance(), run_id="manual__1")
     assert seen == ["matching-same-device-test"]
-    assert sent == ["[Vigil-MD] Matching model v0.0.1 now in use"] * mails   # only a new download
+    assert sent == ["[Vigil-MD] TEST: Matching model matching-same-device-test v0.0.1 now in use"] * mails   # only a new download
 
 
 def test_a_registry_error_is_e_mailed_not_only_logged(monkeypatch):
@@ -432,10 +449,16 @@ def test_a_pinned_folder_that_is_missing_or_damaged_fails_the_task(monkeypatch, 
 
 def test_the_now_in_use_message_names_the_version_and_the_way_back():
     subject, html = H.build_bundle_message("v1.1.3", "matching-same-device", "vigil_md_matching", "manual__1")
-    assert subject == "[Vigil-MD] Matching model v1.1.3 now in use"
+    assert subject == "[Vigil-MD] Matching model matching-same-device v1.1.3 now in use"
     assert "matching-same-device v1.1.3" in html and "manual__1" in html
     assert "re-scores" in html and "drift" in html and "<code>bundle</code>" in html
     assert "<code>vigil_md_matching_bundle</code>" in html
+
+
+def test_a_test_package_is_marked_as_a_test_in_the_subject():
+    # 2026-12-03: "Matching model v0.0.1 now in use" from a dev test read like a prod change
+    subject, _ = H.build_bundle_message("v0.0.1", "matching-same-device-test", "vigil_md_matching", "manual__1")
+    assert subject == "[Vigil-MD] TEST: Matching model matching-same-device-test v0.0.1 now in use"
 
 
 def test_tasks_use_the_folder_sync_bundle_chose_unless_one_was_set():
@@ -455,3 +478,34 @@ def test_sync_bundle_runs_first_in_both_dags(dag_id, first):
     assert {"alert_on_failure", "mark_run_failed"} <= t["sync_bundle"].downstream_task_ids
     assert dag.params["bundle"] == ""                                # empty = the newest published
     assert dag.params["bundle_package"] == "matching-same-device"
+
+
+CHAMPION = {"champion_metrics.json": b'{"source": "matching-same-device v1.1.4"}'}
+
+
+def test_a_bundle_with_champion_metrics_is_downloaded_whole_and_used(tmp_path):
+    # T2: s11 adds champion_metrics.json to the bundle and lists it in manifest.json; downloading only
+    # the four scorer files made bundle_problems reject the bundle ("champion_metrics.json: missing")
+    root = _root(tmp_path)
+    reg = FakeRegistry({"v1.1.3": _published("v1.1.3"), "v1.1.4": _published("v1.1.4", extra=CHAMPION)})
+    got = H.sync_bundle(session=reg, root=root)
+    assert (got["version"], got["new"], got["fallback"]) == ("v1.1.4", True, None)
+    folder = _models(tmp_path) / "matching-same-device-v1.1.4"
+    assert sorted(p.name for p in folder.iterdir()) == sorted([*C.BUNDLE_FILES, "champion_metrics.json",
+                                                               "manifest.json"])
+    assert C.bundle_problems(folder, json.loads((folder / "manifest.json").read_text())) == []
+
+
+def test_a_bundle_with_champion_metrics_on_disk_is_intact(tmp_path):
+    root = _root(tmp_path)
+    _put_on_disk(tmp_path, "v1.1.4", extra=CHAMPION)
+    got = H.sync_bundle(session=FakeRegistry({"v1.1.4": _published("v1.1.4", extra=CHAMPION)}), root=root)
+    assert (got["version"], got["new"]) == ("v1.1.4", False)
+
+
+def test_a_changed_champion_file_rejects_the_download(tmp_path):
+    root = _root(tmp_path)
+    reg = FakeRegistry({"v1.1.4": _published("v1.1.4", extra=CHAMPION)}, corrupt="champion_metrics.json")
+    with pytest.raises(RuntimeError, match="champion_metrics.json: sha256 differs"):
+        H.sync_bundle(session=reg, root=root)
+    assert not list(_models(tmp_path).iterdir())              # nothing half-downloaded is kept

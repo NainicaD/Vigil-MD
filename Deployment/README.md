@@ -62,7 +62,7 @@ Artifact Registry repository `vigil-md-models` (generic):
 | Package | Version name | Holds |
 |---|---|---|
 | `chatbot-query-router` | `<rules fingerprint>-<commit>`, e.g. `55c5e4e448f5-6dd2578` | `model.joblib`, `meta.json`, `model.onnx`, `tokenizer.json`, `manifest.json` |
-| `matching-same-device` | `vMAJOR.MINOR.PATCH`, e.g. `v1.1.3` | `model.json`, `tfidf.pkl`, `meta.json`, `manifest.json`, `README.txt` |
+| `matching-same-device` | `vMAJOR.MINOR.PATCH`, e.g. `v1.1.3` | `model.json`, `tfidf.pkl`, `meta.json`, `manifest.json`, `README.txt`; after v1.1.3 also `champion_metrics.json` (the gate's reference) |
 
 Every version stays, so a rollback deploys an older one. A matching model that decides like the
 newest one is not published again. The router is published once for each commit that changes the
@@ -213,7 +213,7 @@ gcloud secrets add-iam-policy-binding vigil-jwt-secret --project $P --member $SA
 
 Watchlist e-mails (the confirmation link and the weekly digest, `api/watchlist.py`,
 `api/digest.py`): Gmail SMTP secrets and a Cloud Scheduler job that starts the Cloud Run job
-`vigil-md-digest` on Mondays. The service and the job read the two secrets, and a deploy that
+`vigil-md-digest` on Wednesdays (04:00 New York time). The service and the job read the two secrets, and a deploy that
 names a missing secret fails, so they must exist before the first deploy with the watchlist. In
 this project both were created on 1 Dec 2026 (a Gmail account used only for the site, accessor
 only for the runtime account) and a test e-mail was sent with them.
@@ -250,14 +250,14 @@ new version at its next run; for the website, deploy a new revision to be sure i
 `run.invoker` grant below fails until the job exists. Then, once by hand:
 
 ```bash
-# Mondays 08:00 New York time; the scheduler calls the job's :run with the runtime account
+# Wednesdays 04:00 New York time; the scheduler calls the job's :run with the runtime account
 gcloud services enable cloudscheduler.googleapis.com --project $P
 gcloud run jobs add-iam-policy-binding vigil-md-digest --region $R --project $P --member $SA --role roles/run.invoker
 gcloud scheduler jobs create http vigil-md-digest-weekly --location $R --project $P \
-  --schedule "0 8 * * 1" --time-zone "America/New_York" --http-method POST \
+  --schedule "0 4 * * 3" --time-zone "America/New_York" --http-method POST \
   --uri "https://run.googleapis.com/v2/projects/$P/locations/$R/jobs/vigil-md-digest:run" \
   --oauth-service-account-email vigil-md-chatbot@$P.iam.gserviceaccount.com
-# Test now, instead of waiting for Monday; the log says how many were sent
+# Test now, instead of waiting for Wednesday; the log says how many were sent
 gcloud run jobs execute vigil-md-digest --region $R --project $P --wait
 ```
 
@@ -284,8 +284,10 @@ Settings → Secrets and variables → Actions (names only; values are not store
 
 - **Variables:** `GCP_WIF_PROVIDER`, `GCP_PUBLISH_SA`, `GCP_DEPLOY_SA`, `GCP_MONITOR_SA`,
   `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT`, `GCP_PROJECT_ID`.
-- **Secrets** (result e-mails): `SMTP_USER`, `SMTP_PASSWORD` (a Gmail app password),
-  `ALERT_EMAIL_TO`.
+- **Secrets** (result e-mails): `SMTP_USER`, `SMTP_PASSWORD` (a Gmail app password, `github-actions`,
+  of the digest's Gmail account), `ALERT_EMAIL_TO`. Set on 2026-12-04; before that they were missing,
+  so the training-result and drift e-mails were skipped (the runs only logged "e-mail skipped").
+  Airflow sends from the same account with its own app password (`AIRFLOW__SMTP__*` in `.env`).
 
 A workflow whose variables are missing says so on its run page and skips the steps that need
 them.
@@ -373,6 +375,8 @@ becomes training data.
 
 ## 8. Notifications [§5.5]
 
+Alert e-mails (Airflow, `model-training`, `matching-monitoring`) come from the sender name **Vigil MD Alerts**; the weekly digest comes from **Vigil MD**.
+
 | When | Who is told, how |
 |---|---|
 | Matching retraining started | e-mail from Airflow (`VIGIL_ALERT_EMAIL_TO`); a run skipped by the cooldown is logged to ELK only |
@@ -382,7 +386,7 @@ becomes training data.
 | Router drift | GitHub issue and the failed-run e-mail |
 | A failed task or workflow run | Airflow failure e-mail; GitHub e-mails the person who pushed |
 | The site's health check fails | Cloud Monitoring alert e-mail |
-| A user's watchlist has new reports or recalls (weekly, Mondays) | e-mail to the user's confirmed address from the `vigil-md-digest` job, with a PDF of at most 20 pages; nothing new, no e-mail |
+| A user's watchlist has new reports or recalls (weekly, Wednesdays 04:00 New York time) | e-mail to the user's confirmed address from the `vigil-md-digest` job, with a PDF of at most 20 pages; nothing new, no e-mail |
 
 ## 9. Environment configuration [§6.4]
 

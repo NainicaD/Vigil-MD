@@ -2,10 +2,19 @@
 
 Changes to the data pipeline, newest first. Issue numbers (#) refer to [`docs/issue.md`](docs/issue.md). Open issues and pending work for the whole project are in [`../ISSUES.md`](../ISSUES.md).
 
+## 2026-12-04 — An unreachable GUDID feed no longer blocks the daily run
+
+- **`check_manifest`** treats GUDID as unchanged for a run when NLM's feed cannot be reached, and still fetches the changed openFDA sources (#19). On 2026-12-04 a new recall export waited because NLM timed out.
+
 ## 2026-12-03 — Retraining triggers: fresh features, one shared cooldown
+
+- **The retraining loop ran end to end live** (on `vigil_md_dev`, test package): the weekly check started a retraining, `model-training` rebuilt the features from PROD, passed the gate and published `matching-same-device-test` v0.0.1, and `sync_bundle` downloaded it with its `champion_metrics.json`. The retrained `model.json` and `tfidf.pkl` are byte-identical to v1.1.3.
+- **The bundle e-mail names the package**: "Matching model matching-same-device v1.1.3 now in use", with "TEST: " in front for any other package.
 
 - **A retraining started by the matching DAGs rebuilds the features from current PROD** (`refresh_data=true` in `dispatch_body`); before, it reused the cached features and ended as "no change". The labels stay `label_set_v2`.
 - **The data-drift trigger** (`matching-monitoring.yml`) **now respects the same 7-day cooldown** as the DAGs and e-mails the team the drift and the decision (`ci/drift_email.py`).
+- **The model gate compares with the newest published model** (T2): `s11` puts `champion_metrics.json` in every bundle and CI gates against the newest version's file (`ci/gate.py --champion-from-registry`); before, the committed v1.1.0 numbers were never updated. **`sync_bundle` downloads every file `manifest.json` lists** (`bundle_files`), so a bundle with the new file is not rejected as damaged.
+- **Score-drift baseline for v1.1.3** (`reports/score_baseline.json`, from the 2026-12-01 full prod run). Since the switch to v1.1.3, `check_drift` had skipped `score_psi` (baseline from v1.1.0); the score histogram is identical, because v1.1.3 has v1.1.0's model files.
 
 ## 2026-12-02 — Matching-model links on PROD, with possible matches
 

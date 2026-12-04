@@ -15,6 +15,7 @@ import os
 import re
 import smtplib
 from email.mime.text import MIMEText
+from email.utils import formataddr
 from html import escape as html_escape
 from pathlib import Path
 
@@ -70,7 +71,7 @@ def send(subject: str, html: str) -> bool:
         print("e-mail skipped: SMTP_USER, SMTP_PASSWORD or ALERT_EMAIL_TO is not set")
         return False
     msg = MIMEText(html, "html")
-    msg["Subject"], msg["From"], msg["To"] = subject, user, to
+    msg["Subject"], msg["From"], msg["To"] = subject, formataddr(("Vigil MD Alerts", user)), to   # the sender shows as "Vigil MD Alerts <address>", easy to tell apart from the weekly digest ("Vigil MD")
     try:
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as s:
             s.starttls()

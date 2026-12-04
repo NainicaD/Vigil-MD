@@ -15,8 +15,12 @@ Where it is kept (the same place as the accounts, see api/auth.py):
 - Otherwise (laptop, tests): SQLite (SqliteHistory), in memory unless VIGIL_USER_DB names a file.
   Its column is still called username but holds the uid.
 
-Known limitation: an entry still being written when the user deletes their history (a few
-milliseconds after the previous request) can land after the delete and show up again.
+Entries are written after the reply is sent (a background task). WriteGuard keeps such a late
+write from bringing an entry back after the user deleted their history: a write remembers the
+account's delete count when it is scheduled and is skipped if a delete happened since; a write and
+a delete of the same account never run at the same time. This holds within one server process.
+Known limitation: with two Cloud Run instances, a write on one and a delete on the other within the
+same few milliseconds can still leave one entry behind (the next delete removes it).
 """
 from __future__ import annotations
 
@@ -36,6 +40,43 @@ _MAX_MS = 10 ** 14
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class WriteGuard:
+    """Orders history writes and deletes per account within this process (see the module text).
+    A fixed set of locks (a uid always maps to the same one), so memory does not grow with users;
+    the delete counts are kept only for accounts that deleted something."""
+
+    STRIPES = 64
+
+    def __init__(self):
+        self._locks = [threading.Lock() for _ in range(self.STRIPES)]
+        self._deletes: dict[str, int] = {}
+
+    def _lock(self, uid: str) -> threading.Lock:
+        return self._locks[hash(uid) % self.STRIPES]
+
+    def ticket(self, uid: str) -> int:
+        """Taken when a write is scheduled: the account's delete count at that moment."""
+        with self._lock(uid):
+            return self._deletes.get(uid, 0)
+
+    def write(self, uid: str, ticket: int, do_write) -> bool:
+        """Runs do_write() unless the account's history was deleted after the ticket was taken.
+        Returns whether it ran."""
+        with self._lock(uid):
+            if self._deletes.get(uid, 0) != ticket:
+                return False
+            do_write()
+            return True
+
+    def delete(self, uid: str, do_delete):
+        """Runs do_delete() while no write of this account runs; afterwards, writes scheduled
+        before it are skipped. A failed delete changes nothing, so those writes still happen."""
+        with self._lock(uid):
+            result = do_delete()
+            self._deletes[uid] = self._deletes.get(uid, 0) + 1
+            return result
 
 
 class SqliteHistory:
