@@ -2,10 +2,12 @@
 
 SQL is checked as text; BigQuery is a fake client and the logger is captured (no GCP, no Logstash).
 """
+import ast
 import json
 import re
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -103,10 +105,21 @@ def test_possible_count_counts_reported_devices_under_two_or_more_site_devices()
     assert not re.search(r"\b(INSERT|DELETE|UPDATE|MERGE|CREATE|DROP)\b", sql)
 
 
+S12 = (Path(__file__).resolve().parents[2]
+       / "Model-Development" / "matching" / "scripts" / "s12_score_pairs.py")
+
+
+def _s12_link_kind_order():
+    # ast, not import: s12 puts Model-Development/matching on sys.path and imports its own
+    # `scripts` package, which clashes with Data-Pipeline's `scripts` (and needs pandas, pyarrow)
+    tree = ast.parse(S12.read_text())
+    return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                and any(getattr(t, "id", None) == "LINK_KIND_ORDER" for t in n.targets))
+
+
 def test_kind_order_is_the_same_as_s12():
-    # Model-Development/matching/scripts/s12_score_pairs.py LINK_KIND_ORDER (the UDI check applies it)
-    assert M.LINK_KIND_ORDER == ["same_model_key", "maude_model_eq_gudid_catalog",
-                                 "maude_catalog_eq_gudid_model", "catalog_eq_catalog"]
+    # the UDI check (s14) picks one link per reported device with s12's order, the warehouse with this one
+    assert M.LINK_KIND_ORDER == _s12_link_kind_order()
 
 
 def test_full_run_deletes_every_model_link():

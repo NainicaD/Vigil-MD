@@ -377,6 +377,33 @@ published model into use. The router is retrained by a person on purpose: its tr
 generated questions and its test set is hand-written, so new traffic needs review before it
 becomes training data.
 
+### 7.1 Validation: the live test of 3 Dec 2026
+
+The matching loop ran once end to end on `vigil_md_dev`, with the test package
+`matching-same-device-test` so that prod could not change (how to repeat it:
+[`MATCHING_RUNBOOK.md`](../Data-Pipeline/docs/MATCHING_RUNBOOK.md) section 8b).
+
+| Step | What happened |
+|---|---|
+| Trigger | `vigil_md_matching_check` with `retrain_precision` 1.0 (dev measured 0.992) started `model-training` |
+| Run | [`model-training` run 47169233059](https://github.com/NainicaD/Vigil-MD/actions/runs/47169233059), 3 Dec, commit `bcb7c0f`: jobs `test`, `smoke-train` and `train` succeeded |
+| Fresh data | features rebuilt from current PROD; labels stay `label_set_v2` (new labels need a human review) |
+| Training | released recipe `xgb_no_match_kind`: test precision 0.9925, recall 0.9654 |
+| Validation | the gate passed every check |
+| Publish | `matching-same-device-test` v0.0.1 uploaded with `champion_metrics.json`, annotated with the commit and the MLflow run |
+| Taken into use | `sync_bundle`, run by hand for the test package, downloaded v0.0.1 with its `champion_metrics.json`; the bundle prod uses did not change |
+
+What this test does not show:
+- **The gate compared with the committed v1.1.0 numbers**, not with a registry version: the test
+  package had no `champion_metrics.json` yet. A second test run would read v0.0.1's file.
+- **No better model**: the retrained `model.json` and `tfidf.pkl` are byte-identical to v1.1.3
+  (same labels and recipe). The run shows the loop works and the training is reproducible, not
+  an improvement.
+- **The rejection path did not run live** (the gate passed). It is covered by unit tests in
+  `Model-Development/matching/tests/test_gate.py`: the gate fails on a broken floor, a model worse
+  than the champion, a bias gap or a different IE gate, and
+  `test_publish_refuses_when_the_gate_did_not_pass` checks that nothing is published then.
+
 ## 8. Notifications [§5.5]
 
 Alert e-mails (Airflow, `model-training`, `matching-monitoring`) come from the sender name **Vigil MD Alerts**; the weekly digest comes from **Vigil MD**.

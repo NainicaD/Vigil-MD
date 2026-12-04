@@ -87,6 +87,7 @@ Last reviewed: 2026-12-04.
 
 ### Team (owners as assigned on 2026-11-27)
 
-- [ ] Hitika: a test that `LINK_KIND_ORDER` is the same in `load_model_links.py` and s12; remaining deployment items (firewalls).
+- [x] Hitika: a test that `LINK_KIND_ORDER` is the same in `load_model_links.py` and s12 (it reads s12's list, 2026-12-04); firewalls decided: no load balancer, Cloud Armor or VPC for now ([`deployment/README.md`](Model-Development/chatbot/deployment/README.md), "What this does not do").
 - [ ] Abhishek: data poisoning; encryption at rest and in transit; key management (Cloud KMS); sensitivity analysis and random attacks.
-- [ ] Satwik: validating retraining; horizontal against vertical scaling (now at most 2 instances, 1 vCPU).
+- [x] Satwik: validating retraining (the live test of 3 Dec, [`Deployment/README.md`](Deployment/README.md) section 7.1).
+- [ ] Satwik: horizontal against vertical scaling (now at most 2 instances, 1 vCPU).
