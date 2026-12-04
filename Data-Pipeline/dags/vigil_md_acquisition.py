@@ -142,14 +142,26 @@ def check_manifest(**context):
         else:
             log.info("%s unchanged: %s", endpoint, new_date)
 
-    # Also check GUDID via RSS (same picker as the fetch; raises if no dated release)
+    # Also check GUDID via NLM's RSS feed (same picker as the fetch). If NLM cannot be reached
+    # (timeout, connection error, HTTP error such as 504), GUDID counts as unchanged for this run
+    # and the openFDA sources still load; the state is not touched, so the next run checks again.
+    # A feed that answers but has no dated release still raises (no guessed snapshot, issue #6).
     from scripts.acquisition.gudid_release import RSS_URL, pick_latest_gudid
-    _, snapshot = pick_latest_gudid(requests.get(RSS_URL, timeout=30).content)
-    if snapshot != state.get("gudid_snapshot"):
-        log.info("GUDID changed: %s → %s", state.get("gudid_snapshot"), snapshot)
-        changed.append("gudid")
+    try:
+        resp = requests.get(RSS_URL, timeout=30)
+        problem = None if getattr(resp, "status_code", 200) == 200 else f"HTTP {resp.status_code}"
+    except Exception as e:  # pylint: disable=broad-except
+        resp, problem = None, type(e).__name__
+    if problem:
+        log.warning("GUDID feed unreachable (%s): GUDID treated as unchanged this run "
+                    "(last snapshot %s); it is checked again next run", problem, state.get("gudid_snapshot"))
     else:
-        log.info("GUDID unchanged: %s", snapshot)
+        _, snapshot = pick_latest_gudid(resp.content)
+        if snapshot != state.get("gudid_snapshot"):
+            log.info("GUDID changed: %s → %s", state.get("gudid_snapshot"), snapshot)
+            changed.append("gudid")
+        else:
+            log.info("GUDID unchanged: %s", snapshot)
 
     if changed:
         log.info("Changes detected — fetching: %s", ", ".join(changed))

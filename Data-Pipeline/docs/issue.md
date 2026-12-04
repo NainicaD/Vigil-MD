@@ -160,3 +160,12 @@ Found in a review of `dags/vigil_md_acquisition.py` and `scripts/acquisition/fet
 - **Backfill (2026-11-21):** `scripts/warehouse/backfill_last_known.py --from-ingest-date 2026-11-03` (the staging partition before the blanking): column added, 1,391,268 rows restored in one transaction with a row-count check (UPDATE 6.6 GB). After it: 62.1% of 21,532,670 rows have a UDI-DI; `udi_di_removed_at` = 2026-11-18 03:38 UTC (the 17 Nov load) on those rows. About 10k of the blanked rows had no UDI-DI on 2026-11-03 either and stay blank.
 - **Model:** the matcher does not use the UDI-DI as a feature (banned) and its label set (snapshot 2026-11-07) predates the blanking, so no retraining is needed. Rebuild the matching monitor's baseline (built 2026-11-20, from blanked data).
 - **Tests:** `tests/test_merge_prod.py`, `tests/test_schemas.py`, `tests/test_backfill_last_known.py`.
+
+## 19. An unreachable GUDID feed stopped the whole acquisition run — Fixed 2026-12-04
+
+- **Where:** `dags/vigil_md_acquisition.py`, `check_manifest`.
+- **Problem:** `check_manifest` asks NLM's AccessGUDID RSS feed for the newest GUDID release after the openFDA export dates. On 2026-12-04 NLM did not answer (504 Gateway Timeout, then read timeouts), so the task failed after its retries and the run ended. openFDA had a new recall export that day (2026-11-30 → 2026-12-04); it was not fetched, because the branch never ran. One source's outage blocked all four.
+- **Fix:** if the feed cannot be reached (timeout, connection error, HTTP status other than 200), GUDID counts as unchanged for that run, a warning is logged ("GUDID feed unreachable"), and the changed openFDA sources are still fetched. The saved state is not touched, so the next run checks GUDID again. A feed that answers but lists no dated release still fails the task (#6: no guessed snapshot).
+- **Tests:** `test_an_unreachable_gudid_feed_*` (timeout and HTTP 504; with and without an openFDA change). They fail on the old code.
+- **Limit:** if NLM stays unreachable for weeks, GUDID stays at the last snapshot without an error; the warning is in each run's `check_manifest` log.
+
