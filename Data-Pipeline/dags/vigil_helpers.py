@@ -130,7 +130,7 @@ def send_email(subject: str, html: str) -> bool:
 
     msg = MIMEText(html, "html")
     msg["Subject"] = subject
-    msg["From"] = formataddr(("Vigil MD alerts", smtp_user))   # the sender shows as "Vigil MD alerts <address>", easy to tell apart from the weekly digest ("Vigil MD")
+    msg["From"] = formataddr(("Vigil MD Alerts", smtp_user))   # the sender shows as "Vigil MD Alerts <address>", easy to tell apart from the weekly digest ("Vigil MD")
     msg["To"] = to
     try:
         with smtplib.SMTP("smtp.gmail.com", 587) as s:

@@ -72,7 +72,7 @@ def test_with_the_secrets_it_sends_one_message(tmp_path, monkeypatch, capsys):
     assert de.main(["--summary", str(tmp_path / "s.md")]) == 0
     (msg,) = _FakeSMTP.sent
     assert msg["To"] == "team@example.com" and "7-day cooldown" in msg["Subject"]
-    assert msg["From"] == "Vigil MD alerts <bot@example.com>"
+    assert msg["From"] == "Vigil MD Alerts <bot@example.com>"
     assert "pw" not in capsys.readouterr().out                 # the password never reaches the log
 
 

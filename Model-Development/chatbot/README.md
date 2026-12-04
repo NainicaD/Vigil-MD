@@ -843,8 +843,8 @@ e-mail a week about them.
   these e-mails" or delete the account. Not covered by the 15-day history rule.
 - **Confirmation e-mails are limited** to 3 an hour per account, counted in memory per running
   server. The e-mail asks for nothing and says to ignore it if unexpected.
-- **Runs:** Cloud Run job `vigil-md-digest` (`python -m api.digest`), started on Mondays by Cloud
-  Scheduler; setup in [Deployment/README.md](../../Deployment/README.md).
+- **Runs:** Cloud Run job `vigil-md-digest` (`python -m api.digest`), started on Wednesdays at 04:00
+  New York time by Cloud Scheduler (`vigil-md-digest-weekly`, set up on 2026-12-04); setup in [Deployment/README.md](../../Deployment/README.md).
 - **Mail:** Gmail SMTP (`SMTP_USER`, `SMTP_PASSWORD`, an app password). `VIGIL_MAIL_OUTBOX=<folder>`
   writes `.eml` files instead of sending: use it on a laptop.
 

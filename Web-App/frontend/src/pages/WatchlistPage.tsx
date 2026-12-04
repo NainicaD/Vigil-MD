@@ -25,7 +25,7 @@ function EmailStatus({ list }: { list: Watchlist }) {
   if (email) {
     return (
       <p role="status">
-        Weekly e-mail on: every Monday to <b>{email}</b>, what is new for your watchlist.
+        Weekly e-mail on: every Wednesday to <b>{email}</b>, what is new for your watchlist.
       </p>
     );
   }

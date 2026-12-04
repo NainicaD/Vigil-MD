@@ -227,7 +227,7 @@ def test_send_email_names_the_sender_vigil_md_alerts(monkeypatch):
     import smtplib
     monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
     assert H.send_email("s", "<p>h</p>") is True
-    assert sent[0]["From"] == "Vigil MD alerts <bot@example.com>"
+    assert sent[0]["From"] == "Vigil MD Alerts <bot@example.com>"
 
 
 def test_send_email_skips_without_settings(monkeypatch, caplog):
