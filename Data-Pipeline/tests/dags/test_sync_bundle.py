@@ -410,7 +410,7 @@ def test_an_empty_bundle_param_uses_the_newest_published_one(monkeypatch, new, m
     H.choose_bundle(params={"bundle": "", "bundle_package": "matching-same-device-test"},
                     ti=FakeTaskInstance(), run_id="manual__1")
     assert seen == ["matching-same-device-test"]
-    assert sent == ["[Vigil-MD] Matching model v0.0.1 now in use"] * mails   # only a new download
+    assert sent == ["[Vigil-MD] TEST: Matching model matching-same-device-test v0.0.1 now in use"] * mails   # only a new download
 
 
 def test_a_registry_error_is_e_mailed_not_only_logged(monkeypatch):
@@ -449,10 +449,16 @@ def test_a_pinned_folder_that_is_missing_or_damaged_fails_the_task(monkeypatch, 
 
 def test_the_now_in_use_message_names_the_version_and_the_way_back():
     subject, html = H.build_bundle_message("v1.1.3", "matching-same-device", "vigil_md_matching", "manual__1")
-    assert subject == "[Vigil-MD] Matching model v1.1.3 now in use"
+    assert subject == "[Vigil-MD] Matching model matching-same-device v1.1.3 now in use"
     assert "matching-same-device v1.1.3" in html and "manual__1" in html
     assert "re-scores" in html and "drift" in html and "<code>bundle</code>" in html
     assert "<code>vigil_md_matching_bundle</code>" in html
+
+
+def test_a_test_package_is_marked_as_a_test_in_the_subject():
+    # 2026-12-03: "Matching model v0.0.1 now in use" from a dev test read like a prod change
+    subject, _ = H.build_bundle_message("v0.0.1", "matching-same-device-test", "vigil_md_matching", "manual__1")
+    assert subject == "[Vigil-MD] TEST: Matching model matching-same-device-test v0.0.1 now in use"
 
 
 def test_tasks_use_the_folder_sync_bundle_chose_unless_one_was_set():

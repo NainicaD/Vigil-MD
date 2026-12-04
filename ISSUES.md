@@ -19,6 +19,7 @@ Last reviewed: 2026-12-03.
 | Parallel fetch tasks can overwrite `manifests/manifest_state.json` ([#5](Data-Pipeline/docs/issue.md)) | A lost export date makes the next run fetch again; no data is corrupted | Write with `if_generation_match` and retry |
 | One BigQuery load job per file ([#17](Data-Pipeline/docs/issue.md)) | A full load (`vigil_md_full_load`) can exceed the daily query quota; daily MAUDE loads only changed reports | One load job per run ("B") |
 | GUDID lists one product line under several labeler names (for example PENTAX, four names) | Its reports become possible matches on several device pages instead of being counted on one | Group site devices across labeler names |
+| GUDID lists variants of one product as separate brands ending in a bracketed number (for example "Dexcom G7 GSS", "(1)", "(160)", "(161)") | Each becomes its own site device with its own page and counts; suggested questions skip such names since 3 Dec | Ignore a trailing "(number)" in the device grouping key, together with the labeler grouping above (changes device ids: summary and index rebuild, watchlists checked) |
 
 ### Matching model
 
@@ -26,7 +27,6 @@ Last reviewed: 2026-12-03.
 |---|---|---|
 | The weekly UDI check (s14) measures model groups | Precision per site device, after the possible-match split, is not measured yet | Score s14 per site device |
 | Gate rules C1 and M1 were written from the errors they fix, and there is one hand-labelled sheet | The hand-sheet precision (1.000) and the UDI-check 0.992 are optimistic | A second, independent hand-labelled sheet |
-| The retraining loop has not run end to end live | Training, the gate, publishing and `sync_bundle`'s switch to v1.1.3 ran live; the Airflow trigger, the shared 7-day cooldown, the drift trigger and its e-mail are covered by tests only | One live loop on `vigil_md_dev` (T7) |
 
 ### Assistant (router and answers)
 
@@ -46,12 +46,13 @@ Last reviewed: 2026-12-03.
 | The search index is built only at deploy | Search lists and the recall finder can be days behind the device pages (daily tables) | Scheduled index rebuild after the daily summary build |
 | Accounts have no password reset or e-mail confirmation of the account address | A forgotten password means a new account | Reset by e-mail |
 | Log-in, sign-up and confirmation-e-mail limits are counted in memory, per instance and per address | Users on one network share the limits; a restart resets the counts; any logged-in account can have 3 confirmation e-mails an hour sent to any address | Shared counter (for example in the users bucket) |
-| A history entry still being written when the user deletes the history can reappear | Rare (a few milliseconds after the previous request) | Make the delete wait for writes still in progress |
+| With two Cloud Run instances, a history entry written on one instance in the same few milliseconds as a delete on the other can survive the delete | Very rare; within one instance a late write is skipped since 3 Dec (`WriteGuard`); the next delete removes it | A delete marker in the users bucket that writes check |
 | The budget "vigil-md credits" covers this project only | The credits are shared by three projects | Extend the budget to all three projects |
 | `router-monitoring.yml` checks only when the repository variable `GCP_MONITOR_SA` is set | Without it the daily run passes without checking | Confirm the variable is set |
 | Question text is not stored | Router drift on real questions cannot be reviewed from text | Storing it needs notice to users, redaction, expiry and a privacy review first; search terms are already in Cloud Run's request log |
 | No cleanup rule for the `vigil-md` image repository | Images accumulate | A rule that keeps the images of rollback revisions |
 | Phone-width layout works but is not designed in detail; `src/mocks/` holds made-up example responses | Cosmetic | Design pass; real example responses |
+| The recall finder's table is wider than its card on a laptop with the real data (long product and reason texts) | It scrolls sideways; "Recall number" is out of view at first | Cut the product text like the reason, or hide a column on narrower screens |
 | The deployment has not been replicated on a fresh machine | Replication steps in [`Deployment/README.md`](Deployment/README.md) are untested end to end | Run them on a clean machine |
 | The app is slower and uses more memory than on 30 Nov (load test of 3 Dec, [`Deployment/Load-Testing/README.md`](Deployment/Load-Testing/README.md)) | Search and the recall finder carry about 40 visitors in run A instead of 60; the largest Excel file (all recalls) timed out (504) with 5 at once and with 3 during 50 visitors; memory peaked at 89 % of 2 GiB; a cold start plus that file took 57.4 s of the 60 s. The SQLite fix holds: no server errors, no wrong files | Find the cause: #69 (per-thread connections), router B or #77/#78. A local run of `8a11b57` and `14c3acd` with the same visitors, after the demo days (8 Dec) |
 
@@ -66,12 +67,14 @@ Last reviewed: 2026-12-03.
 - [ ] Set the BigQuery daily quota back to 52,429 MiB by 2026-12-04 (raised to 0.1 TiB for the 2 Dec rollout).
 - [ ] Run the weekly matching check and regenerate `MODEL_METRICS.md`.
 - [ ] Disable version 1 of the secret `vigil-smtp-password`.
+- [ ] Send the alerts from the digest's Gmail account too, with one app password per system: Airflow (`AIRFLOW__SMTP__*` in `.env`, then recreate the containers) and GitHub (repository secrets `SMTP_USER`, `SMTP_PASSWORD`); then delete the old app password.
 - [ ] A teammate on another network signs up and logs in on the live site.
 - [ ] Check one router event in Logs Explorer (trace field format).
-- [ ] Renew `VIGIL_GITHUB_TOKEN` before it expires (30 to 60 days from 2026-11-24).
+- [ ] Renew `VIGIL_GITHUB_TOKEN` (the fine-grained token `vigil-md-retrain-trigger`) before it expires on 2026-12-24.
 - [ ] `npm audit` fixes for dev-only packages after 2026-12-11 (two-week rule for new versions).
 - [x] Remove the load-test service `vigil-md-loadtest`, its image and the local worktree when no longer needed.
 - [ ] Delete the branch `matching-backfill-ready` after Hitika confirms nothing is left on her copy.
+- [ ] After the demo: delete the test package `matching-same-device-test` (v0.0.1, from the retraining test of 3 Dec) from Artifact Registry and the folder `Model-Development/matching/models/matching-same-device-test-v0.0.1`.
 
 ### Demo days (7 and 8 December)
 

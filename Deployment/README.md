@@ -373,6 +373,8 @@ becomes training data.
 
 ## 8. Notifications [§5.5]
 
+Alert e-mails (Airflow, `model-training`, `matching-monitoring`) come from the sender name **Vigil MD alerts**; the weekly digest comes from **Vigil MD**.
+
 | When | Who is told, how |
 |---|---|
 | Matching retraining started | e-mail from Airflow (`VIGIL_ALERT_EMAIL_TO`); a run skipped by the cooldown is logged to ELK only |

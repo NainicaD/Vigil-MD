@@ -195,3 +195,13 @@ def test_starters_are_built_once_per_index_and_day(con):
     assert len(router.seen) == n                                      # kept, not rebuilt
     SG.starters(index, router, today=dt.date(2027, 1, 2))
     assert len(router.seen) > n                                       # a new day: rebuilt (names 2026)
+
+
+@pytest.mark.parametrize("name, ok", [
+    ("Dexcom G7 GSS (161)", False), ("Dexcom G7 GSS (1)", False), ("Pump ( 2 )", False),
+    ("Dexcom G7 GSS", True), ("Pump (Model X) 2", True), ("MiniMed 780G", True),
+    ("FreeStyle Libre (Reader)", True), ("Lead 5076 (52 cm)", True),
+])
+def test_variant_names_ending_in_a_bracketed_number_are_not_suggested(name, ok):
+    # GUDID variants such as "Dexcom G7 GSS (161)" read like codes in an example question
+    assert SG._ok_name(name) is ok
