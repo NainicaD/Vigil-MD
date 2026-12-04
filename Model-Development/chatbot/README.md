@@ -803,8 +803,9 @@ on the site works without one; an account adds a History page.
 - **Online without `VIGIL_JWT_SECRET`** accounts are switched off (503 "Accounts are not available
   right now"), an error is logged, `/api/health` reports `"accounts": false`, and the deploy check
   fails that revision. The rest of the site keeps working. On a laptop a random key is used.
-- **Sessions:** the login token is kept in memory only, so a reload logs out (no cookie, on
-  purpose).
+- **Sessions:** the website keeps the login token in the tab's `sessionStorage` (since
+  2026-12-04): a reload keeps the user logged in; closing the tab (unless the browser restores
+  tabs) or the token's expiry ends it. No cookie; the API is unchanged.
 
 ```bash
 VIGIL_BQ_DATASET=vigil_md_dev VIGIL_USER_DB=/tmp/vigil-users.db VIGIL_JWT_SECRET=local-test-secret \

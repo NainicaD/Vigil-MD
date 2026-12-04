@@ -93,7 +93,8 @@ npm run build       # must also pass
 ```
 
 ESLint also blocks, as errors: `console` calls (questions can contain health details),
-`localStorage` / `sessionStorage`, and `dangerouslySetInnerHTML` (no raw HTML from responses).
+`localStorage` / `sessionStorage` (with or without `window.`; the one exception is the log-in
+session in `src/auth/authStore.ts`), and `dangerouslySetInnerHTML` (no raw HTML from responses).
 
 ## Pages
 
@@ -108,9 +109,14 @@ ESLint also blocks, as errors: `console` calls (questions can contain health det
 | Create an account | `/register` | Username (3–20 letters, numbers, `.` `_` `-`), optional full name, password (8+ characters) and confirmation. The form is checked before sending, with the same rules as the API, and the first problem is focused. A new account is logged in straight away. Above the form, what an account keeps (the same notice as on History). |
 | History | `/history` | Logged in: what is kept (questions with answers, device pages, searches; only you see it; deleted after 15 days), then **Questions you asked** (with **Show the answer** and **Ask again**), **Device pages you opened** and **Searches you used**, newest first, each page or search once. **Delete my history…** asks for confirmation; **Delete my account** asks for the password, then logs out. Logged out: *"Log in to see the questions you asked and the pages you opened."* |
 
-**Accounts.** The header shows **Log in**, or *"Signed in as …"* and **Log out**. The token is
-kept in memory only, like the chat (§7): reloading the page logs you out, and the session ends
-when the token expires (60 minutes by default). Nothing on the site requires logging in; an
+**Accounts.** The header shows **Log in**, or *"Signed in as …"* and **Log out**. The token and
+the user's name are kept in this tab's `sessionStorage`: a reload keeps you logged in, closing
+the tab logs you out (a browser that restores tabs after a restart can restore it too), and the
+session always ends when the token expires (60 minutes by default). After a reload the token is
+checked once with `GET /api/auth/me`; if the API rejects it (account deleted, token no longer
+valid) you are logged out. Questions and the chat are still kept in memory only. The trade-off
+against the earlier memory-only token: a script running on the page could read the token while
+it is valid ([`ISSUES.md`](../../ISSUES.md)). Nothing on the site requires logging in; an
 account only adds the History page. The notice text is in `src/auth/privacy.ts`.
 In mock mode accounts last until reload, and one example account exists:
 **demo** / **password123**.
