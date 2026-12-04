@@ -6,7 +6,7 @@ import { HISTORY_PRIVACY } from "../auth/privacy";
 import {
   FULL_NAME_MAX_LENGTH,
   PASSWORD_HINT,
-  USERNAME_HINT,
+  usernameChecks,
   validateRegister,
   type RegisterErrors,
   type RegisterForm,
@@ -108,16 +108,30 @@ export function RegisterPage() {
             {...describe("username", true)}
             className="input"
             value={form.username}
-            onChange={set("username")}
+            onChange={(e) => {
+              set("username")(e);
+              // A fixed username loses its old error as soon as it meets the rules.
+              if (errors.username && usernameChecks(e.target.value).every((c) => c.met)) {
+                setErrors((old) => ({ ...old, username: undefined }));
+              }
+            }}
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}
             maxLength={20}
             autoFocus
           />
-          <p id={`${FIELD_IDS.username}-hint`} className="field-hint">
-            {USERNAME_HINT}
-          </p>
+          <ul id={`${FIELD_IDS.username}-hint`} className="rule-list" aria-label="Username rules">
+            {usernameChecks(form.username).map((check) => (
+              <li key={check.id} className={check.met ? "rule met" : "rule"}>
+                <span className="rule-mark" aria-hidden="true">
+                  {check.met ? "✓" : "○"}
+                </span>
+                {check.label}
+                <span className="visually-hidden">{check.met ? " (done)" : " (not yet)"}</span>
+              </li>
+            ))}
+          </ul>
           {fieldError("username")}
         </div>
 
