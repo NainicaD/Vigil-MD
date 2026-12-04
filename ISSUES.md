@@ -6,7 +6,7 @@ READMEs describe what is built and how it works; anything still open is listed h
 - Data pipeline issue history (numbered, with fixes): [`Data-Pipeline/docs/issue.md`](Data-Pipeline/docs/issue.md)
 - Data pipeline changes: [`Data-Pipeline/CHANGELOG.md`](Data-Pipeline/CHANGELOG.md)
 
-Last reviewed: 2026-12-03.
+Last reviewed: 2026-12-04.
 
 ---
 
@@ -43,7 +43,7 @@ Last reviewed: 2026-12-03.
 
 | Issue | Effect | Fix idea |
 |---|---|---|
-| The search index is built only at deploy | Search lists and the recall finder can be days behind the device pages (daily tables) | Scheduled index rebuild after the daily summary build |
+| The search index is built only at deploy, and at most once a week (cache key per ISO week) | Search lists and the recall finder can be days behind the device pages (daily tables); on 4 Dec they showed 2 Dec. For a fresh index now: delete the cache entry `search-index-…-<week>` and run `chatbot-publish` by hand from `main` | Scheduled index rebuild after the daily summary build |
 | Accounts have no password reset or e-mail confirmation of the account address | A forgotten password means a new account | Reset by e-mail |
 | Log-in, sign-up and confirmation-e-mail limits are counted in memory, per instance and per address | Users on one network share the limits; a restart resets the counts; any logged-in account can have 3 confirmation e-mails an hour sent to any address | Shared counter (for example in the users bucket) |
 | With two Cloud Run instances, a history entry written on one instance in the same few milliseconds as a delete on the other can survive the delete | Very rare; within one instance a late write is skipped since 3 Dec (`WriteGuard`); the next delete removes it | A delete marker in the users bucket that writes check |

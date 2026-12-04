@@ -82,7 +82,8 @@ On every push to `main` that changes the chatbot or the website:
 3. ONNX check: the served encoder must decide like the trained one.
 4. **Publish** the approved router to Artifact Registry (skipped if that version exists).
 5. **Pull the latest model from the registry** (`publish.py --download`, checksums verified),
-   rebuild the search index when needed, build and push the image.
+   rebuild the search index when needed (at most once a week, or when `device_search/` changes),
+   build and push the image.
 6. **Deploy** a new revision with no traffic, run `api/deploy_check.py` on it (health, router
    version, index, a search), then move all traffic to it. A failed check leaves the previous
    revision serving. A file `Model-Development/chatbot/deployment/HOLD` keeps traffic where it
@@ -116,7 +117,7 @@ matching model's redeploy.
 | Workflow | Trigger | What it does | Deploys |
 |---|---|---|---|
 | [`tests.yml`](../.github/workflows/tests.yml) | every pull request; push to `main` | data pipeline, chatbot and website tests; router retrain and regression gate; ONNX check | nothing |
-| [`chatbot-publish.yml`](../.github/workflows/chatbot-publish.yml) | push to `main` (chatbot, website); by hand | section 3.1 | router + website to Cloud Run |
+| [`chatbot-publish.yml`](../.github/workflows/chatbot-publish.yml) | push to `main` (chatbot, website); by hand (deploys only from `main`) | section 3.1 | router + website to Cloud Run |
 | [`model-training.yml`](../.github/workflows/model-training.yml) | push to `main` (matching); pull request (tests only); by hand or by a trigger | section 3.2 | matching model to Artifact Registry |
 | [`router-monitoring.yml`](../.github/workflows/router-monitoring.yml) | daily 07:30 UTC | router drift check (section 6.1) | nothing |
 | [`matching-monitoring.yml`](../.github/workflows/matching-monitoring.yml) | Mondays 08:00 UTC | matching data-drift check; starts retraining on drift (section 7) | through `model-training` |
@@ -296,6 +297,9 @@ them.
 
 - **Automatic:** merge a pull request into `main`. `chatbot-publish` and, for matching changes,
   `model-training` run on their own (section 4).
+- **Same code, fresh search index:** delete the cache entry `search-index-vigil_md_prod-…-<week>`
+  (Actions → Caches), then Actions → `chatbot-publish` → Run workflow on `main` (about 0.2 GB of
+  BigQuery for the index).
 - **By hand** (the same steps): build, push and `gcloud run deploy` as in the chatbot README,
   ["Deployment (Cloud Run)"](../Model-Development/chatbot/README.md#deployment-cloud-run).
   Do not add `--no-allow-unauthenticated` (or `--allow-unauthenticated`) to a deploy of the

@@ -1146,7 +1146,8 @@ gcloud run services update-traffic vigil-md --to-revisions <revision>=100 \
 or deploy an image built from an older published version.
 
 **Automatic deploy (CI).** The `deploy` job of `.github/workflows/chatbot-publish.yml` does the
-steps above after every publish on a push to `main` (chatbot or website changes):
+steps above after every publish on a push to `main` (chatbot or website changes) and on a manual
+run from `main`:
 it downloads the router version just published, restores or rebuilds the `vigil_md_prod` index
 (rebuilt at most once a week or when `device_search/` changes, about 0.2 GB), builds and pushes
 `app:<commit>`, and deploys it as a new revision **with no traffic** under the tag `ci-<commit>`.
