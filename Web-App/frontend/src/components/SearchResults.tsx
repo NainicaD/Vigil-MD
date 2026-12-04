@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { ENTITY_KINDS, type EntityKind, type SearchHit } from "../api/types";
-import { KIND_GROUP_LABEL, KIND_LABEL, formatNumber, formatReports } from "../lib/format";
+import { KIND_LABEL, formatNumber, formatReports, resultsHeading } from "../lib/format";
 import { paths } from "../routes";
 
 export const NO_RESULTS_MESSAGE = "Nothing found. Try the brand name, the company or the 3-letter product code.";
@@ -28,7 +28,7 @@ export function SearchResults({ hits, onOpen }: { hits: SearchHit[]; onOpen?: ()
       {groups.map((g) => (
         <section key={g.kind} aria-labelledby={`results-${g.kind}`}>
           <h2 id={`results-${g.kind}`} className="results-heading">
-            {KIND_GROUP_LABEL[g.kind]} <span className="muted">({g.hits.length})</span>
+            {resultsHeading(g.kind, g.hits.length)}
           </h2>
           <ul className="hit-list">
             {g.hits.map((h) => (

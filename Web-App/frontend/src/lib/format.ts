@@ -18,6 +18,22 @@ export const KIND_GROUP_LABEL: Record<EntityKind, string> = {
   product_code: "Product codes",
 };
 
+/** One of a kind, for headings like "1 company found". */
+const KIND_ONE: Record<EntityKind, string> = {
+  device: "device",
+  manufacturer: "company",
+  product_code: "product code",
+};
+
+/**
+ * A search results heading: "Top 6 devices found", or "1 device found" for one. The search
+ * returns the best matches only (10 in all, across devices, companies and codes), so "Top".
+ */
+export function resultsHeading(kind: EntityKind, count: number): string {
+  if (count === 1) return `1 ${KIND_ONE[kind]} found`;
+  return `Top ${formatNumber(count)} ${KIND_GROUP_LABEL[kind].toLowerCase()} found`;
+}
+
 const NUMBER = new Intl.NumberFormat("en-US");
 
 /** "1,234"; a missing number shows as 0. */

@@ -87,6 +87,10 @@ export interface ChatController {
    * like `open` (stays across pages, normal again after a reload); nothing is stored. */
   wide: boolean;
   setWide: (wide: boolean) => void;
+  /** A width the visitor dragged the panel to (pixels), or null for the tab's width. In memory
+   * only, like `wide`. */
+  width: number | null;
+  setWidth: (width: number | null) => void;
   pageEntity: PageEntity | null;
   setPageEntity: (entity: PageEntity | null) => void;
 }
@@ -103,6 +107,7 @@ export function useChatController(): ChatController {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [open, setOpen] = useState(false);
   const [wide, setWide] = useState(false);
+  const [width, setWidth] = useState<number | null>(null);
   const [pageEntity, setPageEntity] = useState<PageEntity | null>(null);
   const nextId = useRef(1);
   const busy = useRef(false);
@@ -178,6 +183,8 @@ export function useChatController(): ChatController {
     setOpen,
     wide,
     setWide,
+    width,
+    setWidth,
     pageEntity,
     setPageEntity,
   };

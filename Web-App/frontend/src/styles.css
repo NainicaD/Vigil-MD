@@ -37,8 +37,10 @@
   color-scheme: light;
 }
 
+/* Dark colours: from the computer's setting, unless the visitor picked light or dark with the
+   button in the top bar (ThemeToggle sets data-theme on <html>). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0e1420;
     --surface: #161e2c;
     --surface-2: #1c2636;
@@ -64,6 +66,32 @@
     --shadow-lg: 0 10px 30px rgb(0 0 0 / 45%);
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1420;
+  --surface: #161e2c;
+  --surface-2: #1c2636;
+  --ink: #e6ecf4;
+  --muted: #9aa7b8;
+  --line: #263247;
+  --accent: #6ea2f5;
+  --accent-strong: #9cc0fa;
+  --accent-ink: #0b1a33;
+  --accent-soft: #1b2b47;
+  --focus: #9cc0fa;
+  --hero-from: #102a5c;
+  --hero-to: #1d4f9e;
+  --t1: #8bb4f7;
+  --t1-bg: #1b2b47;
+  --t2: #a5a1f7;
+  --t2-bg: #24234a;
+  --t3: #c4a3f8;
+  --t3-bg: #2c2147;
+  --t4: #9dbbd9;
+  --t4-bg: #1e2c3d;
+  --shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-lg: 0 10px 30px rgb(0 0 0 / 45%);
+  color-scheme: dark;
 }
 
 *,
@@ -1016,6 +1044,31 @@ a.btn {
 .table-scroll {
   overflow-x: auto;
 }
+/* Tables that scroll sideways show their scroll bar all the time. Macs hide scroll bars until
+   you scroll, so on a narrow screen nothing told you there were more columns. */
+.table-scroll,
+.recall-table-wrap,
+.recall-scroll-top {
+  scrollbar-width: thin; /* Firefox */
+  scrollbar-color: var(--muted) var(--surface-2);
+}
+.table-scroll::-webkit-scrollbar,
+.recall-table-wrap::-webkit-scrollbar,
+.recall-scroll-top::-webkit-scrollbar {
+  height: 10px;
+}
+.table-scroll::-webkit-scrollbar-track,
+.recall-table-wrap::-webkit-scrollbar-track,
+.recall-scroll-top::-webkit-scrollbar-track {
+  background: var(--surface-2);
+}
+.table-scroll::-webkit-scrollbar-thumb,
+.recall-table-wrap::-webkit-scrollbar-thumb,
+.recall-scroll-top::-webkit-scrollbar-thumb {
+  background: var(--muted);
+  border-radius: 99px;
+  border: 2px solid var(--surface-2);
+}
 .table-scroll table {
   border-collapse: collapse;
   margin-top: 8px;
@@ -1283,9 +1336,53 @@ a.ranking-row:focus-visible .ranking-title {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+/* The whole left edge is a drag handle; the tab sits on top of it in the middle. */
+.chat-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  z-index: 4;
+  cursor: col-resize;
+  touch-action: none;
+}
+.chat-resize::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.15s;
+}
+.chat-resize:hover::after,
+.chat-resizing .chat-resize::after {
+  background: var(--accent);
+}
+.chat-resize:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* While dragging: no text selection, and the resize cursor everywhere. */
+.chat-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+/* Never so wide that the page beside it disappears, even after the window shrinks. */
+.chat-panel {
+  min-width: 320px;
+  max-width: max(420px, calc(100vw - var(--sidebar) - 360px));
+}
+/* The × only on phones (below); on wider screens the top bar's button and Esc close it. */
+.icon-btn.chat-close {
+  display: none;
+}
 /* Half the screen is no wider than the normal panel below 840px, and phones are full screen. */
 @media (max-width: 840px) {
-  .chat-edge {
+  .chat-edge,
+  .chat-resize {
     display: none;
   }
 }
@@ -1295,11 +1392,16 @@ a.ranking-row:focus-visible .ranking-title {
   .chat-panel {
     position: fixed;
     inset: 0;
-    width: auto;
+    width: auto !important; /* a width dragged on a wider window does not apply here */
+    min-width: 0;
+    max-width: none;
     height: auto;
     max-height: none;
     border-left: 0;
     z-index: 45;
+  }
+  .icon-btn.chat-close {
+    display: inline-grid;
   }
 }
 
@@ -1568,6 +1670,30 @@ a.ranking-row:focus-visible .ranking-title {
   font-size: 0.82rem;
   color: var(--muted);
 }
+/* Username rules that tick off while typing. A met rule turns the accent blue, never green
+   (handover §4: no colour that reads as "safe"); the mark and the hidden text carry the state. */
+.rule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+.rule {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.rule-mark {
+  width: 1em;
+  text-align: center;
+  flex-shrink: 0;
+}
+.rule.met {
+  color: var(--accent);
+}
 .field-error {
   margin: 0;
   font-size: 0.88rem;
@@ -1663,4 +1789,17 @@ a.ranking-row:focus-visible .ranking-title {
   margin-top: 1.25rem;
   max-width: 440px;
   box-shadow: none;
+}
+
+/* The recalls table's second scroll bar, above it (RecallsPage): only the bar shows. */
+.recall-scroll-top {
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-top: 1px solid var(--line);
+}
+.recall-scroll-top[hidden] {
+  display: none;
+}
+.recall-scroll-top > div {
+  height: 1px;
 }
