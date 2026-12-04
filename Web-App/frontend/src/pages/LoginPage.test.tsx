@@ -109,6 +109,38 @@ describe("LoginPage", () => {
 });
 
 describe("RegisterPage", () => {
+  it("ticks off the username rules while typing", async () => {
+    renderAt("/register");
+    const rules = () => screen.getByRole("list", { name: "Username rules" });
+    const rule = (name: RegExp) => within(rules()).getByText(name).closest("li")!;
+    expect(rule(/3 to 20 characters/)).toHaveTextContent("(not yet)");
+    expect(rule(/only letters/i)).toHaveTextContent("(not yet)");
+    expect(field(/^username$/i)).toHaveAttribute("aria-describedby", expect.stringContaining("register-username-hint"));
+
+    await userEvent.type(field(/^username$/i), "em");
+    expect(rule(/3 to 20 characters/)).toHaveTextContent("(not yet)");
+    expect(rule(/only letters/i)).toHaveTextContent("(done)");
+
+    await userEvent.type(field(/^username$/i), " a");
+    expect(rule(/3 to 20 characters/)).toHaveTextContent("(done)");
+    expect(rule(/only letters/i)).toHaveTextContent("(not yet)"); // a space
+
+    await userEvent.type(field(/^username$/i), "{Backspace}{Backspace}ma");
+    expect(rule(/3 to 20 characters/)).toHaveClass("met");
+    expect(rule(/only letters/i)).toHaveClass("met");
+  });
+
+  it("drops the username error once the username is fixed", async () => {
+    renderAt("/register");
+    await userEvent.type(field(/^username$/i), "no spaces");
+    await userEvent.click(screen.getByRole("button", { name: /create account/i }));
+    expect(screen.getByText(/usernames are 3 to 20/i)).toBeInTheDocument();
+    await userEvent.clear(field(/^username$/i));
+    await userEvent.type(field(/^username$/i), "nospaces");
+    expect(screen.queryByText(/usernames are 3 to 20/i)).toBeNull();
+    expect(field(/^username$/i)).not.toHaveAttribute("aria-invalid");
+  });
+
   it("checks the form before calling the API and focuses the first problem", async () => {
     renderAt("/register");
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
