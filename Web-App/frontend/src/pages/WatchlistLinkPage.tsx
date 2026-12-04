@@ -8,7 +8,7 @@ const TEXT = {
   confirm: {
     title: "Confirm your weekly e-mail",
     button: "Confirm",
-    done: "Thanks: your weekly e-mail is on. It arrives on Mondays.",
+    done: "Thanks: your weekly e-mail is on. It arrives on Wednesdays.",
   },
   unsubscribe: {
     title: "Stop the weekly e-mail",

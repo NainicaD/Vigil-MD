@@ -62,7 +62,8 @@ Last reviewed: 2026-12-03.
 
 ### Operations
 
-- [ ] Cloud Scheduler: create the Monday 08:00 (New York) job for `vigil-md-digest`, then run the job once by hand.
+- [x] Cloud Scheduler: `vigil-md-digest-weekly` starts `vigil-md-digest` on Wednesdays 04:00 New York time (set up 2026-12-04; first run 2026-12-09).
+- [ ] Run the digest job once by hand to test it before 2026-12-09 (sends one e-mail per confirmed watchlist address; 1 on 2026-12-04).
 - [ ] Airflow: unpause `vigil_md_matching` (a run from the 2 Dec load is queued), then `vigil_md_acquisition`.
 - [ ] Set the BigQuery daily quota back to 52,429 MiB by 2026-12-04 (raised to 0.1 TiB for the 2 Dec rollout).
 - [ ] Run the weekly matching check and regenerate `MODEL_METRICS.md`.
