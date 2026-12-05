@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { failureMessage } from "../../api/errors";
-import { PDF_MAX, XLSX_MAX, downloadExport, type ExportFormat, type ExportTarget } from "../../api/export";
+import { LARGE_FILE, PDF_MAX, XLSX_MAX, downloadExport, type ExportFormat, type ExportTarget } from "../../api/export";
 import { formatNumber } from "../../lib/format";
 import "./export.css";
 
@@ -32,6 +32,7 @@ export function DownloadButtons({
 
   const overPdf = count !== undefined && count > PDF_MAX;
   const overExcel = count !== undefined && count > XLSX_MAX;
+  const large = count !== undefined && count > LARGE_FILE && !overExcel;
   const empty = count === 0;
 
   async function get(format: ExportFormat) {
@@ -71,6 +72,12 @@ export function DownloadButtons({
       {overExcel && (
         <p className="hint">
           A file holds at most {formatNumber(XLSX_MAX)} {noun}. Narrow the filters to download.
+        </p>
+      )}
+      {large && (
+        <p className="hint">
+          Large file ({formatNumber(count)} {noun}): it can take up to a minute when the site is busy. Narrow the filters
+          for a faster download.
         </p>
       )}
       <p className="download-status" role="status" aria-live="polite">

@@ -241,6 +241,7 @@ jobs:
           gcloud run deploy "$SERVICE" --image "$IMAGE" --region "$REGION" --project "$PROJECT" \
             --service-account "$RUNTIME_SA" --min-instances 0 --max-instances 2 \
             --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
+            --scaling-cpu-target 0.5 \
             --set-env-vars VIGIL_BQ_DATASET="$DATASET",VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3,VIGIL_USER_BUCKET="$USER_BUCKET",VIGIL_PUBLIC_URL="$PUBLIC_URL" \
             --set-secrets VIGIL_JWT_SECRET=vigil-jwt-secret:latest,SMTP_USER=vigil-smtp-user:latest,SMTP_PASSWORD=vigil-smtp-password:latest \
             --no-traffic --tag "$REV_TAG" --quiet

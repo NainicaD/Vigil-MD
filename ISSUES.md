@@ -44,6 +44,7 @@ Last reviewed: 2026-12-04.
 | Issue | Effect | Fix idea |
 |---|---|---|
 | The search index is built only at deploy, and at most once a week (cache key per ISO week) | Search lists and the recall finder can be days behind the device pages (daily tables); on 4 Dec they showed 2 Dec. For a fresh index now: delete the cache entry `search-index-…-<week>` and run `chatbot-publish` by hand from `main` | Scheduled index rebuild after the daily summary build |
+| The log-in token is kept in the tab's `sessionStorage` (so a reload keeps you logged in) | A script running on the page could read it while it is valid (at most 60 minutes); the site shows no raw HTML and loads no third-party scripts. A browser that restores tabs after a restart can also restore the session, until the token expires | An `HttpOnly` cookie, which scripts cannot read (needs API changes and CSRF protection) |
 | Accounts have no password reset or e-mail confirmation of the account address | A forgotten password means a new account | Reset by e-mail |
 | Log-in, sign-up and confirmation-e-mail limits are counted in memory, per instance and per address | Users on one network share the limits; a restart resets the counts; any logged-in account can have 3 confirmation e-mails an hour sent to any address | Shared counter (for example in the users bucket) |
 | With two Cloud Run instances, a history entry written on one instance in the same few milliseconds as a delete on the other can survive the delete | Very rare; within one instance a late write is skipped since 3 Dec (`WriteGuard`); the next delete removes it | A delete marker in the users bucket that writes check |
@@ -54,6 +55,7 @@ Last reviewed: 2026-12-04.
 | Phone-width layout works but is not designed in detail; `src/mocks/` holds made-up example responses | Cosmetic | Design pass; real example responses |
 | The recall finder's table is wider than its card on a laptop with the real data (long product and reason texts) | It scrolls sideways; "Recall number" is out of view at first | Cut the product text like the reason, or hide a column on narrower screens |
 | The deployment has not been replicated on a fresh machine | Replication steps in [`Deployment/README.md`](Deployment/README.md) are untested end to end | Run them on a clean machine |
+| The recall finder no longer offers all recalls in one Excel file: files hold at most 30,000 rows since 2026-12-04 (100,000 before) | Visitors split the list with filters (a year range or a class); the website warns from 10,000 rows | Build the full file in advance (once per index) and serve it; stop building a file once its request has timed out (today the work goes on after the 504) |
 | The app is slower and uses more memory than on 30 Nov (load test of 3 Dec, [`Deployment/Load-Testing/README.md`](Deployment/Load-Testing/README.md)) | Search and the recall finder carry about 40 visitors in run A instead of 60; the largest Excel file (all recalls) timed out (504) with 5 at once and with 3 during 50 visitors; memory peaked at 89 % of 2 GiB; a cold start plus that file took 57.4 s of the 60 s. The SQLite fix holds: no server errors, no wrong files | Find the cause: #69 (per-thread connections), router B or #77/#78. A local run of `8a11b57` and `14c3acd` with the same visitors, after the demo days (8 Dec) |
 
 ---
@@ -87,6 +89,7 @@ Last reviewed: 2026-12-04.
 
 ### Team (owners as assigned on 2026-11-27)
 
-- [ ] Hitika: a test that `LINK_KIND_ORDER` is the same in `load_model_links.py` and s12; remaining deployment items (firewalls).
+- [x] Hitika: a test that `LINK_KIND_ORDER` is the same in `load_model_links.py` and s12 (it reads s12's list, 2026-12-04); firewalls decided: no load balancer, Cloud Armor or VPC for now ([`deployment/README.md`](Model-Development/chatbot/deployment/README.md), "What this does not do").
 - [ ] Abhishek: data poisoning; encryption at rest and in transit; key management (Cloud KMS); sensitivity analysis and random attacks.
-- [ ] Satwik: validating retraining; horizontal against vertical scaling (now at most 2 instances, 1 vCPU).
+- [x] Satwik: validating retraining (the live test of 3 Dec, [`Deployment/README.md`](Deployment/README.md) section 7.1).
+- [ ] Satwik: horizontal against vertical scaling (now at most 2 instances, 1 vCPU).
