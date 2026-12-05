@@ -460,7 +460,7 @@ is open ([`ISSUES.md`](../ISSUES.md)).
   Using 2 CPUs needs 2 processes per instance, which doubles the in-memory rate limits and
   caches and needs more memory and a new load test.
 - **Done on 2026-12-04:** Excel files hold at most 30,000 rows (about 10 s to build, so 3 at once
-  on one CPU stay under 60 s); the website warns from 10,000 rows; the deploy sets a CPU target of
+  on one CPU stay under 60 s); the website warns above 10,000 rows; the deploy sets a CPU target of
   50 % (Cloud Run's default is 60 %), so a second instance starts sooner.
 - **Demo days (7 and 8 Dec), set by hand after the last deploy:** min 2, max 4 instances, 3 GiB,
   raised per-address limits; traffic must then be moved to the new revision (it is pinned). Every
