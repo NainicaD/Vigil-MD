@@ -6,7 +6,7 @@ READMEs describe what is built and how it works; anything still open is listed h
 - Data pipeline issue history (numbered, with fixes): [`Data-Pipeline/docs/issue.md`](Data-Pipeline/docs/issue.md)
 - Data pipeline changes: [`Data-Pipeline/CHANGELOG.md`](Data-Pipeline/CHANGELOG.md)
 
-Last reviewed: 2026-12-04.
+Last reviewed: 2026-12-05.
 
 ---
 
@@ -26,7 +26,7 @@ Last reviewed: 2026-12-04.
 | Issue | Effect | Fix idea |
 |---|---|---|
 | The weekly UDI check (s14) measures model groups | Precision per site device, after the possible-match split, is not measured yet | Score s14 per site device |
-| Gate rules C1 and M1 were written from the errors they fix, and there is one hand-labelled sheet | The hand-sheet precision (1.000) and the UDI-check 0.992 are optimistic | A second, independent hand-labelled sheet |
+| Gate rules C1 and M1 were written from the errors they fix, and there is one hand-labelled sheet | The hand-sheet precision (1.000) and the dev UDI-check precision (0.992) are optimistic; on PROD the UDI check measured 0.941 (recall 0.701, 24 Nov) | A second, independent hand-labelled sheet |
 
 ### Assistant (router and answers)
 
@@ -65,13 +65,13 @@ Last reviewed: 2026-12-04.
 ### Operations
 
 - [x] Cloud Scheduler: `vigil-md-digest-weekly` starts `vigil-md-digest` on Wednesdays 04:00 New York time (set up 2026-12-04; first run 2026-12-09).
-- [ ] Run the digest job once by hand to test it before 2026-12-09 (sends one e-mail per confirmed watchlist address; 1 on 2026-12-04).
-- [ ] Airflow: unpause `vigil_md_matching` (a run from the 2 Dec load is queued), then `vigil_md_acquisition`.
-- [ ] Set the BigQuery daily quota back to 52,429 MiB by 2026-12-04 (raised to 0.1 TiB for the 2 Dec rollout).
-- [ ] Run the weekly matching check and regenerate `MODEL_METRICS.md`.
-- [ ] Disable version 1 of the secret `vigil-smtp-password`.
+- [x] Run the digest job once by hand before 2026-12-09 (done 2026-12-04: job OK, 2 subscribers, nothing new, so no e-mail sent).
+- [x] Airflow: unpause `vigil_md_matching`, `vigil_md_load`, `vigil_md_acquisition` and `vigil_md_matching_check` (done 2026-12-04; `vigil_md_full_load` and `pull_samples` stay paused).
+- [x] Set the BigQuery daily quota back to 52,429 MiB (done 2026-12-03).
+- [ ] Run the weekly matching check and regenerate `MODEL_METRICS.md` (the check is unpaused; next scheduled run Monday 2026-12-07, 07:00 UTC, about 3 GB of BigQuery).
+- [x] Disable version 1 of the secret `vigil-smtp-password` (checked 2026-12-04: disabled).
 - [x] Send the alerts from the digest's Gmail account too, with one app password per system: Airflow (`AIRFLOW__SMTP__*` in `.env`) and GitHub (repository secrets `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_EMAIL_TO`, set on 2026-12-04; GitHub e-mails were skipped before). Both tested.
-- [ ] Revoke the old Airflow app password (shared by mistake on 2026-12-03); remove the unused `AIRFLOW_CONN_SMTP_DEFAULT` from `.env`.
+- [x] Revoke the old Airflow app password (shared by mistake on 2026-12-03); remove the unused `AIRFLOW_CONN_SMTP_DEFAULT` from `.env` (done 2026-12-04).
 - [ ] A teammate on another network signs up and logs in on the live site.
 - [ ] Check one router event in Logs Explorer (trace field format).
 - [ ] Renew `VIGIL_GITHUB_TOKEN` (the fine-grained token `vigil-md-retrain-trigger`) before it expires on 2026-12-24.
@@ -82,14 +82,14 @@ Last reviewed: 2026-12-04.
 
 ### Demo days (7 and 8 December)
 
-- [ ] Cloud Run min instances 1 on recording and demo days, back to 0 after.
-- [ ] Raise the `VIGIL_AUTH_*` sign-up and login limits (venue Wi-Fi shares one address); set them back after.
+- [ ] Morning of 7 Dec (Hitika): min instances 2, max instances 4, 3 GiB per instance, and raised per-address limits (log-ins 30/min, sign-ups 100/h, searches 300/min, questions 120/min, downloads 10/min; the venue Wi-Fi shares one address). Traffic is pinned to one revision: after `gcloud run services update`, move traffic to the new revision. Set everything back after 8 Dec ([`Deployment/README.md`](Deployment/README.md) section 10.1).
+- [ ] No merges to `Model-Development/chatbot/`, `Web-App/frontend/` or the workflow on 7 and 8 Dec: every deploy resets min, max and memory.
 - [ ] No full loads or re-scores on those days.
-- [ ] Demo with filtered recall lists (a class, a year range or a company), not the full recall Excel file: all 59,705 recalls take about 20 s alone and timed out (504) with several at once in the load test of 3 Dec.
+- [ ] Demo with filtered recall lists (class I, a year range or a company). Since 2026-12-04 an Excel file holds at most 30,000 rows, so all recalls (59,937) and class II alone (35,924) are refused with "Narrow the filters".
 
 ### Team (owners as assigned on 2026-11-27)
 
 - [x] Hitika: a test that `LINK_KIND_ORDER` is the same in `load_model_links.py` and s12 (it reads s12's list, 2026-12-04); firewalls decided: no load balancer, Cloud Armor or VPC for now ([`deployment/README.md`](Model-Development/chatbot/deployment/README.md), "What this does not do").
 - [ ] Abhishek: data poisoning; encryption at rest and in transit; key management (Cloud KMS); sensitivity analysis and random attacks.
 - [x] Satwik: validating retraining (the live test of 3 Dec, [`Deployment/README.md`](Deployment/README.md) section 7.1).
-- [ ] Satwik: horizontal against vertical scaling (now at most 2 instances, 1 vCPU).
+- [x] Satwik: horizontal against vertical scaling (decided 2026-12-04: horizontal; [`Deployment/README.md`](Deployment/README.md) section 10.1).
