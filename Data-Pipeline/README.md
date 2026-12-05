@@ -31,7 +31,9 @@ From a clean clone to a first pipeline run. Tested on macOS with Docker Desktop 
 
 **Where to run commands:** everything below runs from `Data-Pipeline/` (`pytest`, `dvc`, the scripts). `docker compose` also works there: it finds `docker-compose.yaml` in the parent folder (the repository root), where the compose files and `.env` stay.
 
-**Prerequisites:** Docker Desktop (at least 4 GB of memory for Docker), Python 3.10+ (3.12 tested; Great Expectations needs 3.10+), Git, the Google Cloud SDK, and access to the GCP project `vigil-md-1792696816` and the bucket `vigil-md-raw-nd`.
+**One machine runs the pipeline.** The project, bucket and tables are shared. Steps 9 and 10 write to them: do them only on the one machine that runs the pipeline (today Nainica's laptop). On any other machine, stop after step 8 and keep every DAG paused ([matching runbook](docs/MATCHING_RUNBOOK.md), section 5).
+
+**Prerequisites:** Docker (Docker Desktop on macOS and Windows; Docker Engine with the Compose plugin on Linux), with at least 4 GB of memory for the pipeline DAGs and 8 GB with the matching DAGs (12 GB for the matching backfill), Python 3.10+ (3.12 tested; Great Expectations needs 3.10+), Git, the Google Cloud SDK, and access to the GCP project `vigil-md-1792696816` and the bucket `vigil-md-raw-nd`.
 
 1. **Clone and install.**
    ```bash
@@ -54,7 +56,7 @@ From a clean clone to a first pipeline run. Tested on macOS with Docker Desktop 
    ```bash
    cp ../.env.example ../.env
    ```
-   `.env` lives at the repository root, next to `docker-compose.yaml`. Set `AIRFLOW_UID` to the output of `id -u`, and fill in the e-mail (SMTP) settings for the failure alerts. `_PIP_ADDITIONAL_REQUIREMENTS` is already set: it installs the Airflow providers, Great Expectations and sqlalchemy-bigquery in the containers.
+   `.env` lives at the repository root, next to `docker-compose.yaml`. Set `AIRFLOW_UID` to the output of `id -u`. The e-mail (SMTP) settings for the failure alerts are optional: without them alerts are skipped with a warning. `_PIP_ADDITIONAL_REQUIREMENTS` is already set: it installs the Airflow providers, Great Expectations and sqlalchemy-bigquery in the containers.
 
 4. **Start Airflow.**
    ```bash

@@ -15,33 +15,39 @@ A daily run scores only the MAUDE rows that changed since the last load. The fir
 
 ## 1. Laptop
 
-- WSL memory: 12 GB. In `C:\Users\<you>\.wslconfig`:
-  ```
-  [wsl2]
-  memory=12GB
-  ```
-  Then run `wsl --shutdown` in Windows, and start Docker Desktop again.
+- Memory for Docker: 12 GB on the machine that runs the DAGs (the backfill, step 7, needs it); 8 GB
+  is enough for a machine whose DAGs stay paused (section 5).
+  - Windows (WSL): in `C:\Users\<you>\.wslconfig`:
+    ```
+    [wsl2]
+    memory=12GB
+    ```
+    Then run `wsl --shutdown` in Windows, and start Docker Desktop again.
+  - macOS: Docker Desktop → Settings → Resources → Memory.
+  - Linux (Docker Engine): containers use the machine's memory; no setting.
 - Disk: 20 GB free (the backfill writes about 5 GB in `Data-Pipeline/logs/matching/`).
 
 ## 2. Code and credentials
 
 ```bash
-git clone <repo> Vigil-MD && cd Vigil-MD
-git checkout model-dev/batch-scorer        # until it is merged
+git clone https://github.com/NainicaD/Vigil-MD.git && cd Vigil-MD
 cp .env.example .env
 gcloud auth application-default login      # BigQuery and the BigQuery Storage Read API
 ```
 
-In `.env`, set these values (see the comments in `.env.example`):
+Stay on `main`. In `.env`, set these values (see the comments in `.env.example`):
+- `AIRFLOW_UID`: on Linux the output of `id -u` (so the containers can write to the repository); macOS can keep the default.
 - `_PIP_ADDITIONAL_REQUIREMENTS`: keep the line from `.env.example`. It includes `xgboost` and `scikit-learn`.
 - `VIGIL_LOGSTASH_HOST=host.docker.internal`
-- `KIBANA_ENCRYPTION_KEY=` the output of `openssl rand -hex 32`. Keep this value: a new key makes the alert rules unreadable.
+- `KIBANA_ENCRYPTION_KEY=` the output of `openssl rand -hex 32`. Keep this value: a new key makes the alert rules unreadable. Only needed with ELK (step 4).
+
+Optional: the SMTP lines (e-mails) and `VIGIL_GITHUB_TOKEN` (retraining trigger, section 8b). Without them those are skipped with a warning, so a machine that only tests the setup needs no secrets.
 
 ## 3. The model bundle
 
 Nothing to download by hand. The first task of both matching DAGs, `sync_bundle`, asks Artifact Registry (repository `vigil-md-models`, package `matching-same-device`) for the newest published model and uses it:
 
-- Which version: the newest one, unless the versions just before it have the same `model.json` and `tfidf.pkl` (sha256 in `manifest.json`), cutoff and IE gate (`meta.json`); then the oldest of those. v1.1.1 and v1.1.2 are copies of v1.1.0 (published on 2026-11-13, before `ci/publish.py` refused copies), so the DAGs use v1.1.0, the version prod's links were made with. Taking a copy would change the links' model label and make the next run score every row again for nothing. Only the small `manifest.json` and `meta.json` of each version are read to compare (about 2 KB each).
+- Which version: the newest one, unless the versions just before it have the same `model.json` and `tfidf.pkl` (sha256 in `manifest.json`), cutoff and IE gate (`meta.json`); then the oldest of those. v1.1.1 and v1.1.2 are copies of v1.1.0 (published on 2026-11-13, before `ci/publish.py` refused copies), so they were never taken. Since 2026-11-30 the newest version is v1.1.3 (the same model files as v1.1.0, with the IE gate `e6_e3b_c1_m1` in its `meta.json`), and the DAGs use it. Taking a copy would change the links' model label and make the next run score every row again for nothing. Only the small `manifest.json` and `meta.json` of each version are read to compare (about 2 KB each).
 - On disk already (`Model-Development/matching/models/matching-same-device-<version>`): it checks each file against `manifest.json` (sha256) and uses it.
 - Not on disk: it downloads the files (about 7 MB) into a temporary folder of this run only, checks them, and only then renames the folder. A half-finished download is never used. If the other matching DAG finished the same download first, its folder is checked and used.
 - Artifact Registry cannot be used (no network, no login, no permission): it uses the intact bundle already on disk chosen by the same rule, and e-mails "[Vigil-MD] Matching model registry not reachable; vX.Y.Z on disk used" with the error. With none on disk, the task fails.
@@ -54,7 +60,7 @@ The containers reach Artifact Registry with the mounted gcloud login (`gcloud au
 A new model means:
 - The next `vigil_md_matching` run scores every row again (the model label changed, section 8): as long as the backfill and with the same BigQuery caps (section 7: about 2 to 2.5 h on prod; candidate query 2.85 GB, sibling-key query capped at 10 GB, `load_links` capped at 5 GB).
 - The drift check skips `score_psi` until the baseline is replaced for the new version (section 8, "Drift").
-- CI publishes a new version on a push to `main` only when the push changed a training input (`Model-Development/matching/ci/training_changed.py`), and never a copy of the newest version. The first such push will be the merge of `model-dev/batch-scorer` into `main`: it makes the IE gate `e6_e3b_c1_m1` the default, so CI publishes v1.1.3 with M1 in its `meta.json`, and prod is scored again once. Plan it; afterwards remove `MATCHING_IE_GATE` (below) and replace the drift baseline.
+- CI publishes a new version on a push to `main` only when the push changed a training input (`Model-Development/matching/ci/training_changed.py`), and never a copy of the newest version. The first such push was the merge of `model-dev/batch-scorer` (PR #66), which made the IE gate `e6_e3b_c1_m1` the default: CI published v1.1.3 with M1 in its `meta.json` on 2026-11-30, and the drift baseline was replaced for it on 2026-12-03. Still to do: remove `MATCHING_IE_GATE` (below).
 
 **Rollback, or a fixed version.**
 - For all runs, scheduled ones too: set the Airflow Variable `vigil_md_matching_bundle` to a folder, relative to `Data-Pipeline/`. Both DAGs use it and ask the registry nothing until the Variable is deleted. A missing or damaged folder fails the task.

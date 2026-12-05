@@ -2,6 +2,9 @@
 
 **Linking FDA medical device records across databases, with machine learning.**
 
+**Live website: https://vigil-md-292904548224.us-central1.run.app** (public, no log-in needed;
+the first visit after a quiet period can take 25 to 40 s while the server starts)
+
 The FDA keeps separate databases for device recalls, adverse event reports and device
 identifiers. The same device or manufacturer is often written differently in each one. Vigil MD
 brings these records together so that a researcher can look up the full recall and report
