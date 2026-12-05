@@ -222,6 +222,7 @@ describe("RegisterPage", () => {
     renderAt("/register");
     expect(screen.getByText(SIGNUP_PRIVACY)).toBeInTheDocument();
     expect(SIGNUP_PRIVACY).toMatch(/15 days/);   // the bucket's lifecycle rule (Deployment/README.md)
+    expect(SIGNUP_PRIVACY).toMatch(/questions/); // says before sign-up that questions are saved
   });
 
   it("links to the login page", async () => {

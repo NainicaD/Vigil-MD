@@ -1,7 +1,9 @@
-/** What an account keeps, in full, shown on the History page. */
-/** The same in one line, for the sign-up page. */
-export const SIGNUP_PRIVACY = "Your saved history is private and deleted after 15 days.";
+/** What an account keeps, in one line, shown on the sign-up page (before the account exists). */
+export const SIGNUP_PRIVACY =
+  "While you are logged in, your questions, answers, pages and searches are saved to your private history " +
+  "and deleted after 15 days.";
 
+/** What an account keeps, in full, shown on the History page. */
 export const HISTORY_PRIVACY =
   "While you are logged in, Vigil MD saves the questions you ask with their answers, the device pages you open " +
   "and the searches you use, so you can find them again on your History page. Only you can see them. They are " +
