@@ -41,7 +41,10 @@ export const TEXT_MIN = 2;
 export const TEXT_MAX = 100;
 /** Rows a file may hold (the API answers 413 above them). */
 export const PDF_MAX = 1_000;
-export const XLSX_MAX = 100_000;
+/** Rows in a downloaded Excel file; the same as XLSX_FILE_MAX in the API (export/data.py). */
+export const XLSX_MAX = 30_000;
+/** From this many rows the download box says the file is large and can take a while. */
+export const LARGE_FILE = 10_000;
 /** The "all records" file: newest records per result (the API's PER_RESULT). */
 export const RECORDS_PER_RESULT = 50;
 

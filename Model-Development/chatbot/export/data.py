@@ -24,7 +24,9 @@ from .filters import Filters
 
 PAGE_SIZE = 50                 # recall finder page
 PDF_MAX = 1_000                # recalls in a PDF (spec decision 2)
-XLSX_MAX = 100_000             # rows in an Excel file (spec decision 2)
+XLSX_MAX = 100_000             # most recalls read for a device page (the page and its files)
+XLSX_FILE_MAX = 30_000         # rows in a downloaded Excel file (since 2026-12-04, was 100,000):
+                               # about 10 s to build, so 3 at once on one CPU stay under 60 s
 SEARCH_MAX = 500               # search list hits in a file
 SHOWN_ON_PAGE = 50             # recalls listed on a filtered device page (all are in the files)
 RESULTS_SHOWN = 10             # results on the home screen (/api/search's default limit)

@@ -384,6 +384,19 @@ def test_over_the_row_limit_is_413_with_the_count(index_path, monkeypatch):
     assert c.get("/api/export/recalls?format=pdf&category=software").status_code == 200
 
 
+def test_excel_files_hold_at_most_30000_rows_but_pages_read_more():
+    assert api_export.FORMATS["xlsx"][1] == data.XLSX_FILE_MAX == 30_000
+    assert data.XLSX_MAX == 100_000           # the device page (JSON) is not limited by the file size
+
+
+def test_an_excel_file_over_the_limit_is_413(index_path, monkeypatch):
+    monkeypatch.setitem(api_export.FORMATS, "xlsx", (xlsx, 100))
+    c, _ = client(index_path)
+    r = c.get("/api/export/recalls?format=xlsx")
+    assert r.status_code == 413 and r.json()["count"] == 124 and r.json()["limit"] == 100
+    assert c.get("/api/export/recalls?format=xlsx&category=software").status_code == 200
+
+
 def test_the_export_rate_limit_is_5_a_minute(index_path):
     c, _ = client(index_path)
     codes = [c.get("/api/export/recalls?format=xlsx&class=I").status_code for _ in range(6)]

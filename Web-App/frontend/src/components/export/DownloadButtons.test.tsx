@@ -55,6 +55,24 @@ describe("DownloadButtons", () => {
     expect(screen.getByText(/A PDF holds at most 1,000 recalls/)).toBeInTheDocument();
   });
 
+  it("turns Excel off over 30,000 rows and says why", () => {
+    render(<DownloadButtons target={{ kind: "recalls" }} count={40_000} />);
+    expect(screen.getByRole("button", { name: "Download Excel" })).toBeDisabled();
+    expect(screen.getByText(/A file holds at most 30,000 recalls/)).toBeInTheDocument();
+    expect(screen.queryByText(/Large file/)).not.toBeInTheDocument();
+  });
+
+  it("warns above 10,000 rows but still downloads", () => {
+    render(<DownloadButtons target={{ kind: "recalls" }} count={12_000} />);
+    expect(screen.getByRole("button", { name: "Download Excel" })).toBeEnabled();
+    expect(screen.getByText(/Large file \(12,000 recalls\)/)).toBeInTheDocument();
+  });
+
+  it("does not warn for a small file", () => {
+    render(<DownloadButtons target={{ kind: "recalls" }} count={1284} />);
+    expect(screen.queryByText(/Large file/)).not.toBeInTheDocument();
+  });
+
   it("has nothing to download when nothing matches", () => {
     render(<DownloadButtons target={{ kind: "recalls" }} count={0} />);
     expect(screen.getByRole("button", { name: "Download PDF" })).toBeDisabled();

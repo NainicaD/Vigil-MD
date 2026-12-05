@@ -974,7 +974,10 @@ work: `filters.py` (parse and check), `data.py` (rows), `document.py` (what a fi
   search files are as fresh as the last deploy; device files read the daily tables. Every file
   prints its "data as of" date (index build time, or the oldest table date).
 - **Limits:** a PDF holds at most 1,000 recalls (reasons cut at about 300 characters, at a word,
-  with "…"; the full text is in Excel), an Excel file at most 100,000 rows. Over a limit: 413 with
+  with "…"; the full text is in Excel), an Excel file at most 30,000 rows (`XLSX_FILE_MAX`; 100,000
+  until 2026-12-04: all recalls in one file took about 20 s on Cloud Run and timed out with several
+  at once, load test of 3 Dec). The device page itself still reads up to 100,000 recalls
+  (`XLSX_MAX`). From 10,000 rows the website says the file is large. Over a limit: 413 with
   the count and "narrow the filters", never a silently cut file. Files: 5 a minute per visitor
   (`VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE`); the filtered device JSON uses the page limit (30).
 - **Sources on search results:** every hit of `/api/search` carries `recalls` (recalls linked to
@@ -1036,7 +1039,7 @@ index on the machine, `tests/test_export.py` fails on it.
 |---|---|---|---|
 | PDF | 1,000 recalls | 3.9 s | 0.26 MB |
 | Excel | 59,705 recalls (all of PROD today) | about 8 s | 2.7 MB |
-| Excel | 100,000 rows (the limit) | 13.3 s | 5.2 MB |
+| Excel | 100,000 rows (the limit until 2026-12-04; now 30,000) | 13.3 s | 5.2 MB |
 
 **Measured on PROD data (2026-11-27, MacBook Air M3, the real index):** Excel with all 59,705
 recalls 3.9 s and **15.9 MB** (real reasons and product texts are longer than the synthetic ones);
@@ -1044,8 +1047,8 @@ PDF with the 1,000 newest recalls 1.1 s, 0.45 MB; the search list for "pump" (50
 and Excel 0.2 s; peak memory 231 MB. The PROD index is 828 MB with the recalls table (712 MB on
 2026-11-09 without it). On Cloud Run (1 vCPU, load test of 30 Nov) the largest Excel file took
 18 s alone and up to 53 s with 3 at once ([load test](../../Deployment/Load-Testing/README.md)). A Cloud Run
-response is limited to 32 MiB, so an Excel file near the 100,000-row limit (about 27 MB at this
-row size) is close to it; the browser waits 60 s for a download, as Cloud Run does.
+response is limited to 32 MiB, so an Excel file of 100,000 rows (about 27 MB at this
+row size; the old limit) would be close to it; the browser waits 60 s for a download, as Cloud Run does.
 
 - **Excel library:** XlsxWriter, not openpyxl: openpyxl's write-only mode took 14.8–16 s for
   59,705 rows and 23–26 s for 100,000 (over the 15 s target). openpyxl stays a test dependency
@@ -1119,6 +1122,7 @@ gcloud run deploy vigil-md --image $IMG --region us-central1 --project vigil-md-
   --service-account vigil-md-chatbot@vigil-md-1792696816.iam.gserviceaccount.com \
   --min-instances 0 --max-instances 2 \
   --memory 2Gi --cpu 1 --cpu-boost --concurrency 20 --timeout 60 \
+  --scaling-cpu-target 0.5 \
   --set-env-vars VIGIL_BQ_DATASET=vigil_md_prod,VIGIL_MAX_GB_PER_QUESTION=0.25,VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE=1,VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE=3,VIGIL_USER_BUCKET=vigil-md-1792696816-users \
   --set-secrets VIGIL_JWT_SECRET=vigil-jwt-secret:latest
 ```
