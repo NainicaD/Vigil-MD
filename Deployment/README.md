@@ -141,10 +141,38 @@ acts as its own service account with only the permissions it needs:
 ### 5.1 Prerequisites
 
 - A Google account with access to the project (Owner for the one-time setup; Editor or the
-  roles above to deploy).
-- `gcloud` (Google Cloud CLI), Docker Desktop, Git, Python 3.12, Node 22 (only to build the
-  website outside Docker).
-- `gcloud auth login` and `gcloud auth application-default login`.
+  roles above to deploy). Without Editor, each step needs: Artifact Registry Reader on
+  `vigil-md-models` (the matching DAGs download the model, 5.5), Cloud Run Viewer (5.6). Running
+  a workflow by hand (5.4) needs write access to the GitHub repository; the settings page of 5.3
+  needs admin.
+- `gcloud` (Google Cloud CLI), Docker, Git, Python 3.12, Node 22 (for the website tests and a
+  build outside Docker). Docker: Docker Desktop on macOS and Windows; on Linux Docker Engine with
+  the Compose plugin, and the user in the `docker` group. Give Docker at least 8 GB of memory
+  (the matching backfill needs 12 GB, runbook section 1). On Ubuntu, Python 3.12 also needs the
+  `python3.12-venv` package.
+- `gcloud auth login` and `gcloud auth application-default login`. On a machine without a
+  browser (a VM), add `--no-browser` to both. No `gcloud config set project` is needed: the
+  commands here pass `--project`.
+
+Check the clone: the tests as CI runs them (`.github/workflows/tests.yml`), from the repository
+root, each Python part in its own virtual environment (outside the repository). All should pass;
+Google Cloud is mocked, and the Airflow DAG tests run only inside the worker
+(`Data-Pipeline/README.md`, Quickstart).
+
+```bash
+python3.12 -m venv ~/venvs/vigil-pipeline
+~/venvs/vigil-pipeline/bin/pip install -r Data-Pipeline/requirements.txt
+(cd Data-Pipeline && ~/venvs/vigil-pipeline/bin/pytest -q -rs)
+
+python3.12 -m venv ~/venvs/vigil-chatbot
+~/venvs/vigil-chatbot/bin/pip install -r Model-Development/chatbot/requirements.txt
+(cd Model-Development/chatbot && ~/venvs/vigil-chatbot/bin/pytest -q -rs)
+
+(cd Web-App/frontend && npm ci && npm run lint && npm run typecheck && npm test && VITE_USE_MOCKS=false VITE_API_BASE_URL=/api npm run build)
+```
+
+A few chatbot tests skip without the router model and PyTorch (`-rs` lists them); CI also retrains
+the router and runs the ONNX check, which a clone check does not need.
 
 ### 5.2 One-time Google Cloud setup (already done for this project)
 
@@ -314,6 +342,19 @@ From the repository root: copy `.env.example` to `.env` and fill it in, `docker 
 create the pools, unpause the DAGs. Step by step:
 [matching runbook](../Data-Pipeline/docs/MATCHING_RUNBOOK.md), sections 1 to 5.
 
+- In `.env` only `AIRFLOW_UID` must be set (Linux: the output of `id -u`). The SMTP lines and
+  `VIGIL_GITHUB_TOKEN` are optional: without them e-mails and retraining triggers are skipped
+  with a warning, so a new machine needs no secrets.
+- **Unpause the DAGs on one machine only**, the one that runs the pipeline (today Nainica's
+  laptop). On any other machine keep every DAG paused, and pause `vigil_md_matching_check` right
+  after the first start: it starts unpaused and would run the weekly prod check a second time.
+  Two machines would write the same prod tables and pay for every run twice (runbook section 5).
+
+  ```bash
+  docker compose exec airflow-worker airflow dags pause vigil_md_matching_check
+  docker compose exec airflow-worker airflow dags list
+  ```
+
 ### 5.6 Verify
 
 ```bash
@@ -325,7 +366,18 @@ Expected: `"status":"ok"`, `"dataset":"vigil_md_prod"`, `"accounts":true` and th
 just published (`model_version`). The service is public, so `curl $U/api/health` works without the token too.
 Then open the site (https://vigil-md-292904548224.us-central1.run.app): a search, a device page,
 a question to the assistant and one download. For matching: the `sync_bundle` log of the next DAG
-run names the bundle in use.
+run names the bundle in use. On a machine whose DAGs stay paused, run that one task instead (no DAG
+run is kept; it reads Artifact Registry only, downloads about 7 MB the first time, and uses no
+BigQuery):
+
+```bash
+docker compose exec airflow-worker airflow tasks test vigil_md_matching sync_bundle
+```
+
+Expected near the end, with the version in use (v1.1.3 on 2026-12-05):
+`bundle matching-same-device-v1.1.3 is on disk and intact` (the first time: its download and check),
+then `Returned value was: {... 'version': 'v1.1.3' ...}`. Checked on 2026-12-05 (Airflow 3.3.2,
+about 7 s).
 
 ### 5.7 Roll back
 
