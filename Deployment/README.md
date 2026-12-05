@@ -88,6 +88,8 @@ On every push to `main` that changes the chatbot or the website:
    version, index, a search), then move all traffic to it. A failed check leaves the previous
    revision serving. A file `Model-Development/chatbot/deployment/HOLD` keeps traffic where it
    is (a rollback that survives the next merge; [`DEPLOY_HOLD.md`](../Model-Development/chatbot/deployment/DEPLOY_HOLD.md)).
+   The deploy sets a CPU target of 50 % (`--scaling-cpu-target 0.5`, Cloud Run's default is 60 %), so
+   a second instance starts sooner when file downloads keep the CPU busy (since 2026-12-04).
 
 ### 3.2 Matching: `model-training.yml`
 

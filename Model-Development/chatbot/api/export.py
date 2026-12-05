@@ -37,7 +37,7 @@ PAGE_RATE_LIMIT = int(os.environ.get("VIGIL_RATE_LIMIT_PER_MINUTE", "30"))   # a
 # "All records" files read BigQuery (about 20-80 MB each on PROD): stricter than other files.
 RECORDS_RATE_LIMIT = int(os.environ.get("VIGIL_RECORDS_RATE_LIMIT_PER_MINUTE", "2"))
 MAX_QUERY_CHARS = 200
-FORMATS = {"pdf": (pdf, data.PDF_MAX), "xlsx": (xlsx, data.XLSX_MAX)}
+FORMATS = {"pdf": (pdf, data.PDF_MAX), "xlsx": (xlsx, data.XLSX_FILE_MAX)}
 FILE_SLUG = {"device": "device", "manufacturer": "manufacturer", "product_code": "product-code"}
 
 
