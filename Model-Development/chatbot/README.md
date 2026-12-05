@@ -977,7 +977,7 @@ work: `filters.py` (parse and check), `data.py` (rows), `document.py` (what a fi
   with "…"; the full text is in Excel), an Excel file at most 30,000 rows (`XLSX_FILE_MAX`; 100,000
   until 2026-12-04: all recalls in one file took about 20 s on Cloud Run and timed out with several
   at once, load test of 3 Dec). The device page itself still reads up to 100,000 recalls
-  (`XLSX_MAX`). From 10,000 rows the website says the file is large. Over a limit: 413 with
+  (`XLSX_MAX`). Above 10,000 rows the website says the file is large. Over a limit: 413 with
   the count and "narrow the filters", never a silently cut file. Files: 5 a minute per visitor
   (`VIGIL_EXPORT_RATE_LIMIT_PER_MINUTE`); the filtered device JSON uses the page limit (30).
 - **Sources on search results:** every hit of `/api/search` carries `recalls` (recalls linked to

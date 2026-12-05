@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiMessageError } from "../api/errors";
 import { AuthProvider } from "../auth/AuthProvider";
-import { HISTORY_PRIVACY } from "../auth/privacy";
+import { SIGNUP_PRIVACY } from "../auth/privacy";
 import { ChatProvider } from "../chat/ChatProvider";
 import { Layout } from "../components/Layout";
 import { LOGIN_EMPTY_MESSAGE, LoginPage } from "./LoginPage";
@@ -220,7 +220,9 @@ describe("RegisterPage", () => {
 
   it("says before sign-up what an account keeps", () => {
     renderAt("/register");
-    expect(screen.getByText(HISTORY_PRIVACY)).toBeInTheDocument();
+    expect(screen.getByText(SIGNUP_PRIVACY)).toBeInTheDocument();
+    expect(SIGNUP_PRIVACY).toMatch(/15 days/);   // the bucket's lifecycle rule (Deployment/README.md)
+    expect(SIGNUP_PRIVACY).toMatch(/questions/); // says before sign-up that questions are saved
   });
 
   it("links to the login page", async () => {

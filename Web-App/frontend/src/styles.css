@@ -34,6 +34,9 @@
   --radius-sm: 10px;
   --sidebar: 248px;
   --max: 1180px;
+  --logo-navy: #14148c;
+  --logo-dot: #f26b4f;
+  --logo-signal: #a9d8f2;
   color-scheme: light;
 }
 
@@ -64,6 +67,9 @@
     --t4-bg: #1e2c3d;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%);
     --shadow-lg: 0 10px 30px rgb(0 0 0 / 45%);
+    --logo-navy: #4352d6;
+    --logo-dot: #f27a5f;
+    --logo-signal: #8cc4e8;
     color-scheme: dark;
   }
 }
@@ -91,6 +97,9 @@
   --t4-bg: #1e2c3d;
   --shadow: 0 1px 2px rgb(0 0 0 / 30%);
   --shadow-lg: 0 10px 30px rgb(0 0 0 / 45%);
+  --logo-navy: #4352d6;
+  --logo-dot: #f27a5f;
+  --logo-signal: #8cc4e8;
   color-scheme: dark;
 }
 
@@ -197,15 +206,33 @@ h2 {
   color: var(--ink);
   text-decoration: none;
 }
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--hero-from), var(--hero-to));
-  color: #fff;
-  font-size: 0.95rem;
+/* The logo (components/Logo.tsx). Its own colours: navy shield, coral dot, light-blue signal. */
+.logo {
+  flex-shrink: 0;
+  overflow: visible;
+}
+.logo-shield {
+  fill: var(--logo-navy);
+}
+.logo-line {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 6;
+}
+.logo-cross {
+  fill: #fff;
+}
+.logo-waves {
+  fill: none;
+  stroke: var(--logo-signal);
+  stroke-width: 20;
+  stroke-linecap: round;
+}
+.logo-gap {
+  fill: var(--surface);
+}
+.logo-dot {
+  fill: var(--logo-dot);
 }
 
 .side-heading {
@@ -1729,6 +1756,19 @@ a.ranking-row:focus-visible .ranking-title {
 .history-section h2 {
   font-size: 1.05rem;
   margin: 0 0 0.75rem;
+}
+/* Watchlist "Weekly e-mail": room between the address box and its button, and between that
+   button and "Remove my watchlist and address" (a separate action). */
+.watch-email-form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.watch-email-form .input {
+  justify-self: stretch;
+}
+.watch-remove {
+  margin-top: 18px;
 }
 .history-list {
   list-style: none;

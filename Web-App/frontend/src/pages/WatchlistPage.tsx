@@ -186,7 +186,7 @@ export function WatchlistPage() {
           <section aria-labelledby="watch-email" className="history-section">
             <h2 id="watch-email">Weekly e-mail</h2>
             <EmailStatus list={list} />
-            <form onSubmit={onEmail} aria-label="Weekly e-mail address">
+            <form className="watch-email-form" onSubmit={onEmail} aria-label="Weekly e-mail address">
               <label htmlFor="watch-email-input" className="label">
                 E-mail address
               </label>
@@ -204,7 +204,7 @@ export function WatchlistPage() {
               </button>
             </form>
             {list.status !== "none" && (
-              <button type="button" className="btn secondary" disabled={busy}
+              <button type="button" className="btn secondary watch-remove" disabled={busy}
                 onClick={() => void run(async () => {
                   await api.deleteWatchlist();
                   return api.watchlist();

@@ -434,11 +434,41 @@ Alert e-mails (Airflow, `model-training`, `matching-monitoring`) come from the s
 
 ## 10. Load testing
 
-[`Load-Testing/`](Load-Testing/README.md): a Locust test of the website and API, run on
-30 Nov 2026 on a temporary copy of the service. About 60 visitors at once were carried (CPU on
-2 instances is the limit); the largest Excel file takes 18 s alone and up to 53 s with 3 at once;
-cold start plus that file 43.6 s. It found a bug, since fixed: all API threads shared one
-connection to the search index.
+[`Load-Testing/`](Load-Testing/README.md): a Locust test of the website and API on a temporary
+copy of the service (0 to 2 instances, 1 vCPU, 2 GiB, 20 requests per instance, 60 s timeout).
+
+| Measure | 30 Nov | 3 Dec |
+|---|---|---|
+| Visitors carried (search and recall finder p95 under 1 s) | about 60 | about 40 |
+| CPU at high load | 95 to 97 % | 93 to 96 % |
+| Largest Excel file (all recalls) alone | 18 s | 19.3 s |
+| 3 of those files during 50 visitors | up to 18.3 s | all 3 timed out (504) |
+| Peak memory | 54 % of 2 GiB | 89 % |
+| Cold start plus that file | 43.6 s | 57.4 s |
+
+CPU, not memory, is the limit in normal use. The first run found a bug, since fixed: all API
+threads shared one connection to the search index. Why the site got slower between the two days
+is open ([`ISSUES.md`](../ISSUES.md)).
+
+### 10.1 Scaling: horizontal, not vertical (decided 2026-12-04)
+
+- **Horizontal (more instances) helps now, without code changes.** Each instance adds a full CPU.
+  The load test hit the maximum of 2 instances, not the autoscaler (CPU far above the target).
+- **Vertical (more CPU per instance) does not help yet.** The API is one Python process per
+  instance (`uvicorn`, no `--workers`), and building Excel files is pure Python, so a second CPU
+  would mostly idle, and Cloud Run would read the instance as half busy and not add instances.
+  Using 2 CPUs needs 2 processes per instance, which doubles the in-memory rate limits and
+  caches and needs more memory and a new load test.
+- **Done on 2026-12-04:** Excel files hold at most 30,000 rows (about 10 s to build, so 3 at once
+  on one CPU stay under 60 s); the website warns above 10,000 rows; the deploy sets a CPU target of
+  50 % (Cloud Run's default is 60 %), so a second instance starts sooner.
+- **Demo days (7 and 8 Dec), set by hand after the last deploy:** min 2, max 4 instances, 3 GiB,
+  raised per-address limits; traffic must then be moved to the new revision (it is pinned). Every
+  deploy resets these values, so nothing is merged on those days. About $0.86 a day per warm
+  3 GiB instance at published rates.
+- **After the demo:** find the cause of the slowdown; build the all-recalls file in advance;
+  stop building a file once its request timed out; a separate service for downloads if they
+  still slow the answers; only then test 2 CPUs with 2 processes per instance.
 
 ## 11. Costs and limits
 
