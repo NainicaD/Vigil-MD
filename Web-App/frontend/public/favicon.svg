@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="283 209 570 570">
+  <!-- The browser-tab icon: the same drawing as src/components/Logo.tsx. The ring around the
+       dot is cut out (a mask) instead of painted, so it works on any tab colour. -->
+  <style>
+    .shield { fill: #14148c; }
+    .dot { fill: #f26b4f; }
+    .waves { fill: none; stroke: #a9d8f2; stroke-width: 20; stroke-linecap: round; }
+    @media (prefers-color-scheme: dark) {
+      .shield { fill: #4352d6; }
+      .dot { fill: #f27a5f; }
+      .waves { stroke: #8cc4e8; }
+    }
+  </style>
+  <mask id="gap">
+    <rect x="283" y="209" width="570" height="570" fill="#fff" />
+    <circle cx="678" cy="371" r="66" fill="#000" />
+  </mask>
+  <g mask="url(#gap)">
+    <path class="shield" d="M512 284C470 316 400 345 318 353V520C318 640 410 720 512 768C614 720 706 640 706 520V353C624 345 554 316 512 284Z" />
+    <path d="M512 318C475 344 415 370 346 378V520C346 625 425 695 512 735C599 695 678 625 678 520V378C609 370 549 344 512 318Z" fill="none" stroke="#fff" stroke-width="6" />
+    <path d="M482 424H542V488H606V548H542V612H482V548H418V488H482Z" fill="#fff" />
+    <path class="waves" d="M676 280A92 92 0 0 1 768 372M676 230A142 142 0 0 1 818 372" />
+  </g>
+  <circle class="dot" cx="678" cy="371" r="52" />
+</svg>
