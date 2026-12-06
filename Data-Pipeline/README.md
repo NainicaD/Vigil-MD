@@ -380,7 +380,7 @@ list: `schemas.LINK_COLUMNS`. This is the warehouse version of the DVC sample st
   - `matching_run_metrics` also has storage: link and candidate table bytes (table metadata, free)
     and the run folder's bytes.
   - `matching_task_failed` / `matching_task_retry`: sent by the task callbacks (`vigil_helpers.py`).
-  - `matching_udi_agreement`: the weekly `vigil_md_matching_check` DAG (Monday 07:00 UTC on vigil_md_prod, starts unpaused)
+  - `matching_udi_agreement`: the weekly `vigil_md_matching_check` DAG (Monday 07:00 UTC on vigil_md_prod; starts paused, unpaused once on the machine that runs the pipeline)
     scores a 1% sample of MAUDE rows that have an exact UDI link and compares the links with the
     row's own UDI (precision, recall, candidate recall). A trend: UDI rows are easier than the pool.
   - Container CPU, memory and disk I/O: Metricbeat (`docker-compose.elk.yml`, `metricbeat-*`).
