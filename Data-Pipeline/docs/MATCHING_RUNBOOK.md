@@ -97,13 +97,15 @@ docker compose exec airflow-worker airflow dags list-import-errors     # "No dat
 
 **Run the DAGs on one laptop only.** The daily runs are on Nainica's laptop. On every other laptop, keep all DAGs paused: two laptops would write the same prod tables (`match_candidates_vigil_md_prod`, `link_maude_gudid_model`) and pay for every run twice.
 
-On the laptop that runs them: new DAGs start paused, except `vigil_md_matching_check`, which starts unpaused and runs every Monday 07:00 UTC. In the Airflow UI (http://localhost:8080), or:
+New DAGs start paused, `vigil_md_matching_check` too (since 2026-12-06; before, it started unpaused). On the laptop that runs them, unpause them once, in the Airflow UI (http://localhost:8080), or:
 ```bash
 docker compose exec airflow-worker airflow dags unpause vigil_md_matching
+docker compose exec airflow-worker airflow dags unpause vigil_md_matching_check
 ```
+`vigil_md_matching_check` then runs every Monday 07:00 UTC.
 `vigil_md_acquisition` and `vigil_md_load` start the daily runs. They have their own setup (`Data-Pipeline/README.md`).
 
-On a laptop that must not run them, check that all DAGs are paused, `vigil_md_matching_check` too:
+On a laptop that must not run them, check that all DAGs are paused (`dags list`, column `is_paused`). `airflow dags pause` prints the state it found before the change (`False`), not a failure; check with `dags list` again:
 ```bash
 docker compose exec airflow-worker airflow dags list
 docker compose exec airflow-worker airflow dags pause vigil_md_matching_check

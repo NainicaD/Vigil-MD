@@ -1,6 +1,6 @@
 """Vigil MD — Weekly UDI agreement check of the matching model
 
-Every Monday 07:00 UTC, on vigil_md_prod. It starts unpaused (is_paused_upon_creation=False). Some MAUDE rows
+Every Monday 07:00 UTC, on vigil_md_prod. It starts paused (is_paused_upon_creation=True). Some MAUDE rows
 have an exact UDI link to GUDID, so their device is known. The model never sees the UDI (a banned
 feature), so these rows test it. Read the numbers as a trend: rows with a UDI are easier than the
 pool. Nothing is loaded into a link table.
@@ -138,9 +138,11 @@ with DAG(
     default_args=default_args,
     start_date=datetime(2026, 11, 1),
     schedule="0 7 * * 1",
-    # the weekly quality signal for prod: runs without a manual unpause on a new laptop
-    # (docker-compose.yaml pauses new DAGs by default)
-    is_paused_upon_creation=False,
+    # Paused like every other DAG until the pipeline machine unpauses it once. Unpaused at creation,
+    # a second machine would start its last missed Monday run on prod as soon as the scheduler comes
+    # up (found in the clean machine test of 2026-12-05). Only read when the DAG is first added to an
+    # Airflow database, so a machine where it is unpaused already keeps it unpaused.
+    is_paused_upon_creation=True,
     catchup=False,
     max_active_runs=1,
     params={
