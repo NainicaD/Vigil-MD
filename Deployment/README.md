@@ -147,17 +147,22 @@ acts as its own service account with only the permissions it needs:
   needs admin.
 - `gcloud` (Google Cloud CLI), Docker, Git, Python 3.12, Node 22 (for the website tests and a
   build outside Docker). Docker: Docker Desktop on macOS and Windows; on Linux Docker Engine with
-  the Compose plugin, and the user in the `docker` group. Give Docker at least 8 GB of memory
-  (the matching backfill needs 12 GB, runbook section 1). On Ubuntu, Python 3.12 also needs the
-  `python3.12-venv` package.
+  the Compose plugin, and the user in the `docker` group (then log out and in again, or open a
+  new SSH session; until then Docker says "permission denied"). Give Docker at least 8 GB of
+  memory (the matching backfill needs 12 GB, runbook section 1) and 4 CPUs: on a 2-vCPU VM
+  (e2-standard-2) the Airflow health checks time out and the worker shows "unhealthy"; use
+  e2-standard-4. On Ubuntu, Python 3.12 also needs the `python3.12-venv` package.
 - `gcloud auth login` and `gcloud auth application-default login`. On a machine without a
-  browser (a VM), add `--no-browser` to both. No `gcloud config set project` is needed: the
-  commands here pass `--project`.
+  browser (a VM), add `--no-launch-browser` to both: open the printed link in a browser on any
+  other device, sign in, and paste the code back at the prompt. (`--no-browser` instead needs
+  gcloud installed on that other device.) No `gcloud config set project` is needed: the commands
+  here pass `--project`.
 
 Check the clone: the tests as CI runs them (`.github/workflows/tests.yml`), from the repository
-root, each Python part in its own virtual environment (outside the repository). All should pass;
+root, each Python part in its own virtual environment (outside the repository). None should fail;
 Google Cloud is mocked, and the Airflow DAG tests run only inside the worker
-(`Data-Pipeline/README.md`, Quickstart).
+(`Data-Pipeline/README.md`, Quickstart). On a clean clone about 90 pipeline tests skip (89 on
+2026-12-05): they need the DVC sample data in `Data-Pipeline/data/interim/` (`dvc pull`) or Airflow.
 
 ```bash
 python3.12 -m venv ~/venvs/vigil-pipeline
@@ -346,12 +351,11 @@ create the pools, unpause the DAGs. Step by step:
   `VIGIL_GITHUB_TOKEN` are optional: without them e-mails and retraining triggers are skipped
   with a warning, so a new machine needs no secrets.
 - **Unpause the DAGs on one machine only**, the one that runs the pipeline (today Nainica's
-  laptop). On any other machine keep every DAG paused, and pause `vigil_md_matching_check` right
-  after the first start: it starts unpaused and would run the weekly prod check a second time.
-  Two machines would write the same prod tables and pay for every run twice (runbook section 5).
+  laptop). Every DAG starts paused on a new machine (`vigil_md_matching_check` too, since
+  2026-12-06); on any other machine leave them paused. Two machines would write the same prod
+  tables and pay for every run twice (runbook section 5). Check that all show `is_paused` True:
 
   ```bash
-  docker compose exec airflow-worker airflow dags pause vigil_md_matching_check
   docker compose exec airflow-worker airflow dags list
   ```
 
@@ -364,6 +368,8 @@ curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" $U/api/healt
 
 Expected: `"status":"ok"`, `"dataset":"vigil_md_prod"`, `"accounts":true` and the router version
 just published (`model_version`). The service is public, so `curl $U/api/health` works without the token too.
+`$U` is the service's `….a.run.app` address; Cloud Run gives each service a second one,
+`https://vigil-md-292904548224.us-central1.run.app`, and both reach the same service.
 Then open the site (https://vigil-md-292904548224.us-central1.run.app): a search, a device page,
 a question to the assistant and one download. For matching: the `sync_bundle` log of the next DAG
 run names the bundle in use. On a machine whose DAGs stay paused, run that one task instead (no DAG
