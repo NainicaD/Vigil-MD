@@ -142,6 +142,20 @@ def check_manifest(**context):
         else:
             log.info("%s unchanged: %s", endpoint, new_date)
 
+    # PMA is checked only after its first full load (vigil_md_full_load, sources ["pma"],
+    # refetch on) saved openfda_pma_export_date. Before that the incremental fetch has no
+    # partition state and would fail every day.
+    pma = device.get("pma")
+    if pma and "openfda_pma_export_date" in state:
+        if pma["export_date"] != state["openfda_pma_export_date"]:
+            log.info("pma changed: %s → %s", state["openfda_pma_export_date"], pma["export_date"])
+            changed.append("pma")
+        else:
+            log.info("pma unchanged: %s", pma["export_date"])
+    elif pma:
+        log.warning("pma not loaded yet (no openfda_pma_export_date in the manifest state): "
+                    "skipped. Run vigil_md_full_load with sources [\"pma\"] and refetch on once.")
+
     # Also check GUDID via NLM's RSS feed (same picker as the fetch). If NLM cannot be reached
     # (timeout, connection error, HTTP error such as 504), GUDID counts as unchanged for this run
     # and the openFDA sources still load; the state is not touched, so the next run checks again.
@@ -228,6 +242,7 @@ def log_summary(**context):
         "recall":      "raw/recall/",
         "maude_event": "raw/event/",
         "gudid":       "raw/gudid/",
+        "pma":         "raw/pma/",
     }
 
     total_files = 0
@@ -282,7 +297,7 @@ with DAG(
     # ── Fetch ─────────────────────────────────────────────────────────────────
     #from airflow.utils.task_group import TaskGroup
 
-        # ── Fetch (4 parallel tasks) ──────────────────────────────────────────────
+        # ── Fetch (5 parallel tasks) ──────────────────────────────────────────────
     with TaskGroup("fetch", dag=dag) as fetch_group:
         fetch_enforcement = PythonOperator(
             task_id="fetch_enforcement",
@@ -307,6 +322,12 @@ with DAG(
             python_callable=fetch_one_source,
             op_kwargs={"source": "gudid"},
             retries=5,
+        )
+        fetch_pma = PythonOperator(
+            task_id="fetch_pma",
+            python_callable=fetch_one_source,
+            op_kwargs={"source": "pma"},
+            retries=3,
         )
 
     # ── Validate ──────────────────────────────────────────────────────────────

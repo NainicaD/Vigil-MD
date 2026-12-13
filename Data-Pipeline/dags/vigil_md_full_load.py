@@ -4,7 +4,7 @@ Trigger by hand for the first load, a backfill, a schema change or a recovery.
 See docs/WAREHOUSE_PLAN.md (Step 8) and the Runbook.
 
 Params:
-  sources       which sources to load (default: all 4)
+  sources       which sources to load (default: all 5)
   refetch       first re-pull from the FDA with fetch_sources.py --mode full
                 (default false: use the zips already in GCS)
   rebuild_prod  replace every prod row from all staging history
@@ -55,7 +55,7 @@ PROJECT    = "vigil-md-1792696816"
 START_YEAR = 2016
 END_YEAR   = 2026
 WAREHOUSE_POOL = "vigil_warehouse"
-SOURCES    = ["enforcement", "recall", "maude", "gudid"]
+SOURCES    = ["enforcement", "recall", "maude", "gudid", "pma"]
 # Daily DAGs that write the same GCS state and BigQuery tables
 DAILY_DAG_IDS = ["vigil_md_acquisition", "vigil_md_load"]
 

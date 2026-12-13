@@ -18,7 +18,7 @@ from tests.conftest import FakeBucket
 
 ROOT = Path(__file__).resolve().parents[2]
 DAGS = ROOT / "dags"
-SOURCES = ["enforcement", "recall", "maude", "gudid"]
+SOURCES = ["enforcement", "recall", "maude", "gudid", "pma"]
 STEPS = ["unzip", "load_raw", "staging", "merge"]
 LOAD_DAG_STEPS = ["unzip", "load_raw", "staging", "validate", "check", "merge"]
 EVENT_STEPS = ["events_staging", "events_problems", "events_text"]     # MAUDE only, after merge
@@ -129,7 +129,9 @@ def branch(acq, fake_gcp, monkeypatch):
     client.bucket.return_value = bucket
     client.list_blobs.side_effect = bucket.client.list_blobs
 
-    def run(dates, snapshot, pending=False, link=None, rss=None):
+    def run(dates, snapshot, pending=False, link=None, rss=None, state=None):
+        if state is not None:
+            bucket.store["manifests/manifest_state.json"] = json.dumps(state).encode()
         if pending:
             bucket.store["manifests/pending/maude/20261024T060000Z.json"] = b"[]"
         link = link or f"https://accessgudid.nlm.nih.gov/x/gudid_full_release_{snapshot}.zip"
@@ -167,6 +169,24 @@ def test_branch_no_update(branch):
     assert branch(SAME, "20261001") == "no_update"
 
 
+def test_branch_skips_pma_before_its_first_full_load(branch, caplog):
+    """No openfda_pma_export_date yet: fetching PMA incrementally would fail (no partition state)."""
+    caplog.set_level("WARNING")
+    assert branch(dict(SAME, pma="P2"), "20261001") == "no_update"
+    assert "pma not loaded yet" in caplog.text
+
+
+def test_branch_fetches_pma_once_loaded(branch, acq):
+    STATE_PMA = dict(STATE, openfda_pma_export_date="P1")
+    assert branch(dict(SAME, pma="P2"), "20261001", state=STATE_PMA) == [
+        "fetch.fetch_pma", "trigger_load"]
+    assert branch(dict(SAME, pma="P1"), "20261001", state=STATE_PMA) == "no_update"
+
+
+def test_branch_works_when_openfda_lists_no_pma(branch):
+    assert branch(SAME, "20261001", state=dict(STATE, openfda_pma_export_date="P1")) == "no_update"
+
+
 def test_branch_raises_without_a_dated_gudid_release(branch):
     """No guessed snapshot (docs/issue.md #6): the task fails instead of re-fetching GUDID daily."""
     with pytest.raises(RuntimeError, match="No GUDID full release"):
@@ -194,6 +214,7 @@ def test_log_summary_counts_only_the_newest_export(acq, fake_gcp, caplog):
     assert lines["maude_event"][1:3] == ["2026-11-03", "2"]
     assert lines["gudid"][1:3] == ["20261102", "1"]
     assert lines["enforcement"][1:3] == ["-", "0"]
+    assert lines["pma"][1:3] == ["-", "0"]
     assert lines["TOTAL"][1] == "3"
 
 
@@ -371,7 +392,7 @@ def test_full_load_check_args(full):
 
 
 # ── Pools and priorities ──────────────────────────────────────────────────────
-PRIORITY = {"enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
+PRIORITY = {"pma": 5, "enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
 EXPECTED_POOL = {"unzip": "vigil_upload", "validate": "default_pool", "check": "default_pool",
                  "load_raw": "vigil_warehouse", "staging": "vigil_warehouse",
                  "merge": "vigil_warehouse", "events_staging": "vigil_warehouse",
@@ -411,8 +432,10 @@ def test_effective_priorities_finish_small_sources_first(dagbag, dag_id):
                 ancestors.add(a.task_id)
                 todo.extend(a.upstream_list)
         return task.priority_weight + sum(dag.get_task(a).priority_weight for a in ancestors)
-    # uploads in source order
-    assert w("unzip_enforcement") > w("unzip_recall") > w("unzip_gudid") > w("unzip_maude")
+    # uploads in source order (PMA first: one small file)
+    assert (w("unzip_pma") > w("unzip_enforcement") > w("unzip_recall") > w("unzip_gudid")
+            > w("unzip_maude"))
+    assert w("merge_pma") > w("load_raw_enforcement")
     # a started source's next step beats the next source's earlier steps
     assert w("load_raw_enforcement") > w("unzip_recall") > w("unzip_gudid")
     assert w("merge_enforcement") > w("load_raw_recall")

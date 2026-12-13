@@ -18,13 +18,57 @@ def columns(spec):
     return [n for n, _, _ in spec["columns"]]
 
 
-def test_sixteen_tables():
+def test_nineteen_tables():
     ids = [s["table_id"] for s in SPECS]
-    assert len(ids) == 16 == len(set(ids))
-    assert sum(".vigil_md_raw." in i for i in ids) == 4
-    assert sum(".vigil_md_staging." in i for i in ids) == 5     # + maude_events_stg
-    assert sum(".vigil_md_prod." in i for i in ids) == 6        # + maude_problems, maude_text
+    assert len(ids) == 19 == len(set(ids))
+    assert sum(".vigil_md_raw." in i for i in ids) == 5
+    assert sum(".vigil_md_staging." in i for i in ids) == 6     # + maude_events_stg
+    assert sum(".vigil_md_prod." in i for i in ids) == 7        # + maude_problems, maude_text
     assert "p.vigil_md_ops.load_log" in ids
+    assert {"p.vigil_md_raw.pma_raw", "p.vigil_md_staging.pma_stg", "p.vigil_md_prod.pma"} <= set(ids)
+
+
+def _datasets_with(suffix):
+    """DATASETS as a fresh interpreter sees them with VIGIL_DATASET_SUFFIX set (or unset)."""
+    import json
+    import os
+    env = {k: v for k, v in os.environ.items() if k != "VIGIL_DATASET_SUFFIX"}
+    if suffix is not None:
+        env["VIGIL_DATASET_SUFFIX"] = suffix
+    code = ("import json; from scripts.warehouse import schemas as s; "
+            "print(json.dumps(s.DATASETS))")
+    r = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env,
+                       capture_output=True, text=True)
+    return r.returncode, (json.loads(r.stdout) if r.returncode == 0 else r.stderr)
+
+
+def test_no_suffix_gives_the_real_dataset_names():
+    """Guards main and PROD: without the setting nothing changes."""
+    code, datasets = _datasets_with(None)
+    assert code == 0
+    assert datasets == {"raw": "vigil_md_raw", "staging": "vigil_md_staging",
+                        "prod": "vigil_md_prod", "ops": "vigil_md_ops"}
+    assert _datasets_with("") == (0, datasets)
+
+
+def test_suffix_renames_every_warehouse_dataset():
+    code, datasets = _datasets_with("_pmadev")
+    assert code == 0
+    assert datasets == {"raw": "vigil_md_raw_pmadev", "staging": "vigil_md_staging_pmadev",
+                        "prod": "vigil_md_prod_pmadev", "ops": "vigil_md_ops_pmadev"}
+
+
+@pytest.mark.parametrize("bad", ["pmadev", "_PMA", "_pma-dev", "_x.y", "_" + "a" * 21])
+def test_bad_suffix_is_refused(bad):
+    code, err = _datasets_with(bad)
+    assert code != 0 and "VIGIL_DATASET_SUFFIX" in err
+
+
+def test_pma_merge_key_and_partition():
+    assert schemas.MERGE_KEYS["pma"] == ["source_record_id"]
+    assert "pma" in schemas.DATE_PARTITIONED_PROD
+    cols = [n for n, _, _ in schemas.FLAT_COLUMNS["pma"]]
+    assert {"pma_number", "supplement_number", "product_code", "record_date"} <= set(cols)
 
 
 @pytest.mark.parametrize("spec", SPECS, ids=lambda s: s["table_id"])
@@ -74,7 +118,7 @@ def test_create_tables_print_only_makes_no_gcp_call():
             "print('GCP', any(m.startswith('google.cloud') for m in sys.modules))")
     r = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert "=== Tables (16) ===" in r.stdout and "GCP False" in r.stdout
+    assert "=== Tables (19) ===" in r.stdout and "GCP False" in r.stdout
     assert "[partitions expire after 14 days]" in r.stdout
 
 

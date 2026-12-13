@@ -59,7 +59,8 @@ READ_ONLY_POOL = "default_pool"
 # upstream rule a task's effective priority is its own weight plus all its
 # ancestors', so a source's next step outranks the next source's earlier steps
 # and each source's chain finishes before the next one's.
-SOURCE_PRIORITY = {"enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
+# PMA is first: one file of about 21 MB, so it is done in seconds.
+SOURCE_PRIORITY = {"pma": 5, "enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
 WEIGHT_RULE = "upstream"
 
 

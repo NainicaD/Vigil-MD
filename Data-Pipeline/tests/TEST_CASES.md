@@ -31,11 +31,11 @@ The warehouse conversion tests need `ijson`. It is installed in `~/.venvs/vigil-
 | `test_fakes.py` | The shared test fakes and the Logstash guard | 13 | pass |
 | `test_convert.py` | zip → `{"payload": record}` NDJSON (openFDA JSON, GUDID XML) | 17 | pass |
 | `test_gudid_convert.py` | GUDID: download once, keep the zip, convert locally | 8 | pass |
-| `test_fetch_incremental.py` | `fetch_sources.py` incremental mode | 29 | pass |
+| `test_fetch_incremental.py` | `fetch_sources.py` incremental mode | 34 | pass |
 | `test_unzip_to_ndjson.py` | Unzip step and `--scope all` file list | 20 | pass |
 | `test_load_raw_to_bq.py` | Idempotent RAW load into BigQuery (mocked) | 23 | pass |
-| `test_schemas.py` | Warehouse table definitions | 32 | pass |
-| `test_build_staging.py` | STAGING SQL (flatten, cast, dedup) | 30 | pass |
+| `test_schemas.py` | Warehouse table definitions | 45 | pass |
+| `test_build_staging.py` | STAGING SQL (flatten, cast, dedup) | 38 | pass |
 | `test_merge_prod.py` | MERGE into PROD and `--rebuild` | 33 | pass |
 | `dags/test_warehouse_dags.py` | `vigil_md_acquisition` → `vigil_md_load` trigger, `vigil_md_load`, `vigil_md_full_load` | 62 | pass |
 | `test_bias_slices.py` | Bias slice analysis of PROD (read-only SQL, statistics, outputs) | 37 | pass |
@@ -168,6 +168,7 @@ Runs only with `-m integration`, and needs `google-cloud-storage` and credential
 | `test_maude_files_not_empty` | 1 | At least 30 MAUDE zips, none empty |
 | `test_gudid_folder_exists` | 1 | GUDID folder has files |
 | `test_gudid_file_is_large` | 1 | GUDID zips total over 100 MB |
+| `test_pma_file_present_once_loaded` | 1 | After PMA's first full load: a non-empty PMA zip for the saved export date (passes, without a skip, before that) |
 | `test_manifest_state_exists` | 1 | `manifests/manifest_state.json` exists |
 | `test_manifest_has_all_export_dates` | 1 | The manifest records every export date |
 
@@ -219,6 +220,7 @@ The fakes model google-cloud-storage 3.14. A fake that did not hid a real bug (`
 | `test_missing_partition_state_raises`, `test_empty_pending_writes_nothing`, `test_pending_and_partition_state_paths` | State helpers |
 | `test_gudid_*` (6) | GUDID: converted pending entry, same snapshot not downloaded, `unchanged_content`, `unchanged_hash`, dry run, full mode does not convert |
 | `test_main_incremental_checks_all_state_before_any_download`, `test_main_incremental_new_partition_writes_pending`, `test_main_full_mode_never_reads_partition_state`, `test_main_keeps_every_manifest_state_key` (2) | `main()` orchestration; `manifest_state.json` keeps every key |
+| `test_pma_full_mode_first_load_saves_its_export_date`, `test_pma_incremental_new_file_is_pending`, `test_pma_incremental_without_partition_state_raises_before_download`, `test_pma_missing_from_the_openfda_manifest_raises`, `test_other_sources_never_touch_the_pma_state` | PMA: first full load saves `openfda_pma_export_date` and keeps the other keys; incremental pending entry; fails before any download without state or without `device/pma` in the openFDA manifest; other sources leave PMA alone |
 
 ## 13. `test_unzip_to_ndjson.py`: unzip step (FakeBucket, fake_gcp)
 
@@ -244,8 +246,10 @@ The fakes model google-cloud-storage 3.14. A fake that did not hid a real bug (`
 
 | Test | What it checks |
 |---|---|
-| `test_sixteen_tables` | 4 raw, 5 staging, 6 prod, 1 load_log (incl. the 3 MAUDE event tables) |
-| `test_cluster_and_partition_fields_are_columns` (16), `test_merge_keys_are_staging_and_prod_columns` (4) | Every cluster, partition and merge key field exists; staging/prod cluster on the merge key |
+| `test_nineteen_tables` | 5 raw, 6 staging, 7 prod, 1 load_log (incl. the 3 MAUDE event tables and the PMA tables) |
+| `test_no_suffix_gives_the_real_dataset_names`, `test_suffix_renames_every_warehouse_dataset`, `test_bad_suffix_is_refused` (5) | `VIGIL_DATASET_SUFFIX`: unset or empty = the real datasets; `_pmadev` renames all four; malformed values are refused |
+| `test_pma_merge_key_and_partition` | PMA key `source_record_id`, PROD partitioned by decision date |
+| `test_cluster_and_partition_fields_are_columns` (19), `test_merge_keys_are_staging_and_prod_columns` (5) | Every cluster, partition and merge key field exists; staging/prod cluster on the merge key |
 | `test_raw_and_staging_require_a_partition_filter`, `test_prod_partitioning`, `test_gudid_merge_key_is_public_device_record_key` | Partitioning rules; GUDID key |
 | `test_protected_tables_are_refused` (2) | `vigil_md_processed.*` and `*_sample` are refused |
 | `test_create_tables_print_only_makes_no_gcp_call` | `create_tables.py --print-only` |
@@ -255,8 +259,9 @@ The fakes model google-cloud-storage 3.14. A fake that did not hid a real bug (`
 
 | Test | What it checks |
 |---|---|
-| `test_source_sql_is_valid`, `test_insert_columns_match_schemas`, `test_reads_one_raw_partition_and_writes_one_staging_partition`, `test_dedup_and_null_key_filter`, `test_statement_order`, `test_record_hash_covers_business_columns_only` (4 each) | Per source: columns = `schemas.py`, one partition in and out, dedup on the merge key, null keys dropped, order, hash on business columns only |
+| `test_source_sql_is_valid`, `test_insert_columns_match_schemas`, `test_reads_one_raw_partition_and_writes_one_staging_partition`, `test_dedup_and_null_key_filter`, `test_statement_order`, `test_record_hash_covers_business_columns_only` (5 each) | Per source: columns = `schemas.py`, one partition in and out, dedup on the merge key, null keys dropped, order, hash on business columns only |
 | `test_maude_keeps_reports_without_devices` | Empty `device[]` keeps one row |
+| `test_pma_key_is_pma_number_plus_supplement` | PMA key = `pma_number` + `supplement_number`; FDA's `1900-01-01` dates become NULL |
 | `test_validator_rejects_bad_sql` (3) | Missing partition filter, missing column, missing raw-table token |
 | `test_empty_raw_partition_runs_no_script`, `test_staging_script_runs_after_the_count` | `main()`: empty day → no script; counts in the summary |
 
@@ -280,7 +285,7 @@ Skipped when Airflow isn't installed. No `dag.test()`: the tasks call real scrip
 | `test_all_warehouse_dags_parse` | The 3 DAGs load with no import errors |
 | `test_acquisition_schedule_is_unchanged`, `test_acquisition_branch_targets`, `test_acquisition_trigger_rules`, `test_acquisition_has_no_warehouse_tasks`, `test_fetch_one_source_uses_incremental_mode` | Acquisition DAG: schedule, branch targets (`trigger_load`), trigger rules, no loading tasks left, incremental fetch |
 | `test_trigger_load_starts_the_loading_dag_once` | `trigger_load` starts `vigil_md_load` with `conf={"ingest_date": "{{ ds }}"}`, a fixed run id and `skip_when_already_exists`, so a retried acquisition does not load twice |
-| `test_branch_*` (5) | `check_manifest`: changed sources only, new GUDID snapshot, pending files only (→ `trigger_load`), no update; a feed without a dated GUDID release raises (issue #6) |
+| `test_branch_*` (8) | `check_manifest`: changed sources only, new GUDID snapshot, pending files only (→ `trigger_load`), no update; a feed without a dated GUDID release raises (issue #6); PMA is skipped until its first full load, then fetched when its export date changes; no PMA entry in the openFDA manifest is fine |
 | `test_an_unreachable_gudid_feed_*` (4) | `check_manifest`: NLM's feed times out or answers HTTP 504 → GUDID counts as unchanged, the openFDA changes are still fetched (issue #19) |
 | `test_log_summary_counts_only_the_newest_export` | `log_summary` counts the newest export folder per source, not older versions (issue #9) |
 | `test_load_dag_is_triggered_only`, `test_load_dag_chain` (4) | Loading DAG: no schedule, `max_active_runs=1`, 4 chains in pool `vigil_warehouse`, each chain → alert |

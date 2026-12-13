@@ -30,6 +30,7 @@ ENDPOINTS = {
     "recall":      "recall",
     "maude":       "event",
     "gudid":       "gudid",
+    "pma":         "pma",
 }
 
 __all__ = [

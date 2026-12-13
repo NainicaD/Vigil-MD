@@ -67,3 +67,16 @@ def test_build_suite_contents(source):
     assert unique in kinds
     assert "ExpectColumnValuesToBeBetween" in kinds               # date range
     assert suite.name == f"{source}_stg"
+
+
+def test_pma_dates_may_predate_1970_other_sources_may_not():
+    """The oldest PMA decision is from 1960; the other sources keep the 1970 floor."""
+    pytest.importorskip("great_expectations")
+    def floors(source):
+        suite = ex.build_suite(source, today=dt.date(2026, 12, 13))
+        return {e.column: e.min_value for e in suite.expectations
+                if type(e).__name__ == "ExpectColumnValuesToBeBetween"}
+    assert floors("pma") == {"record_date": dt.date(1950, 1, 1),
+                             "date_received": dt.date(1950, 1, 1)}
+    assert floors("recall") == {"record_date": ex.MIN_DATE}
+    assert floors("gudid") == {"publish_date": ex.MIN_DATE}

@@ -17,7 +17,7 @@ Checks:
   values_lost:<col>   (sources with compare_with_prod) updates of rows already in PROD
                       that would blank a value PROD has; null_rate then counts new rows
                       only, as a batch of updates is not a sample of new records
-  dates             future or pre-1970 dates
+  dates             future dates, or dates before min_date (default 1970-01-01)
   product_codes       values that are not three capital letters (if configured)
   allowed_values      new values in category columns
   mix_shift           share of each category against the baseline
@@ -78,6 +78,14 @@ def _ident(name: str) -> str:
     if not IDENT.match(name):
         raise ValueError(f"not a plain column name: {name!r}")
     return name
+
+
+def min_date(cfg: dict) -> str:
+    """Earliest valid date of the date column (YYYY-MM-DD). PMA approvals go back to 1960."""
+    value = cfg.get("min_date", "1970-01-01")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError(f"min_date must be YYYY-MM-DD, got {value!r}")
+    return value
 
 
 def category_columns(cfg: dict) -> list[str]:
@@ -178,7 +186,7 @@ def render_profile_sql(stg: str, cfg: dict, prod: str | None = None,
     parts += [
         *([] if compare else [f"COUNTIF({date_col} IS NULL) AS miss__{date_col}"]),
         f"COUNTIF({date_col} > CURRENT_DATE()) AS future_dates",
-        f"COUNTIF({date_col} < DATE '1970-01-01') AS before_1970",
+        f"COUNTIF({date_col} < DATE '{min_date(cfg)}') AS before_min_date",
     ]
     pc = cfg.get("product_code")
     if pc:
@@ -335,12 +343,13 @@ def evaluate_lost(cfg: dict, profile: dict, keep_last_known: set[str] | frozense
 
 def evaluate_dates(cfg: dict, profile: dict, small: bool) -> list[Result]:
     rows = profile["rows_total"]
-    bad = profile["future_dates"] + profile["before_1970"]
+    bad = profile["future_dates"] + profile["before_min_date"]
     pct = _pct(bad, rows)
     fail_pct = cfg["bad_date_fail_pct"]
     status, note = _rate_status(pct > fail_pct, bad > 0, small)
     return [Result("dates", status,
-                   f"{profile['future_dates']} future, {profile['before_1970']} before 1970",
+                   f"{profile['future_dates']} future, {profile['before_min_date']} before "
+                   f"{min_date(cfg)}",
                    f"warn >0, fail >{fail_pct}% of rows", note)]
 
 

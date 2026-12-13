@@ -63,6 +63,23 @@ RULES: dict[str, dict] = {
         "lengths": {"udi_di": ((6, 23), 1.0)},
         "dates":   ["publish_date"],
     },
+    "pma": {
+        # Measured on the openFDA export of 2026-12-07 (57,624 records): all six decision codes
+        # below, PMA numbers P###### (55,596) or N##### / N###### / N#### (older approvals),
+        # supplements S### or empty (1,485 originals), product codes AAA or empty (771).
+        "in_set": {
+            "decision_code": (["APPR", "OK30", "APWD", "APRL", "APCB", "APCV"], 0.99),
+            "expedited_review_flag": (["N", "Y"], 0.99),
+        },
+        "regex": {
+            "pma_number":        (r"^[PN]\d{4,6}$", 1.0),
+            "supplement_number": (r"^S\d{3}$", 0.99),
+            "product_code":      (PRODUCT_CODE_RE, 0.99),
+        },
+        "dates": ["record_date", "date_received"],
+        # The oldest approvals predate 1970 (7 decisions, the first on 1960-10-14).
+        "min_date": dt.date(1950, 1, 1),
+    },
 }
 
 
@@ -145,5 +162,6 @@ def build_suite(source: str, today: dt.date | None = None, context=None):
     for col in rules.get("dates", []):
         # NULL dates are ignored here; their rate is an anomaly-check concern
         suite.add_expectation(gxe.ExpectColumnValuesToBeBetween(
-            column=col, min_value=MIN_DATE, max_value=today + dt.timedelta(days=1)))
+            column=col, min_value=rules.get("min_date", MIN_DATE),
+            max_value=today + dt.timedelta(days=1)))
     return suite

@@ -226,6 +226,54 @@ CHECKS: dict[str, dict] = {
 }
 
 
+# PMA baseline: test load of the openFDA export 2026-12-07 into vigil_md_*_pmadev on
+# 2026-12-13: 57,624 rows in raw, staging and prod (0 null keys, 0 duplicates). Every load
+# holds the full file, like enforcement, so the volume and mix checks are meaningful.
+CHECKS["pma"] = {
+    "min_rows_for_pct": DEFAULT_MIN_ROWS_FOR_PCT,
+    "gap": {"warn_pct": 0.5, "fail_pct": 2.0},
+    "volume": {"warn_drop_pct": 20.0, "fail_drop_pct": 50.0},
+    "null_points": {"warn": 5.0, "fail": 10.0},
+    "null_baseline_pct": {
+        "pma_number": 0.0,
+        "supplement_number": 2.58,      # original approvals have none (1,485)
+        "manufacturer_name_raw": 0.0,
+        "manufacturer_name_norm": 0.0,
+        "device_name_raw": 0.0,
+        "generic_name": 1.34,
+        "product_code": 1.34,
+        "advisory_committee": 0.0,
+        "device_class": 1.38,
+        "supplement_type": 5.85,
+        "supplement_reason": 7.76,
+        "decision_code": 0.0,
+        "record_date": 0.0,
+        # date_received is left out: the null check handles text columns and the date_column
+        # only (it trims values). 0.01% NULL at baseline (FDA's 1900-01-01, made NULL).
+        "expedited_review_flag": 0.0,
+        "ao_statement": 11.60,
+    },
+    "date_column": "record_date",
+    # 7 decisions predate 1970 (the first on 1960-10-14), so dates count as bad before 1950.
+    "min_date": "1950-01-01",
+    "bad_date_fail_pct": 1.0,
+    "product_code": {"column": "product_code", "kind": "scalar",
+                     "baseline_bad_pct": 0.0, "warn_points": 0.25, "fail_points": 1.0},
+    "allowed_values": {
+        "decision_code": ["APPR", "OK30", "APWD", "APRL", "APCB", "APCV"],
+        "expedited_review_flag": ["N", "Y"],
+        "device_class": ["3", "2", "U", "f", "1"],   # as openFDA publishes it, "f" included
+    },
+    "mix_baseline_pct": {
+        "decision_code": {"APPR": 49.81, "OK30": 48.85, "APWD": 0.70, "APRL": 0.62,
+                          "APCB": 0.02, "APCV": 0.01},
+    },
+    "mix_shift_warn_points": 10.0,
+    # ao_statement: p99 1,022, max 3,752 characters.
+    "text_max_length": {"ao_statement": 8000},
+}
+
+
 def get_config(source: str) -> dict | None:
     """Config for a source, or None when its baseline is not done yet."""
     return CHECKS.get(source)

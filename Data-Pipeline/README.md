@@ -20,8 +20,9 @@ Inspired by Kramer et al. (2012), *Security and Privacy Qualities of Medical Dev
 | Device Recall | https://open.fda.gov/apis/device/recall/ | Recall details and corrective actions | Weekly |
 | MAUDE | https://open.fda.gov/apis/device/event/ | Adverse event and malfunction reports | Quarterly files |
 | GUDID | https://accessgudid.nlm.nih.gov/download | Canonical device identifiers | Monthly |
+| PMA | https://open.fda.gov/apis/device/pma/ | Premarket approvals (class III devices) and their supplements | Weekly |
 
-Scope: all device types; MAUDE 2016–2026. Enforcement, recall and GUDID are loaded in full. The only reliable common key is the UDI device identifier (UDI-DI): every GUDID record has one, and only part of MAUDE does.
+Scope: all device types; MAUDE 2016–2026. Enforcement, recall, GUDID and PMA are loaded in full. The only reliable common key is the UDI device identifier (UDI-DI): every GUDID record has one, and only part of MAUDE does.
 
 ---
 
@@ -241,6 +242,7 @@ Defined in one place: [`scripts/warehouse/schemas.py`](scripts/warehouse/schemas
 | recall | `source_record_id` (= `product_res_number`) | |
 | maude | `source_record_id` (= `mdr_report_key`) + `device_seq` | One row per device in `device[]`. A report with no devices keeps one row (`device_seq` 0). |
 | gudid | `source_record_id` (= `publicDeviceRecordKey`) | `udi_di` = the Primary `deviceId`. |
+| pma | `source_record_id` (= `pma_number` + `supplement_number`, e.g. `P040036S032`; `P040036` for the original approval) | Unique in the 2026-12-07 export (57,624 records). |
 
 Rows with a NULL merge key are not staged (a warning with the count is logged). RAW keeps them.
 
@@ -256,6 +258,9 @@ PROD `maude.udi_di` is the **last UDI-DI FDA published**: when a later export bl
 | recall | `source`, `source_record_id`, `link_key`, `res_event_number`, `manufacturer_name_raw`, `manufacturer_name_norm`, `device_name_raw`, `product_code`, `reason_text`, `scope_text`, `record_date`, `recall_status`, `root_cause`, `action` |
 | maude | `source`, `source_record_id`, `device_seq`, `manufacturer_name_raw`, `manufacturer_name_norm`, `device_name_raw`, `model_number_raw`, `catalog_number`, `lot_number`, `udi_di`, `product_code`, `record_date`, `event_type`, `adverse_event_flag`, `report_number`; PROD only: `udi_di_removed_at` |
 | gudid | `source`, `source_record_id`, `udi_di`, `manufacturer_name_raw`, `manufacturer_name_norm`, `device_name_raw`, `model_number_raw`, `catalog_number`, `product_codes` (ARRAY), `device_record_status`, `publish_date`, `distribution_status` |
+| pma | `source`, `source_record_id`, `pma_number`, `supplement_number`, `manufacturer_name_raw` (applicant), `manufacturer_name_norm`, `device_name_raw` (trade name), `generic_name`, `product_code`, `advisory_committee`, `device_class`, `supplement_type`, `supplement_reason`, `decision_code`, `record_date` (decision date), `date_received`, `expedited_review_flag`, `docket_number`, `ao_statement`. FDA's `1900-01-01` ("date unknown") becomes NULL. |
+
+**Development datasets.** `VIGIL_DATASET_SUFFIX=_pmadev` (any `_[a-z0-9_]` ending) makes every warehouse script use `vigil_md_raw_pmadev`, `vigil_md_staging_pmadev`, `vigil_md_prod_pmadev` and `vigil_md_ops_pmadev` instead of the real datasets. Unset (the default), nothing changes. Use it with a separate bucket (`--bucket`) so GCS state and pending manifests stay apart too.
 
 ### MAUDE event tables (problems and narrative text)
 

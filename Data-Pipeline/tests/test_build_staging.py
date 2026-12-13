@@ -116,3 +116,18 @@ def test_norm_mfr_regex_matches_python_suffixes():
     """SQL norm_mfr and Python SUFFIXES must use the same pattern (docs/issue.md #13)."""
     from scripts.preprocessing.flatten_to_parquet import SUFFIXES
     assert f"r'{SUFFIXES.pattern}'" in B.FUNCTIONS
+
+
+def test_pma_key_is_pma_number_plus_supplement():
+    """P040036 + S032 → P040036S032; an original approval (no supplement) → P040036.
+    A record without a PMA number gets a NULL key, so staging drops it (null-key filter)."""
+    body = re.sub(r"--[^\n]*", "", B.read_source_sql("pma"))
+    key = body[:body.index("AS source_record_id")]
+    assert "CONCAT(NULLIF(TRIM(JSON_VALUE(payload, '$.pma_number')), '')" in key
+    assert "IFNULL(NULLIF(TRIM(JSON_VALUE(payload, '$.supplement_number')), ''), '')" in key
+    # FDA's "date unknown" placeholder becomes NULL
+    assert ("NULLIF(norm_date(JSON_VALUE(payload, '$.decision_date')), DATE '1900-01-01') "
+            "AS record_date") in body
+    assert ("NULLIF(norm_date(JSON_VALUE(payload, '$.date_received')), DATE '1900-01-01') "
+            "AS date_received") in body
+    assert "JSON_VALUE(payload, '$.openfda.device_class')" in body

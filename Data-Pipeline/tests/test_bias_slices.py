@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 def test_every_query_reads_only_prod():
     qs = B.queries(P)          # raises if any query fails the guard
-    assert len(qs) == 4 + len(schemas.SOURCES)
+    assert len(qs) == 4 + len(B.BIAS_SOURCES)
     for _, sql in qs:
         assert "vigil_md_raw" not in sql and "vigil_md_staging" not in sql
         assert "payload" not in sql
@@ -74,14 +74,14 @@ def test_link_sql_uses_link_key_both_ways():
 
 # ── SQL: slices ──────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("source", schemas.SOURCES)
+@pytest.mark.parametrize("source", B.BIAS_SOURCES)
 def test_slices_include_overall_and_unknown_year(source):
     _, _, slices = B.slice_parts(P, source)
     assert "STRUCT('overall' AS slice_name, 'all' AS slice_value)" in slices
     assert "'unknown'" in slices
 
 
-@pytest.mark.parametrize("source", schemas.SOURCES)
+@pytest.mark.parametrize("source", B.BIAS_SOURCES)
 def test_slice_columns_exist_in_prod(source):
     cols = {c for c, _, _ in schemas.FLAT_COLUMNS[source]}
     assert {col for _, col, _ in B.SLICES[source]} <= cols
@@ -94,7 +94,7 @@ def test_top_n_and_tiers():
     assert "LEFT JOIN rk_maude_manufacturer_name_norm ON" in joins
 
 
-@pytest.mark.parametrize("source", schemas.SOURCES)
+@pytest.mark.parametrize("source", B.BIAS_SOURCES)
 def test_completeness_covers_every_business_column(source):
     sql = B.render_completeness_sql(P, source)
     for col, _, _ in schemas.FLAT_COLUMNS[source]:
@@ -173,7 +173,7 @@ def _completeness(source, n=100, k=90):
 
 
 CANNED = {
-    "snapshot": [{"source": s, "n_rows": 100, "last_updated_at": "2026-10-26"} for s in schemas.SOURCES],
+    "snapshot": [{"source": s, "n_rows": 100, "last_updated_at": "2026-10-26"} for s in B.BIAS_SOURCES],
     "maude_link": [
         {"slice_name": "overall", "slice_value": "all", "n_rows": 1000, "n_udi": 500, "n_matched": 400, "n_bad_length": 5},
         {"slice_name": "manufacturer_tier", "slice_value": "long_tail", "n_rows": 200, "n_udi": 40, "n_matched": 10, "n_bad_length": 0},
@@ -201,7 +201,7 @@ class FakeClient:
             return "recall_enforcement_link"
         if "UNION ALL\nSELECT" in sql and "MAX(last_updated_at)" in sql:
             return "snapshot"
-        return next(f"completeness_{s}" for s in schemas.SOURCES
+        return next(f"completeness_{s}" for s in B.BIAS_SOURCES
                     if f"FROM `{schemas.prod_table(P, s)}` AS t" in sql)
 
     def query(self, sql, job_config):
@@ -223,7 +223,7 @@ def bq(fake_gcp):
 def test_run_writes_csvs_and_summary(bq, tmp_path):
     client = FakeClient()
     assert B.run(client, P, tmp_path, max_gb=2.0) == B.EXIT_OK
-    assert len(client.real) == 4 + len(schemas.SOURCES)
+    assert len(client.real) == 4 + len(B.BIAS_SOURCES)
     assert all(limit == int(2.0 * 1e9) for _, limit in client.real)
 
     for name in ("udi_availability", "primary_di_match", "link_coverage", "field_completeness"):

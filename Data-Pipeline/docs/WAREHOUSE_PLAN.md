@@ -512,6 +512,21 @@ docker compose exec airflow-scheduler airflow dags unpause vigil_md_acquisition
 ```
 `vigil_md_acquisition` runs daily at 06:00 UTC. When it is done, its `trigger_load` task starts `vigil_md_load` with the same date. `vigil_md_load` has no schedule of its own.
 
+### Adding PMA (5th source, openFDA device/pma)
+
+PMA follows the enforcement path: one file (about 21 MB, 57,624 records on 2026-12-07) in `raw/pma/{export_date}/pma/`.
+The daily run skips PMA until its first full load has saved `openfda_pma_export_date` in
+`manifests/manifest_state.json` (without partition state the incremental fetch would fail every day). Order:
+
+1. `python scripts/warehouse/create_tables.py --project vigil-md-1792696816` (adds `pma_raw`, `pma_stg`, `pma`; existing tables are kept).
+   Do this right after merging, before the next daily run: `vigil_md_load` runs a PMA chain every day, and
+   `staging_pma` fails while `pma_raw` does not exist.
+2. Trigger `vigil_md_full_load` with `{"sources": ["pma"], "refetch": true, "rebuild_prod": false}`.
+3. The PMA baseline in `check_config.py` was measured on a test load (2026-12-13, `*_pmadev` datasets and bucket
+   `vigil-md-raw-nd-pmadev`): 57,624 rows in RAW, staging and PROD, 0 null keys, 0 duplicates, value checks 9/9, anomaly
+   checks 25/25. Compare the first real load with it.
+4. From the next daily run, `check_manifest` compares the PMA export date like the other openFDA sources.
+
 ### Why the order matters
 
 - The incremental fetch (`fetch_sources.py --mode incremental`) **raises** if `manifests/partitions/{source}.json` does not exist. Only `load_raw_to_bq.py` writes that file, after its commit. So the full load must run before the daily DAG.

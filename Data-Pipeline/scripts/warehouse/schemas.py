@@ -7,14 +7,24 @@ See docs/WAREHOUSE_PLAN.md ("BigQuery tables").
 """
 from __future__ import annotations
 
+import os
+import re
+
 LOCATION = "US"
-SOURCES  = ["enforcement", "recall", "maude", "gudid"]
+SOURCES  = ["enforcement", "recall", "maude", "gudid", "pma"]
+
+# Optional ending for every warehouse dataset name, for development runs that must not touch
+# the real tables: VIGIL_DATASET_SUFFIX=_pmadev gives vigil_md_raw_pmadev, vigil_md_prod_pmadev, ...
+# Empty (the default) gives the real names. Read once, when this module is imported.
+DATASET_SUFFIX = os.environ.get("VIGIL_DATASET_SUFFIX", "")
+if DATASET_SUFFIX and not re.fullmatch(r"_[a-z0-9_]{1,20}", DATASET_SUFFIX):
+    raise ValueError(f"VIGIL_DATASET_SUFFIX must look like _pmadev, got {DATASET_SUFFIX!r}")
 
 DATASETS = {
-    "raw":     "vigil_md_raw",        # exists; holds *_sample tables too
-    "staging": "vigil_md_staging",
-    "prod":    "vigil_md_prod",
-    "ops":     "vigil_md_ops",
+    "raw":     "vigil_md_raw" + DATASET_SUFFIX,        # exists; holds *_sample tables too
+    "staging": "vigil_md_staging" + DATASET_SUFFIX,
+    "prod":    "vigil_md_prod" + DATASET_SUFFIX,
+    "ops":     "vigil_md_ops" + DATASET_SUFFIX,
 }
 
 # Existing tables that no warehouse script may touch (guardrail G12)
@@ -104,6 +114,31 @@ FLAT_COLUMNS = {
         ("publish_date",           "DATE",   "NULLABLE"),
         ("distribution_status",    "STRING", "NULLABLE"),
     ],
+    # openFDA device/pma: one row per PMA decision, the original approval (supplement_number
+    # NULL) or a supplement (S001, S002, ...). source_record_id = pma_number + supplement_number,
+    # e.g. P040036S032 (unique in the 2026-12-07 export, 57,624 records). PMA numbers are
+    # P###### (96.5%) or N##### / N###### for older approvals.
+    "pma": [
+        ("source",                 "STRING", "NULLABLE"),
+        ("source_record_id",       "STRING", "NULLABLE"),
+        ("pma_number",             "STRING", "NULLABLE"),
+        ("supplement_number",      "STRING", "NULLABLE"),
+        ("manufacturer_name_raw",  "STRING", "NULLABLE"),   # applicant
+        ("manufacturer_name_norm", "STRING", "NULLABLE"),
+        ("device_name_raw",        "STRING", "NULLABLE"),   # trade_name
+        ("generic_name",           "STRING", "NULLABLE"),
+        ("product_code",           "STRING", "NULLABLE"),
+        ("advisory_committee",     "STRING", "NULLABLE"),
+        ("device_class",           "STRING", "NULLABLE"),   # openfda.device_class
+        ("supplement_type",        "STRING", "NULLABLE"),
+        ("supplement_reason",      "STRING", "NULLABLE"),
+        ("decision_code",          "STRING", "NULLABLE"),
+        ("record_date",            "DATE",   "NULLABLE"),   # decision_date
+        ("date_received",          "DATE",   "NULLABLE"),
+        ("expedited_review_flag",  "STRING", "NULLABLE"),
+        ("docket_number",          "STRING", "NULLABLE"),
+        ("ao_statement",           "STRING", "NULLABLE"),   # the approval order statement
+    ],
 }
 
 MERGE_KEYS = {
@@ -111,11 +146,12 @@ MERGE_KEYS = {
     "recall":      ["source_record_id"],
     "maude":       ["source_record_id", "device_seq"],
     "gudid":       ["source_record_id"],   # publicDeviceRecordKey (user decision, Step 5)
+    "pma":         ["source_record_id"],   # pma_number + supplement_number
 }
 
 # Prod tables partitioned by _part_date = COALESCE(record_date, DATE '1900-01-01').
 # GUDID has no stable date (publish_date changes), so it has no date partition.
-DATE_PARTITIONED_PROD = {"enforcement", "recall", "maude"}
+DATE_PARTITIONED_PROD = {"enforcement", "recall", "maude", "pma"}
 PART_DATE_SENTINEL    = "1900-01-01"
 
 STAGING_EXTRA = [

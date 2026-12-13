@@ -55,7 +55,7 @@ log = logging.getLogger(__name__)
 BUCKET     = "vigil-md-raw-nd"
 PROJECT    = "vigil-md-1792696816"
 WAREHOUSE_POOL = "vigil_warehouse"     # 1 slot: one BigQuery writer at a time
-SOURCES    = ["enforcement", "recall", "maude", "gudid"]
+SOURCES    = ["enforcement", "recall", "maude", "gudid", "pma"]
 
 default_args = {
     "owner":            "nainica",
