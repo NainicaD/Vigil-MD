@@ -45,7 +45,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # dags/ (shared modul
 from vigil_checks import (  # noqa: E402
     CHECK_SCRIPTS, EVENT_STEPS, LINKS_TASK, MATCHING_DATASET, SOURCE_PRIORITY, SUMMARY_TASK,
     VALIDATE_EXTRA_ARGS,
-    WEIGHT_RULE, DataCheckFailed, events_args, links_args, pool_for, steps_for, summary_args,
+    PREMARKET_STEP, WEIGHT_RULE, DataCheckFailed, events_args, links_args, pool_for,
+    premarket_args, steps_for, summary_args,
     warn_only)
 from vigil_helpers import alert_on_failure, mark_run_failed, run_script  # noqa: E402,F401  (shared, issue #14)
 
@@ -82,6 +83,8 @@ def warehouse_args(step: str, source: str, ingest_date: str,
     """CLI args for one warehouse script. Pure function."""
     if step in EVENT_STEPS:
         return events_args(step, PROJECT, ingest_date)
+    if step == PREMARKET_STEP:
+        return premarket_args(source, PROJECT, ingest_date)
     script, takes_bucket, takes_scope = WAREHOUSE_STEPS[step]
     args = [script, "--source", source, "--ingest-date", ingest_date]
     if step != "unzip":

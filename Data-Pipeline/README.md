@@ -343,6 +343,19 @@ python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --data
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --recreate --yes-recreate
 ```
 
+### Premarket submission numbers (`gudid_premarket`, `recall_premarket`)
+
+Built by [`scripts/warehouse/build_premarket.py`](scripts/warehouse/build_premarket.py), one step
+(`premarket_gudid`, `premarket_recall`) after the merge of each chain in both warehouse DAGs. One
+row per GUDID device or recall and each premarket number it cites (GUDID
+`premarketSubmissions`; recall `pma_numbers` and `k_numbers`): `submission_raw` as FDA wrote it,
+`submission_number` (e.g. `P123456`), `supplement_number` (e.g. `S009`) and `kind` (`pma`, `510k`,
+`hde`, `de_novo`, `other`). Each table is replaced in full from the RAW partition of the day's load
+(a GUDID or recall load holds the whole FDA file); a day without a new file leaves it unchanged.
+The `gudid` and `recall` tables are not changed. Cost: one scan of the day's RAW payload, about
+6.3 GB per GUDID release and 0.9 GB per recall file (dry runs, 2026-12-13). A check fails the step
+(exit 3) when more than 5% of the values are of kind `other`.
+
 ### Exact links
 
 Which records in two sources describe the same thing, by a shared identifier (no ML). Built by
@@ -353,6 +366,8 @@ list: `schemas.LINK_COLUMNS`. This is the warehouse version of the DVC sample st
 | Table or view | One row per | How |
 |---|---|---|
 | `link_enforcement_recall` | enforcement action × recall product | enforcement `recall_number` = recall `product_res_number` (the `link_key` of both). `event_id` and `res_event_number` are compared as a second check (`same_event`) |
+| `link_gudid_pma` | GUDID device × PMA decision it cites | `gudid_premarket` (kind `pma`): `right_id` = the cited supplement's `pma` record (`match_kind` `supplement`), else the original approval (`original`); numbers matching neither get no link |
+| `link_recall_pma` | recall × PMA decision it cites | the same, from `recall_premarket` |
 | `link_maude_gudid_model` | MAUDE row × GUDID device the matching model calls MATCH | [`scripts/warehouse/load_model_links.py`](scripts/warehouse/load_model_links.py), run by the `vigil_md_matching` DAG: `method = 'model'`, `score`, `match_kind`; `link_key`, `event_id` and `same_event` are null |
 | `links` (view) | link | every link table, in one shape: `link_type`, `left_source`/`left_id`, `right_source`/`right_id`, `link_key`, `event_id`, `same_event`, `method` (`exact_id` or `model`), `score` and `match_kind` (null for exact links), `built_at` |
 

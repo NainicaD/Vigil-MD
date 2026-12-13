@@ -526,6 +526,18 @@ The daily run skips PMA until its first full load has saved `openfda_pma_export_
    `vigil-md-raw-nd-pmadev`): 57,624 rows in RAW, staging and PROD, 0 null keys, 0 duplicates, value checks 9/9, anomaly
    checks 25/25. Compare the first real load with it.
 4. From the next daily run, `check_manifest` compares the PMA export date like the other openFDA sources.
+5. PMA links (step 2): `create_tables.py` is not needed (the premarket and link tables are created by
+   `CREATE OR REPLACE`). Fill the side tables once from the newest RAW partitions, then build the links:
+   `build_premarket.py --source gudid --ingest-date <newest gudid_raw partition>` (about 6.3 GB),
+   `build_premarket.py --source recall --ingest-date <newest recall_raw partition>` (about 0.9 GB),
+   `build_links.py --project vigil-md-1792696816`. Until then `build_links` skips the PMA links with a
+   warning and leaves them out of the `links` view; the daily run does not fail.
+   Test run (2026-12-13, copies of RAW gudid 2026-12-07 and recall 2026-12-09 in `*_pmadev`, deleted after):
+   `gudid_premarket` 1,958,974 numbers on 1,661,146 devices (PMA 105,303; other 1,894, mostly CBER BK/BP/BH);
+   `recall_premarket` 51,831 numbers on 41,801 recalls (PMA 3,021; other 17). `link_gudid_pma` 105,303 links on
+   41,489 devices (85,467 to the cited supplement, 19,836 to the original), every PMA number found;
+   `link_recall_pma` 2,988 links on 2,761 recalls; 31 recall numbers unlinked (the PMA number is missing from
+   openFDA's PMA data, or the recall cites no supplement and openFDA has no original record for it).
 
 ### Why the order matters
 

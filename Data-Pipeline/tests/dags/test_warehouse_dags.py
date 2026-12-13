@@ -24,8 +24,12 @@ LOAD_DAG_STEPS = ["unzip", "load_raw", "staging", "validate", "check", "merge"]
 EVENT_STEPS = ["events_staging", "events_problems", "events_text"]     # MAUDE only, after merge
 
 
+PREMARKET_SOURCES = ("gudid", "recall")                                # premarket step, after merge
+
+
 def chain_steps(source):
-    return LOAD_DAG_STEPS + (EVENT_STEPS if source == "maude" else [])
+    return (LOAD_DAG_STEPS + (EVENT_STEPS if source == "maude" else [])
+            + (["premarket"] if source in PREMARKET_SOURCES else []))
 
 
 @pytest.fixture(scope="module")
@@ -396,7 +400,8 @@ PRIORITY = {"pma": 5, "enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
 EXPECTED_POOL = {"unzip": "vigil_upload", "validate": "default_pool", "check": "default_pool",
                  "load_raw": "vigil_warehouse", "staging": "vigil_warehouse",
                  "merge": "vigil_warehouse", "events_staging": "vigil_warehouse",
-                 "events_problems": "vigil_warehouse", "events_text": "vigil_warehouse"}
+                 "events_problems": "vigil_warehouse", "events_text": "vigil_warehouse",
+                 "premarket": "vigil_warehouse"}
 
 
 def _rule_name(task):
@@ -567,3 +572,20 @@ def test_an_unreachable_gudid_feed_does_not_block_openfda(branch, rss, caplog):
 @pytest.mark.parametrize("rss", ["timeout", "504"])
 def test_an_unreachable_gudid_feed_alone_is_no_update(branch, rss):
     assert branch(SAME, "20261201", rss=rss) == "no_update"
+
+
+@pytest.mark.parametrize("dag_id", ["vigil_md_load", "vigil_md_full_load"])
+def test_premarket_step_ends_the_gudid_and_recall_chains(dagbag, dag_id):
+    t = tasks(dagbag.get_dag(dag_id))
+    for source in SOURCES:
+        has = f"load.premarket_{source}" in t
+        assert has == (source in PREMARKET_SOURCES), source
+        if has:
+            assert t[f"load.premarket_{source}"].upstream_task_ids == {f"load.merge_{source}"}
+
+
+def test_premarket_args(load, full):
+    want = ["scripts/warehouse/build_premarket.py", "--project", load.PROJECT,
+            "--source", "recall", "--ingest-date", "2026-12-13"]
+    assert load.warehouse_args("premarket", "recall", "2026-12-13") == want
+    assert full.full_load_args("premarket", "recall", "2026-12-13") == want

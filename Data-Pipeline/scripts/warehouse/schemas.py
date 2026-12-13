@@ -316,7 +316,35 @@ LINK_COLUMNS = [
 LINK_TABLES = {
     # link table → (left source, right source), prod tables it is built from
     "link_enforcement_recall": ("enforcement", "recall"),
+    # a GUDID device or a recall ↔ the PMA decision it names (from the premarket tables below)
+    "link_gudid_pma":  ("gudid_premarket", "pma"),
+    "link_recall_pma": ("recall_premarket", "pma"),
 }
+
+# ── Premarket submission numbers (scripts/warehouse/build_premarket.py) ──────────────────────
+# The PMA / 510(k) / HDE / De Novo numbers that GUDID devices (premarketSubmissions) and recalls
+# (pma_numbers, k_numbers) cite. Side tables in vigil_md_prod, so the gudid and recall tables and
+# their checks stay unchanged. Rebuilt in full from the RAW partition of each GUDID or recall load
+# (each load holds the whole FDA file); a day without a new file leaves them as they are.
+PREMARKET_TABLES = {"gudid": "gudid_premarket", "recall": "recall_premarket"}
+PREMARKET_COLUMNS = [
+    ("source_record_id",  "STRING"),   # gudid / recall source_record_id
+    ("udi_di",            "STRING"),   # GUDID primary DI (NULL for recalls)
+    ("submission_raw",    "STRING"),   # the value as FDA wrote it, e.g. P123456/S9
+    ("submission_number", "STRING"),   # cleaned, e.g. P123456 (NULL if unreadable)
+    ("supplement_number", "STRING"),   # cleaned, e.g. S009 (NULL: none or unreadable)
+    ("kind",              "STRING"),   # pma | 510k | hde | de_novo | other
+    ("_ingest_date",      "DATE"),     # the RAW partition it was built from
+    ("built_at",          "TIMESTAMP"),
+]
+PREMARKET_KINDS = ("pma", "510k", "hde", "de_novo", "other")
+
+
+def premarket_table(project: str, source: str) -> str:
+    """vigil_md_prod.gudid_premarket or vigil_md_prod.recall_premarket."""
+    if source not in PREMARKET_TABLES:
+        raise ValueError(f"no premarket table for {source!r}")
+    return f"{project}.{DATASETS['prod']}.{PREMARKET_TABLES[source]}"
 # Not in LINK_TABLES: build_links.py builds every table there, and model links come from a file.
 MODEL_LINK_TABLE = "link_maude_gudid_model"     # ("maude", "gudid"), written by load_model_links.py
 LINKS_VIEW = "links"

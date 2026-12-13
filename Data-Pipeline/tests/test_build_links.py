@@ -22,7 +22,8 @@ T1 = T0 + dt.timedelta(hours=1)
 @pytest.mark.parametrize("name", L.ORDER)
 def test_select_has_exactly_the_link_columns_in_order(name):
     sql = L.select_sql(name, P, DS)
-    aliases = re.findall(r"\bAS (\w+)(?:,|\n)", sql.split("FROM")[0])
+    outer = sql[max(sql.rfind("\nSELECT"), 0):]          # the PMA links start with a CTE
+    aliases = re.findall(r"\bAS (\w+)(?:,|\n)", outer.split("FROM")[0])
     assert aliases == [c for c, _ in schemas.LINK_COLUMNS]
 
 
@@ -89,14 +90,52 @@ def test_check_problems(counts, problem):
     ({"enforcement": T0, "recall": T0}, {"link_enforcement_recall": None}, ["link_enforcement_recall"]),
 ])
 def test_only_link_tables_older_than_a_source_are_rebuilt(sources, links, expected):
-    assert L.tables_to_build(sources, links) == expected
+    built = L.tables_to_build(sources, links)
+    assert [n for n in built if n == "link_enforcement_recall"] == expected
+
+
+def test_link_tables_with_a_missing_input_are_skipped():
+    """Before the first PMA load and premarket builds, the PMA links have no inputs."""
+    have = {"enforcement": T0, "recall": T0}
+    assert L.missing_inputs(have) == ["link_gudid_pma", "link_recall_pma"]
+    have |= {"gudid_premarket": T0, "pma": T0}
+    assert L.missing_inputs(have) == ["link_recall_pma"]
+    have["recall_premarket"] = T0
+    assert L.missing_inputs(have) == []
+
+
+@pytest.mark.parametrize("name,side,left", [("link_gudid_pma", "gudid_premarket", "gudid"),
+                                            ("link_recall_pma", "recall_premarket", "recall")])
+def test_pma_links_prefer_the_cited_supplement_then_the_original(name, side, left):
+    sql = L.select_sql(name, P, DS)
+    assert f"FROM `p.vigil_md_prod.{side}`" in sql and "WHERE kind = 'pma'" in sql
+    assert ("ON s.pma_number = r.submission_number AND s.supplement_number = "
+            "r.supplement_number") in sql
+    assert "ON o.pma_number = r.submission_number AND o.supplement_number IS NULL" in sql
+    assert "COALESCE(s.source_record_id, o.source_record_id) AS right_id" in sql
+    assert "IF(s.source_record_id IS NOT NULL, 'supplement', 'original') AS match_kind" in sql
+    assert f"'{left}_pma' AS link_type" in sql and f"'{left}' AS left_source" in sql
+    assert "SELECT DISTINCT\n  '" in sql                  # one row per (left, right) pair
+    # numbers that match no pma record get no link
+    assert sql.rstrip().endswith("WHERE COALESCE(s.source_record_id, o.source_record_id) IS NOT NULL")
+
+
+def test_pma_link_check_counts_only_pma_numbers_on_the_left():
+    sql = L.check_sql("link_gudid_pma", P, DS)
+    assert "FROM `p.vigil_md_prod.gudid_premarket` WHERE kind = 'pma') AS left_rows" in sql
+    assert "AND kind = 'pma') AS left_unlinked" in sql
+    assert "x.source_record_id NOT IN" in sql and "x.link_key" not in sql
+    # the enforcement ↔ recall check is unchanged
+    old = L.check_sql("link_enforcement_recall", P, DS)
+    assert "x.link_key IS NULL OR x.link_key NOT IN" in old and "kind" not in old
 
 
 # ── main (fake BigQuery) ──────────────────────────────────────────────────────
 
 class FakeClient:
     def __init__(self, modified=None, dry_gb=0.002, counts=None):
-        self.modified = modified or {}
+        # enforcement and recall exist unless a test says otherwise; the PMA inputs do not
+        self.modified = {"enforcement": T0, "recall": T0} if modified is None else modified
         self.dry_gb = dry_gb
         self.counts = counts or dict(links=40447, duplicates=0, left_rows=40449, right_rows=59703,
                                      left_unlinked=2, right_unlinked=19256, other_event=0)
@@ -117,6 +156,7 @@ class FakeClient:
             return types.SimpleNamespace(result=lambda: None)
         if sql.startswith("CREATE OR REPLACE TABLE"):
             self.created.append(re.search(r"TABLE `[^`]*\.(\w+)`", sql).group(1))
+            self.modified[self.created[-1]] = T1
             self.caps.append(job_config.maximum_bytes_billed)
             return types.SimpleNamespace(result=lambda: None, total_bytes_billed=int(self.dry_gb * 1e9))
         assert sql.startswith("SELECT\n  (SELECT COUNT(*)"), sql[:60]          # the check
@@ -196,7 +236,7 @@ def test_print_only_makes_no_gcp_call(monkeypatch, capsys):
 
 
 def test_view_keeps_the_model_links_once_their_table_exists(client):
-    c = client(modified={schemas.MODEL_LINK_TABLE: T0})
+    c = client(modified={"enforcement": T0, "recall": T0, schemas.MODEL_LINK_TABLE: T0})
     assert run() == 0
     assert f"FROM `p.vigil_md_prod.{schemas.MODEL_LINK_TABLE}`" in c.views[0]
     assert "FROM `p.vigil_md_prod.link_enforcement_recall`" in c.views[0]
@@ -214,3 +254,21 @@ def test_link_columns_and_tables_are_declared_once():
     assert schemas.link_table(P, "links") == "p.vigil_md_prod.links"
     with pytest.raises(ValueError):
         schemas.link_table(P, "maude")
+
+
+def test_pma_links_wait_for_their_inputs_and_stay_out_of_the_view(client, caplog):
+    """The day after merging, before PMA and the premarket tables exist: no failure."""
+    c = client()
+    assert run("--if-changed") == 0
+    assert c.created == ["link_enforcement_recall"]
+    assert "link_gudid_pma" not in c.views[0] and "link_recall_pma" not in c.views[0]
+    assert "link_gudid_pma skipped: input table missing (gudid_premarket, pma)" in caplog.text
+
+
+def test_all_link_tables_are_built_once_their_inputs_exist(client):
+    have = {s: T0 for pair in schemas.LINK_TABLES.values() for s in pair}
+    c = client(modified=have)
+    assert run() == 0
+    assert c.created == ["link_enforcement_recall", "link_gudid_pma", "link_recall_pma"]
+    for name in c.created:
+        assert f"FROM `p.vigil_md_prod.{name}`" in c.views[0]
