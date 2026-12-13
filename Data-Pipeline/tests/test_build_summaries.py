@@ -224,6 +224,8 @@ def test_a_new_load_of_model_links_rebuilds_the_report_tables():
     ({"maude_problems": LATER}, ["entity_problems"]),
     ({"maude": LATER}, ["entity_reports", "entity_possible_reports", "entity_counts", "entity_problems", "entity_catalog"]),
     ({"gudid": LATER}, S.ORDER),                                     # new GUDID: everything
+    ({"pma": LATER}, ["entity_premarket"]),                          # a PMA-only day
+    ({"gudid_premarket": LATER}, ["entity_premarket"]),
 ])
 def test_only_tables_whose_inputs_changed_are_rebuilt(changed, expected):
     assert S.tables_to_build({**SOURCES0, **changed}, FRESH) == expected
@@ -431,9 +433,61 @@ def test_a_dry_run_error_without_an_input_rebuilt_first_still_stops_the_estimate
         run("--estimate-only")
 
 
+# ── entity_premarket ──────────────────────────────────────────────────────────
+
+def test_premarket_device_rows_come_from_the_gudid_records_of_the_device():
+    sql, params = S.select_sql("entity_premarket", P, DS)
+    assert params == {}
+    assert f"FROM `{P}.{DS}.device_catalog` AS d, UNNEST(d.udi_dis) AS u" in sql
+    assert f"JOIN `{P}.{DS}.gudid_premarket` AS p ON p.udi_di = u" in sql
+    assert "'device' AS entity_type, device_id AS entity_id, 'udi' AS matched_by" in sql
+    assert "GROUP BY device_id, kind, submission_number" in sql      # one row per device and number
+
+
+def test_premarket_pma_rows_take_the_original_approval_and_count_supplements():
+    sql, _ = S.select_sql("entity_premarket", P, DS)
+    assert "ORDER BY IFNULL(supplement_number, ''), record_date LIMIT 1)[OFFSET(0)] AS orig" in sql
+    assert "COUNTIF(supplement_number IS NOT NULL) AS supplements" in sql
+    # only PMA numbers are joined to the PMA table; 510(k) and other numbers keep NULL details
+    assert "LEFT JOIN approvals AS a ON r.kind = 'pma' AND a.pma_number = r.submission_number" in sql
+    assert "IF(r.kind = 'pma', a.pma_number IS NOT NULL, NULL) AS in_fda_data" in sql
+    for et in schemas.ENTITY_TYPES:
+        assert f"'{et}'" in sql
+
+
+NO_PREMARKET = {s: T0 for s in schemas.SUMMARY_SOURCES if s not in ("pma", "gudid_premarket")}
+
+
+def test_premarket_is_skipped_until_its_inputs_exist(client, capsys):
+    # before the PMA rollout (and on vigil_md_dev): every other table builds, no failure
+    c = client(modified=NO_PREMARKET)
+    assert run() == 0
+    assert c.created == [n for n in S.ORDER if n != "entity_premarket"]
+    out = capsys.readouterr().out
+    assert "entity_premarket   skipped  (pma, gudid_premarket not loaded yet)" in out
+
+
+def test_premarket_is_skipped_by_if_changed_and_estimate_too(client, capsys):
+    newer = T0 + dt.timedelta(hours=1)
+    c = client(modified={**NO_PREMARKET,
+                         **{n: newer for n in S.ORDER if n != "entity_premarket"}})
+    assert run("--if-changed") == 0 and c.created == []
+    assert "skipped" in capsys.readouterr().out
+    c = client(modified=NO_PREMARKET)
+    assert run("--estimate-only") == 0 and c.created == []
+    assert "entity_premarket   skipped" in capsys.readouterr().out
+
+
+def test_premarket_is_built_once_its_inputs_exist(client):
+    newer = T0 + dt.timedelta(hours=1)
+    c = client(modified={**{s: T0 for s in schemas.SUMMARY_SOURCES},
+                         **{n: newer for n in S.ORDER if n != "entity_premarket"}})
+    assert run("--if-changed") == 0 and c.created == ["entity_premarket"]
+
+
 def test_print_only_makes_no_gcp_call(monkeypatch, capsys):
     for mod in [m for m in sys.modules if m.startswith("google.cloud")]:
         monkeypatch.delitem(sys.modules, mod)
     assert run("--print-only") == 0
-    assert capsys.readouterr().out.count("CREATE OR REPLACE TABLE") == len(schemas.SUMMARY_TABLES) == 7
+    assert capsys.readouterr().out.count("CREATE OR REPLACE TABLE") == len(schemas.SUMMARY_TABLES) == 8
     assert not any(m.startswith("google.cloud") for m in sys.modules)

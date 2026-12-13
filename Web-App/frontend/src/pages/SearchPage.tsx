@@ -145,7 +145,7 @@ export function SearchPage() {
         {state.status === "error" && <p className="notice">{state.message}</p>}
       </div>
       {state.status === "done" && state.hits.length > 0 && state.summary && <SourceSummary summary={state.summary} />}
-      {state.status === "done" && <SearchResults hits={state.hits} onOpen={rememberSearch} />}
+      {state.status === "done" && <SearchResults hits={state.hits} pma={state.pma} onOpen={rememberSearch} />}
       {state.status === "done" && state.hits.length > 0 && (
         <section className="card downloads-card" aria-label="Download these results">
           <DownloadButtons target={{ kind: "search", q: query.trim() }} noun="results" title="This list of results" />

@@ -6,6 +6,7 @@ export const paths = {
   device: (kind: EntityKind, entityId: string) =>
     `/device/${encodeURIComponent(kind)}/${encodeURIComponent(entityId)}`,
   recalls: () => "/recalls",
+  pma: (pmaNumber: string) => `/pma/${encodeURIComponent(pmaNumber)}`,
   login: () => "/login",
   history: () => "/history",
   watchlist: () => "/watchlist",

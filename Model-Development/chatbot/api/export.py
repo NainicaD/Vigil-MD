@@ -163,7 +163,8 @@ def make_router(get_bot: Callable[[], pipeline.Chatbot], rate_limiter) -> APIRou
         try:
             view = data.entity_view(bot.backend, kind, entity_id, f, budget,
                                     limit=data.XLSX_MAX if fmt == "json" else FORMATS[fmt][1],
-                                    names=getattr(bot.index, "titles", None))
+                                    names=getattr(bot.index, "titles", None),
+                                    premarket=fmt == "json")
         except data.TooManyRows as e:
             raise _too_many(e) from None
         except ql_backend.QueryBudgetExceeded:

@@ -112,6 +112,7 @@ SOURCE_NAMES = {
     'entity_possible_reports': 'FDA MAUDE reports',
     'maude_text': 'MAUDE report text',
     'device_catalog': 'FDA GUDID',
+    'entity_premarket': 'FDA PMA and GUDID premarket submissions',
 }
 
 # Before the summary shown when no part of the question was recognised but the device was.

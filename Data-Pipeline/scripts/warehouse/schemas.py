@@ -291,10 +291,29 @@ SUMMARY_TABLES = {
         ("top_names", "ARRAY<STRING>"), ("reports", "INT64"), ("deaths", "INT64"),
         ("injuries", "INT64"), ("malfunctions", "INT64"), ("bucket", "INT64"),
     ],
+    # Premarket submissions per entity: a device's PMA / 510(k) / HDE / De Novo numbers from its
+    # GUDID records (gudid_premarket, matched_by 'udi'); the PMAs of a product code or of an
+    # applicant name (pma, matched_by 'product_code' / 'manufacturer'). PMA rows carry the
+    # original approval's details from the pma table (in_fda_data FALSE: the number is not in
+    # openFDA's PMA data). Built only once pma and gudid_premarket exist (skipped before).
+    "entity_premarket": [
+        ("entity_type", "STRING"), ("entity_id", "STRING"), ("matched_by", "STRING"),
+        ("kind", "STRING"),                  # pma | 510k | hde | de_novo | other
+        ("submission_number", "STRING"),     # e.g. P970003, K123456
+        ("cited_supplements", "ARRAY<STRING>"),   # devices: the supplements their records cite
+        ("udis", "INT64"),                   # devices: how many of its UDIs cite the number
+        ("in_fda_data", "BOOL"),             # PMA rows: the number is in the pma table
+        ("device_name", "STRING"), ("generic_name", "STRING"), ("applicant", "STRING"),
+        ("product_code", "STRING"), ("advisory_committee", "STRING"),
+        ("decision_code", "STRING"), ("decision_date", "DATE"),     # of the original approval
+        ("supplements", "INT64"), ("latest_supplement_date", "DATE"),
+        ("bucket", "INT64"),
+    ],
 }
 ENTITY_TYPES = ("device", "product_code", "manufacturer")
 # The prod tables each summary reads (the build is skipped when none changed)
-SUMMARY_SOURCES = ("gudid", "maude", "maude_problems", "recall", "enforcement")
+SUMMARY_SOURCES = ("gudid", "maude", "maude_problems", "recall", "enforcement",
+                   "pma", "gudid_premarket")
 
 # ── Links (the evidence-linked database: which records describe the same thing) ───────────
 # One table per kind of link, each written only by its producer, so one rebuild never

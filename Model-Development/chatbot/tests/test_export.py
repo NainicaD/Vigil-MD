@@ -456,6 +456,7 @@ def test_the_device_page_json_with_filters(index_path):
     assert body["recalls"]["total"] == 0 and body["unfiltered_recalls"] == 4   # 2021 recall
     assert "all_recalls" not in body and all("sql" not in s for s in body["sources"])
     assert ["Event type", "Death"] in body["filters"]
+    assert "premarket" in body                    # the page keeps its premarket section
     assert c.get(f"/api/export/entity/gadget/{DEV}?format=json").status_code == 404
 
 

@@ -57,6 +57,23 @@ describe("SearchPage (handover §3)", () => {
     expect(screen.getByRole("region", { name: "1 product code found" })).toBeInTheDocument();
   });
 
+  it("lists matching PMAs after the other results, and a PMA alone is not 'nothing found'", async () => {
+    search.mockResolvedValue({
+      query: "P000001",
+      hits: [],
+      pma: [{ pma_number: "P000001", device_name: "Acme Pump", generic_name: null, applicant: "Acme Co.",
+              product_code: "ZZZ", decision_code: "APPR", decision_date: "2015-04-20", supplements: 3,
+              latest_supplement_date: null, devices: 1 }],
+    });
+    renderPage();
+    await userEvent.type(screen.getByLabelText(/device, company or product code/i), "P000001");
+    const pmas = await screen.findByRole("region", { name: "1 premarket approval (PMA) found" });
+    const link = within(pmas).getByRole("link", { name: /acme pump/i });
+    expect(link).toHaveAttribute("href", "/pma/P000001");
+    expect(link).toHaveTextContent("Acme Co. · approved 2015-04-20 · 3 supplements");
+    expect(screen.queryByText(NO_RESULTS_MESSAGE)).not.toBeInTheDocument();
+  });
+
   it("labels each result's counts with their FDA source and offers both downloads", async () => {
     search.mockResolvedValue({
       query: "acme",

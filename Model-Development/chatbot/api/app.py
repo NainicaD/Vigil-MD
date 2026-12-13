@@ -3,6 +3,7 @@
   GET  /api/health                       service, dataset and fingerprints (no BigQuery)
   GET  /api/search?q=<text>&limit=10     search box hits (local index, no BigQuery)
   GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity
+  GET  /api/pma/<number>                 a PMA page: the approval, supplements, devices (index)
   POST /api/answer                       {"question": "...", "entity": null | {...},
                                           "context": null | {...}} -> an answer
   POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
@@ -64,6 +65,7 @@ from query_router import guardrails
 
 MAX_QUESTION_CHARS = 1000
 MAX_QUERY_CHARS = 200
+MAX_PMA_HITS = 5            # PMAs shown with a search's results
 HIT_FIELDS = ("id", "kind", "entity_id", "title", "subtitle", "reports", "deaths", "injuries",
               "product_codes", "recalls", "enforcement")
 # Per client: questions and device pages read BigQuery, so they are limited; search is local
@@ -334,7 +336,23 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         index = chatbot().index
         hits = index.search(q, limit=limit)
         return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits],
-                "summary": index.source_summary(hits)}      # per FDA source, each record once
+                "summary": index.source_summary(hits),      # per FDA source, each record once
+                # FDA premarket approvals (PMA) matching the words or the number; [] for an
+                # index without PMA data
+                "pma": index.search_pma(q, limit=MAX_PMA_HITS) if hasattr(index, "search_pma") else []}
+
+    @app.get("/api/pma/{number}")
+    def pma(number: str, request: Request):
+        """One PMA from the search index (no BigQuery): the approval, its supplements and the
+        site devices whose GUDID records cite it."""
+        limited_search(request)
+        index = chatbot().index
+        record = (index.pma_record(number) if len(number) <= 20 and hasattr(index, "pma_record")
+                  else None)
+        if record is None:
+            raise HTTPException(status_code=404, detail={
+                "status": "not_found", "text": "This PMA number is not in the FDA PMA data we hold."})
+        return record
 
     def source_summary(bot_, page, kind, entity_id):
         """The page's count per FDA source; None if the index cannot say (a test fake)."""
@@ -357,7 +375,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                   else ql_backend.Budget(max_gb=bot_.max_gb))
         try:
             page = summary.device_summary(bot_.backend, kind, entity_id, budget,
-                                          names=getattr(bot_.index, "titles", None))
+                                          names=getattr(bot_.index, "titles", None),
+                                          premarket=True)
         except ql_backend.QueryBudgetExceeded:
             raise HTTPException(status_code=413, detail={"status": "budget",
                                                          "text": templates.BUDGET}) from None

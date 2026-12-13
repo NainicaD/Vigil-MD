@@ -100,9 +100,11 @@ session in `src/auth/authStore.ts`), and `dangerouslySetInnerHTML` (no raw HTML 
 
 | Page | Address | What it shows |
 |---|---|---|
-| Search | `/` (`/?q=…`) | A search box. Searches 300 ms after typing stops, from 2 characters. Results grouped as Devices / Companies / Product codes, each with its title, company and its count from each FDA source, labelled (**MAUDE** reports, **Recalls**, **Enforcement**; a legend under the list says what each source is), in the API's order. An API without `recalls`/`enforcement` shows MAUDE only. Above the list, a **summary by source** (the API's `summary`): "What these 10 results hold, by source": MAUDE adverse-event reports per kind of result (devices, companies, product codes; not added together), FDA device recalls and FDA enforcement reports (each counted once); not shown when the API sends no summary. A result opens its device page. No results: *"Nothing found. Try the brand name, the company or the 3-letter product code."* Logged in: in the empty box, a **Recent searches** list shows the last 5 searches a result was opened from (each once; click, or arrow keys and Enter; Escape closes). It is read from `GET /api/history` once per login and kept in memory only; nothing is shown or kept for visitors. |
+| Search | `/` (`/?q=…`) | A search box. Searches 300 ms after typing stops, from 2 characters. Results grouped as Devices / Companies / Product codes (then up to 5 premarket approvals, PMA, linking to their PMA pages), each with its title, company and its count from each FDA source, labelled (**MAUDE** reports, **Recalls**, **Enforcement**; a legend under the list says what each source is), in the API's order. An API without `recalls`/`enforcement` shows MAUDE only. Above the list, a **summary by source** (the API's `summary`): "What these 10 results hold, by source": MAUDE adverse-event reports per kind of result (devices, companies, product codes; not added together), FDA device recalls and FDA enforcement reports (each counted once); not shown when the API sends no summary. A result opens its device page. No results: *"Nothing found. Try the brand name, the company or the 3-letter product code."* Logged in: in the empty box, a **Recent searches** list shows the last 5 searches a result was opened from (each once; click, or arrow keys and Enter; Escape closes). It is read from `GET /api/history` once per login and kept in memory only; nothing is shown or kept for visitors. |
 | Device page | `/device/<kind>/<entity_id>` | Under the name, a **summary by source** (the API's `source_summary`): "What this device holds, by source" (with filters: "What matches the filters …"): MAUDE adverse-event reports, FDA device recalls, FDA enforcement reports. Name, company, product codes; total reports with the API's `counts_note` beside them; reports by event type; reports per year (bars, plus a table by event type); top device and patient problems and the "no patient harm reported" count; recalls in the API's order (newest first) with class, date, status, reason and more details; sources and data date. `found: false`: a note that there is no data. Unknown entry: "Page not found". Failure: the service message and **Try again**. |
 | Recalls (recall finder) | `/recalls` (`?category=…&class=…&page=…`) | Every recall across all devices. A filter bar (category, class, status, years, text in product/firm/reason, manufacturer picked from the search box's manufacturer hits, 3-letter product code) kept in the address, so a shared link shows the same results; "Clear filters" resets. The count ("1,284 recalls match"), a table of 50 per page (newest first) and **Download PDF** / **Download Excel** for exactly what the filters select. Over the PDF limit (1,000) the PDF button is off and says why; Excel stays available up to 30,000 rows (over that it is off too, with "Narrow the filters"), and above 10,000 rows a hint says the file is large and can take up to a minute. |
+| Premarket section (device page) | `/device/<kind>/<entity_id>` | "Premarket approval and clearance", after Recalls, when the API sends `premarket` (hidden when it is null or missing). A device: the PMA / 510(k) / HDE / De Novo numbers of its GUDID records; a product code or company: its PMAs. A PMA shows its decision, date, supplement count, applicant and the supplements the device's records name, and links to its PMA page; every kind with an FDA page links to the FDA database (new tab). The API's note is always shown (no PMA ≠ unapproved; approved ≠ free of problems). Filters do not change it. |
+| PMA page | `/pma/<number>` | One premarket approval: device name, applicant, generic name; the original approval (decision, date, product code, supplement count, latest supplement) with an FDA link and the note that an approval is not a safety rating; the site's devices whose GUDID records cite it (links to their pages); every decision, original first, then supplements newest first, each with type, reason and an FDA link. "PMA not found" for a number the data does not hold. Decision codes FDA documents are spelled out ("Approved (APPR)"); others (e.g. OK30) are shown as written. |
 | Downloads | recall finder, device page, search | **Download PDF** / **Download Excel**, off while a file is made ("Preparing file…"). The file is fetched (not a plain link), so an error from the API (413 too many rows, 429 too many downloads, 503) shows as its `text` next to the buttons. The device page has the same filter bar (plus event type for the report counts) above its cards; with filters it shows the filtered data, the same the file holds. The search page shows two sets under the results when there are hits: **This list of results** (the list with each result's counts) and **All records of these results** (one sheet or section per FDA source: the newest 50 recalls of each result, their enforcement records, the newest 50 MAUDE reports of each device result). |
 | Assistant | panel on every page | Opened from the header ("Ask the assistant") or a device page's button. On a device page it sends that device as `entity` and says so; elsewhere `entity: null`, plus the last finished turn as `context` (short-term memory, one turn back: "any deaths?" then "DreamStation" works; when the answer used it, the question shows "About: … (from your previous question)"). Conversation kept on screen for the session only; Clear or a reload drops it and the memory. Enter sends, Shift+Enter is a new line, Esc closes. Side panel on wide screens, full screen at 720 px and below. |
 | Log in | `/login` | Username and password (with **Show password**). Errors show the API's text, e.g. *"Wrong username or password."* After logging in, goes back to the page the header's **Log in** link was clicked on. |
@@ -193,7 +195,8 @@ call goes through `src/api/client.ts`.
 
 | Call | Request | Used for |
 |---|---|---|
-| `GET {base}/search?q=<text>&limit=10` | | Search page |
+| `GET {base}/search?q=<text>&limit=10` | | Search page (devices, companies, product codes, and up to 5 PMAs in `pma`, listed after them) |
+| `GET {base}/pma/<number>` | the number URL-encoded | PMA page |
 | `GET {base}/entity/<kind>/<entity_id>` | `kind`: `device`, `manufacturer`, `product_code`; both parts URL-encoded (`dev:…` → `dev%3A…`) | Device page |
 | `POST {base}/answer` | `{"question": "...", "entity": null}` or `{"question": "...", "entity": {"entity_type": "...", "entity_id": "..."}}`; without a page entity, plus `"context": {"previous_question", "previous_status", "entity"}` from the last finished turn when there is one | Assistant |
 | `GET {base}/recalls?<filters>&page=1` | filters as in `src/api/export.ts` | Recall finder |
@@ -245,7 +248,7 @@ Web-App/frontend/
 ├── .env.example  .nvmrc  .npmrc  .gitignore  package.json  package-lock.json
 ├── index.html  vite.config.ts  tsconfig.json  eslint.config.js
 └── src/
-    ├── main.tsx, App.tsx       entry point; routes: /, /device/:kind/:entityId, /recalls
+    ├── main.tsx, App.tsx       entry point; routes: /, /device/:kind/:entityId, /recalls, /pma/:pmaNumber
     ├── config.ts               build-time settings (API base URL, mocks, 30 s / 60 s download timeout)
     ├── routes.ts               page addresses
     ├── styles.css              all styles (colour tokens for light and dark mode)
@@ -256,15 +259,15 @@ Web-App/frontend/
     │   └── errors.ts           "Can't reach the service…", not found, cancelled
     ├── chat/                   the assistant conversation (in memory) and the device-page entity
     ├── hooks/                  useSearch, useEntity (with filters), useRecalls, useRecentSearches, useDebouncedValue
-    ├── lib/                    formatting, safe-text parsing, status rules, data date
+    ├── lib/                    formatting, safe-text parsing, status rules, data date, premarket (FDA links, decision names)
     ├── components/
     │   ├── SafeText.tsx        safe rendering of the bot's text
     │   ├── SearchResults.tsx
     │   ├── Layout.tsx          header (assistant toggle), page, panel, footer
     │   ├── chat/               ChatPanel, BotReply (status table), ChatToggle
-    │   ├── device/             ReportCounts, YearChart, ProblemsList, RecallsList, DataSources
+    │   ├── device/             ReportCounts, YearChart, ProblemsList, RecallsList, PremarketList, DataSources
     │   └── export/             FilterBar, DownloadButtons, export.css
-    ├── pages/                  SearchPage, DevicePage, RecallsPage
+    ├── pages/                  SearchPage, DevicePage, RecallsPage, PmaPage
     ├── mocks/                  example data and the mock API (mockRecalls.ts: example recalls, a placeholder file)
     └── test/setup.ts           test setup (jsdom matchers)
 ```

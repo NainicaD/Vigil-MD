@@ -6,6 +6,7 @@ import { DownloadButtons } from "../components/export/DownloadButtons";
 import { FilterBar } from "../components/export/FilterBar";
 import { PageSourceSummaryBox } from "../components/SourceSummary";
 import { DataSources } from "../components/device/DataSources";
+import { PremarketList } from "../components/device/PremarketList";
 import { ProblemsList } from "../components/device/ProblemsList";
 import { RecallsList } from "../components/device/RecallsList";
 import { ReportCounts } from "../components/device/ReportCounts";
@@ -135,6 +136,11 @@ function EntityContent({
           <div className="dash-wide">
             <RecallsList recalls={data.recalls ?? { total: 0, shown: [] }} />
           </div>
+          {data.premarket && (
+            <div className="dash-wide">
+              <PremarketList premarket={data.premarket} kind={e.type} />
+            </div>
+          )}
         </div>
       )}
 

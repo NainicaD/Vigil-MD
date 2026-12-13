@@ -15,6 +15,7 @@ import type {
   EntityKind,
   EntityResponse,
   HistoryResponse,
+  PmaRecord,
   RegisterRequest,
   SearchResponse,
   Suggestion,
@@ -33,6 +34,8 @@ export { getAuthToken, setAuthToken } from "./authToken";
 export interface Api {
   search(query: string, options?: CallOptions & { limit?: number }): Promise<SearchResponse>;
   entity(kind: EntityKind, entityId: string, options?: CallOptions): Promise<EntityResponse>;
+  /** One FDA premarket approval (PMA), its supplements and the devices that cite it. */
+  pma(pmaNumber: string, options?: CallOptions): Promise<PmaRecord>;
   answer(
     question: string,
     entity: AnswerEntity | null,
@@ -162,6 +165,9 @@ export function createHttpApi(
     entity(kind, entityId, { signal } = {}) {
       return request<EntityResponse>(entityPath(kind, entityId), { method: "GET", signal });
     },
+    pma(pmaNumber, { signal } = {}) {
+      return request<PmaRecord>(`/pma/${encodeURIComponent(pmaNumber)}`, { method: "GET", signal });
+    },
     answer(question, entity, { signal, context, about, suggested } = {}) {
       // context, about and suggested only when set: without them the request is exactly as before.
       const body: AnswerRequest = {
@@ -259,6 +265,7 @@ const apiPromise = createApi();
 export const api: Api = {
   search: async (...args) => (await apiPromise).search(...args),
   entity: async (...args) => (await apiPromise).entity(...args),
+  pma: async (...args) => (await apiPromise).pma(...args),
   answer: async (...args) => (await apiPromise).answer(...args),
   suggestions: async (...args) => (await apiPromise).suggestions(...args),
   recalls: async (...args) => (await apiPromise).recalls(...args),

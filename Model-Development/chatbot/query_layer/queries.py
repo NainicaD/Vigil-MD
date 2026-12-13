@@ -14,6 +14,7 @@ The summary tables (built daily by Data-Pipeline/scripts/warehouse/build_summari
   entity_reports   entity × report (for narratives)
   entity_possible_reports  device × report for possible matches, with the other devices
   device_catalog   device: name, company, product codes, model numbers, UDIs
+  entity_premarket entity × premarket submission (PMA, 510(k), HDE, De Novo), PMA details
 Device reports are exact UDI links (MAUDE udi_di = one of the device's GUDID DIs).
 """
 from __future__ import annotations
@@ -115,6 +116,23 @@ ORDER BY record_date DESC, recall_number
 LIMIT @limit"""
     return Query("recalls", sql, {**entity_params(entity_type, entity_id),
                                   "limit": ("INT64", int(limit))}, ("entity_recalls",))
+
+
+def premarket(tbl: Table, entity_type: str, entity_id: str,
+              limit: int = config.MAX_PREMARKET) -> Query:
+    """Premarket submissions: PMAs first (newest approval first), then the other kinds by number;
+    total and pma_total on every row."""
+    sql = f"""\
+SELECT matched_by, kind, submission_number, cited_supplements, udis, in_fda_data, device_name,
+       generic_name, applicant, product_code, advisory_committee, decision_code, decision_date,
+       supplements, latest_supplement_date,
+       COUNT(*) OVER () AS total, COUNTIF(kind = 'pma') OVER () AS pma_total
+FROM {tbl('entity_premarket')}
+WHERE {ENTITY_FILTER}
+ORDER BY kind != 'pma', decision_date DESC, submission_number DESC
+LIMIT @limit"""
+    return Query("premarket", sql, {**entity_params(entity_type, entity_id),
+                                    "limit": ("INT64", int(limit))}, ("entity_premarket",))
 
 
 def _many(entities: list[tuple[str, str]]) -> dict:

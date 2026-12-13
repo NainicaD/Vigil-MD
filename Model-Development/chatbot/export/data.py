@@ -173,14 +173,17 @@ def with_category(rows: list[dict], categories: dict[str, str] | None = None) ->
 
 
 def entity_view(backend, kind: str, entity_id: str, f: Filters, budget: ql_backend.Budget,
-                limit: int = XLSX_MAX, names=None) -> dict:
+                limit: int = XLSX_MAX, names=None, premarket: bool = False) -> dict:
     """A device page's data with the filters applied: the page (JSON) and both files use it.
 
     Returns device_summary()'s fields, with counts and recalls filtered, recalls.shown holding
     the newest SHOWN_ON_PAGE matches, plus `all_recalls` (every match, for the files) and
     `unfiltered_recalls` (the device's recall total). Raises TooManyRows above `limit`.
-    names: device names for possible matches (DeviceIndex.titles), as in device_summary()."""
-    page = summary.device_summary(backend, kind, entity_id, budget, names=names)
+    names: device names for possible matches (DeviceIndex.titles), as in device_summary().
+    premarket: add the premarket submissions (the page, not the files); filters do not apply
+    to them."""
+    page = summary.device_summary(backend, kind, entity_id, budget, names=names,
+                                  premarket=premarket)
     total = page["recalls"]["total"]
     if total > XLSX_MAX:                                  # before reading them all
         raise TooManyRows(total, XLSX_MAX)

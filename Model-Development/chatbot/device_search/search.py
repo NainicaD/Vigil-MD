@@ -66,6 +66,7 @@ _SPLIT = re.compile(r"\s+(?:vs\.?|versus|compared (?:to|with)|and|or)\s+|,", re.
 # "t:slim" and "M.R.I.," have no space after the mark, so they are never split.
 _CLAUSE = re.compile(r"(?<=[.;:?!])\s+")
 _COMPARISON = re.compile(r"\b(?:compar\w*|vs\.?|versus|which (?:one |of them )?has more|both|each)\b", re.I)
+_PMA_NUMBER = re.compile(r"([pn]\d{4,6})(?:s\d{1,4})?")   # on norm(text) without spaces
 _COMPARE_MIN_SCORE = 0.9   # an unclear part of a comparison is asked about only if it is a strong match
 
 
@@ -435,6 +436,77 @@ class DeviceIndex:
     def udis_for(self, hit: Hit) -> list[str]:
         return [r[0] for r in self.con.execute(
             "SELECT udi_di FROM udis WHERE entity_id = ? ORDER BY udi_di", (hit.id,))]
+
+    # ── FDA premarket approvals (index v6; an older index or a dataset without PMA has none) ──
+
+    @property
+    def has_pma(self) -> bool:
+        return self.con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                                "AND name = 'pma_entries'").fetchone() is not None
+
+    @staticmethod
+    def pma_number(text: str) -> str | None:
+        """'P970003', 'p970003/S050', 'N18286' → the PMA number (upper case); None otherwise."""
+        m = _PMA_NUMBER.fullmatch(norm(text).replace(" ", ""))
+        return m.group(1).upper() if m else None
+
+    def search_pma(self, text: str, limit: int = 5, candidates: int = 500) -> list[dict]:
+        """PMAs for the search box: an exact PMA number, else ranked by how well the words match
+        the device and generic name (fully) and the applicant and product code (a little less),
+        then by how many site devices cite the PMA. Words under 3 letters alone find nothing."""
+        if not self.has_pma:
+            return []
+        cols = ("pma_number, device_name, generic_name, applicant, product_code, decision_code, "
+                "decision_date, supplements, latest_supplement_date, devices")
+        number = self.pma_number(text)
+        if number:
+            row = self.con.execute(f"SELECT {cols} FROM pma_entries WHERE pma_number = ?",
+                                   (number,)).fetchone()
+            return [{**dict(row), "score": 1.0}] if row else []
+        q = words(text)
+        grams = sorted({g for w in q for g in trigrams(w)})
+        if not grams:
+            return []
+        numbers = [r[0] for r in self.con.execute(
+            "SELECT pma_number FROM pma_fts WHERE pma_fts MATCH ? ORDER BY bm25(pma_fts) LIMIT ?",
+            (" OR ".join(f'"{g}"' for g in grams), candidates))]
+        hits = []
+        for i in range(0, len(numbers), 500):
+            chunk = numbers[i:i + 500]
+            for row in self.con.execute(
+                    f"SELECT {cols}, title_words, other_words FROM pma_entries "
+                    f"WHERE pma_number IN ({','.join('?' * len(chunk))})", chunk):
+                score = score_entry(q, row["title_words"].split(), row["other_words"].split())
+                if score >= MIN_SCORE:
+                    hit = {k: row[k] for k in row.keys() if k not in ("title_words", "other_words")}
+                    hits.append({**hit, "score": round(score, 4)})
+        hits.sort(key=lambda h: (-round(h["score"], 2), -h["devices"], h["pma_number"]))
+        return hits[:limit]
+
+    def pma_record(self, number: str, max_decisions: int = 2000,
+                   max_devices: int = 100) -> dict | None:
+        """One PMA: its search entry, every decision (the original first, then supplements
+        newest first) and the site devices that cite it (most reports first). None if the
+        index does not hold it."""
+        number = self.pma_number(number) or ""
+        if not number or not self.has_pma:
+            return None
+        entry = self.con.execute("SELECT * FROM pma_entries WHERE pma_number = ?", (number,)).fetchone()
+        if entry is None:
+            return None
+        decisions = [dict(r) for r in self.con.execute(
+            "SELECT * FROM pma WHERE pma_number = ? "
+            "ORDER BY supplement_number IS NOT NULL, decision_date DESC, supplement_number DESC "
+            "LIMIT ?", (number, max_decisions))]
+        devices = [dict(r) for r in self.con.execute(
+            "SELECT e.entity_id, e.title, e.subtitle, e.reports, e.recalls FROM pma_devices AS d "
+            "JOIN entities AS e ON e.id = 'device|' || d.entity_id WHERE d.pma_number = ? "
+            "ORDER BY e.reports DESC, e.title LIMIT ?", (number, max_devices))]
+        return {"pma": {k: entry[k] for k in entry.keys() if k not in ("title_words", "other_words")},
+                "decisions": decisions,
+                "decisions_total": self.con.execute("SELECT COUNT(*) FROM pma WHERE pma_number = ?",
+                                                    (number,)).fetchone()[0],
+                "devices": devices, "devices_total": entry["devices"]}
 
     @staticmethod
     def query_key(hit: Hit) -> dict:

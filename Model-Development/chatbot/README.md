@@ -520,7 +520,7 @@ An **entity** is `(entity_type, entity_id)`, the same in the summary tables and 
 
 | Function | Returns | Reads |
 |---|---|---|
-| `device_summary` | `entity` (title, company, product codes, `found`); `counts` (total, by event type, by year) and `counts_note`; `problems` (top 10 device and patient terms, `no_harm_reports`); `recalls` (total, newest 50 with class, reason, root cause, action) | `entity_catalog`, `entity_counts`, `entity_problems`, `entity_recalls` |
+| `device_summary` | `entity` (title, company, product codes, `found`); `counts` (total, by event type, by year) and `counts_note`; `problems` (top 10 device and patient terms, `no_harm_reports`); `recalls` (total, newest 50 with class, reason, root cause, action); with `premarket=True` (the website's pages, not the chatbot) also `premarket` (total, `pma_total`, a `note` on what the rows rest on, and up to 50 submissions: PMAs first with the original approval's details, then 510(k), HDE, De Novo and other numbers), `null` when the dataset has no `entity_premarket` (checked once per 5 minutes, table metadata) | `entity_catalog`, `entity_counts`, `entity_problems`, `entity_recalls`, `entity_premarket` |
 | `narratives` | up to 5 excerpts (about 600 characters), one per event type in turn, newest first; `event_types` keeps only the types a question names (death, injury, malfunction) | `entity_reports`, then `maude_text` for those reports |
 | `identity` | a device's GUDID name, company, model numbers, product codes; for a product code or manufacturer, its catalog entry | `device_catalog` or `entity_catalog` |
 
@@ -555,6 +555,15 @@ r = index.resolve("How many deaths were reported for the dreamstaton?")
 r.status       # resolved | several ("X vs Y") | ambiguous (bot asks which) | none (bot asks)
 device_summary(backend, **index.query_key(r.matches[0]), budget=budget)
 ```
+
+**FDA premarket approvals (index version 6):** `pma` holds every PMA decision (originals and
+supplements, without the long `ao_statement` text), `pma_entries` (+ the trigram table `pma_fts`)
+one entry per PMA number for the search box, and `pma_devices` which site devices cite each PMA
+(from `entity_premarket`). `DeviceIndex.search_pma()` and `pma_record()` serve `/api/search` and
+`/api/pma/<number>`. A dataset without `pma` and `entity_premarket` (before the PMA rollout, or
+`vigil_md_dev`) gets empty PMA tables and a note; an older index file has no PMA tables and returns
+nothing. On `vigil_md_prod_pmadev` (2026-12-13): 1,755 PMAs, 57,624 decisions, about 17 MB of the
+file; the build read 0.309 GB (0.290 GB without PMA); searches took up to 20 ms.
 
 **For the chatbot's rankings (index version 5):** `entity_years` holds each entry's reports per
 year and event type (from `entity_counts`, the same confident counts as the device pages; about
@@ -730,8 +739,9 @@ FastAPI around the device search, the query layer and the chatbot.
 | Endpoint | Returns | BigQuery |
 |---|---|---|
 | `GET /api/health` | status, dataset, rules and template fingerprints, index build time, `model_version` (the published router version) | none |
-| `GET /api/search?q=<2-200 chars>&limit=<1-25>` | `{query, hits}`; each hit has `id, kind, entity_id, title, subtitle, reports, deaths, injuries, product_codes` | none |
-| `GET /api/entity/<kind>/<entity_id>` | `device_summary()` of one entity (device page) | about 40–50 MB billed |
+| `GET /api/search?q=<2-200 chars>&limit=<1-25>` | `{query, hits, summary, pma}`; each hit has `id, kind, entity_id, title, subtitle, reports, deaths, injuries, product_codes`; `pma`: up to 5 matching premarket approvals (an exact PMA number such as `P970003` or `P970003/S002`, else device name, generic name, applicant, product code), `[]` for an index without PMA data | none |
+| `GET /api/entity/<kind>/<entity_id>` | `device_summary(premarket=True)` of one entity (device page), with `premarket`: the page's premarket submissions (see [Query layer](#query-layer)); `null` while the dataset has no `entity_premarket` table | about 40–60 MB billed |
+| `GET /api/pma/<number>` | one FDA premarket approval from the search index: `pma` (the original approval), `decisions` (original first, then supplements newest first, up to 2,000) with `decisions_total`, and `devices` (site devices whose GUDID records cite it, most reports first, up to 100) with `devices_total`; 404 `not_found` for a number the index does not hold | none |
 | `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}, "about": optional title}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB (0.25 GB on Cloud Run) |
 | `POST /api/auth/register` `{"username", "password", "full_name"?}` · `POST /api/auth/login` (form fields) · `GET /api/auth/me` · `DELETE /api/auth/me` `{"password"}` | an account; a token; who am I; delete the account and its history (see [Accounts and history](#accounts-and-history)) | none |
 | `GET /api/history?limit=20` · `POST /api/history/searches` `{"query"}` · `DELETE /api/history` | the logged-in user's questions with answers, device pages and searches; save a search; delete it all | none |

@@ -65,7 +65,7 @@ def test_search_returns_the_contract_fields_only():
     assert r.status_code == 200
     hit = r.json()["hits"][0]
     assert set(hit) == set(api.HIT_FIELDS) and hit["entity_id"] == DEV
-    assert set(r.json()) == {"query", "hits", "summary"}
+    assert set(r.json()) == {"query", "hits", "summary", "pma"}
     assert not bq.calls                       # local index, no BigQuery
 
 
@@ -83,6 +83,14 @@ def test_entity_page_has_no_sql_in_its_sources():
     assert body["entity"]["id"] == DEV and body["counts"]["total_reports"] == 2146
     assert body["sources"] and all(set(s) == {"query", "tables"} for s in body["sources"])
     assert "SELECT" not in r.text and "@entity_id" not in r.text
+
+
+def test_entity_page_has_its_premarket_section():
+    c, bq = client(fake=test_query_layer.FakeClient(
+        rows={**test_answer.ROWS, "premarket": test_query_layer.PREMARKET_ROWS}))
+    body = c.get(f"/api/entity/device/{DEV}").json()
+    assert body["premarket"]["total"] == 2 and body["premarket"]["shown"][0]["submission_number"] == "P970003"
+    assert body["premarket"]["shown"][0]["decision_date"] == "1997-06-01"
 
 
 def test_unknown_entity_kind_is_404_json():

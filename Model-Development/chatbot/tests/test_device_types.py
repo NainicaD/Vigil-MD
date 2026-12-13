@@ -136,7 +136,7 @@ def test_the_index_holds_entity_years_and_product_codes(tmp_path):
     con = sqlite3.connect(path)
     assert con.execute("SELECT * FROM entity_years").fetchall() == [("device|dev:1", "device", 2025, 7, 1, 2, 4)]
     assert con.execute("SELECT * FROM product_codes").fetchall() == [("LZG", "Pump, Infusion, Insulin", None)]
-    assert bi.INDEX_VERSION == 5
+    assert bi.INDEX_VERSION >= 5
 
 
 

@@ -135,7 +135,7 @@ Pending entry:
 | `vigil_md_ops.load_log` | none | `source` | `source`, `source_file`, `zip_sha256`, `content_sha256`, `ingest_date`, `row_count` INT64, `mode` STRING, `loaded_at` TIMESTAMP |
 | `vigil_md_staging.maude_events_stg` (added 2026-11-07) | `_ingest_date`, expires after 14 days | `mdr_report_key` | `schemas.MAUDE_EVENTS_STAGING_COLUMNS` |
 | `vigil_md_prod.maude_problems`, `vigil_md_prod.maude_text` (added 2026-11-07) | `_part_date` = `COALESCE(date_received, DATE '1900-01-01')` (month) | `mdr_report_key` | `schemas.MAUDE_PROBLEMS_COLUMNS`, `schemas.MAUDE_TEXT_COLUMNS` |
-| `vigil_md_prod.device_catalog`, `entity_reports`, `entity_counts`, `entity_problems`, `entity_recalls`, `entity_catalog` (summary tables, added 2026-11-07) | none | `device_id` / `entity_type, entity_id` | `schemas.SUMMARY_TABLES`; rebuilt by `build_summaries.py`, not by `create_tables.py` |
+| `vigil_md_prod.device_catalog`, `entity_reports`, `entity_counts`, `entity_problems`, `entity_recalls`, `entity_catalog` (summary tables, added 2026-11-07; `entity_premarket` added with PMA) | none | `device_id` / `entity_type, entity_id` | `schemas.SUMMARY_TABLES`; rebuilt by `build_summaries.py`, not by `create_tables.py` |
 | `vigil_md_prod.link_enforcement_recall` and the view `vigil_md_prod.links` (exact links, added 2026-11-10) | none | `link_type, left_id` | `schemas.LINK_COLUMNS`, `schemas.LINK_TABLES`; rebuilt by `build_links.py` |
 
 `{source}` is one of `enforcement`, `recall`, `maude`, `gudid`.
@@ -538,6 +538,16 @@ The daily run skips PMA until its first full load has saved `openfda_pma_export_
    41,489 devices (85,467 to the cited supplement, 19,836 to the original), every PMA number found;
    `link_recall_pma` 2,988 links on 2,761 recalls; 31 recall numbers unlinked (the PMA number is missing from
    openFDA's PMA data, or the recall cites no supplement and openFDA has no original record for it).
+6. Website (step 3): `build_summaries.py --project vigil-md-1792696816 --if-changed` builds `entity_premarket`
+   (about 0.16 GB) once `pma` and `gudid_premarket` exist; before that it skips the table with a warning (also on
+   `vigil_md_dev`). The daily `build_summaries` task does this by itself; run it by hand to have the table before
+   the website deploy. **Build it before deploying the new website**: without the table the pages still load,
+   but without their premarket section, and the search index (built at deploy) has no PMAs.
+   Test run (2026-12-13, `vigil_md_prod_pmadev` with copies of the prod summary tables): 0.163 GB billed;
+   device rows: 510(k) 132,679 on 101,654 devices, PMA 4,795 on 4,602 devices (the 41,489 PMA UDIs fall into
+   4,602 site devices), HDE 117, De Novo 486, other 796; product code rows 1,737 (449 codes); applicant rows
+   1,755 (778 names). UDI totals per kind equal `gudid_premarket`. Search index on that dataset: 0.309 GB read,
+   1,755 PMAs (57,624 decisions), about 17 MB of the 919 MB file.
 
 ### Why the order matters
 

@@ -22,6 +22,12 @@ how many recalls and enforcement records it has (from entity_recalls, so the sam
 device page), so a search result can show its count from each FDA source, plus the links
 themselves (`recall_links`), so a search's summary counts each recall once across its results.
 
+It also stores the FDA premarket approvals (PMA): every PMA decision from the pma table
+(originals and supplements, without the long ao_statement text) in `pma`, one entry per PMA
+number for the search box in `pma_entries` (+ `pma_fts`), and which site devices cite each PMA
+in `pma_devices` (from entity_premarket). A dataset without those tables (before the PMA
+rollout, or vigil_md_dev) gets empty PMA tables and a note, not an error.
+
 The file is rebuilt, not updated, and is not in git (data/search/). Search runs on it at no
 cost; only this build reads BigQuery (vigil_md_prod about 0.27 GB with the recalls, the
 enforcement records and the recall links (dry run 2026-11-27), vigil_md_dev a few MB).
@@ -46,12 +52,13 @@ from .paths import index_path
 PROJECT = "vigil-md-1792696816"
 ALIASES_FILE = Path(__file__).with_name("aliases.json")
 CATEGORIES_FILE = Path(__file__).with_name("recall_categories.json")
-INDEX_VERSION = 5          # 2: built from the summary tables (entity types as in the query layer)
+INDEX_VERSION = 6          # 2: built from the summary tables (entity types as in the query layer)
                            # 3: + recalls table (recall finder and exports)
                            # 4: + enforcement and recall_links tables, recalls/enforcement
                            #    counts per entry
                            # 5: + entity_years (reports per entry and year, from entity_counts)
                            #    and product_codes (FDA's name per code, product_codes.json)
+                           # 6: + pma, pma_entries, pma_fts, pma_devices (FDA premarket approvals)
 
 # Recall categories, grouped from the FDA root_cause (recall_categories.json maps each phrase).
 CATEGORIES = ("Software", "Design", "Manufacturing and process", "Component or supplier",
@@ -125,6 +132,32 @@ WHERE year IS NOT NULL
 GROUP BY entity_type, entity_id, year"""
 
 
+PMA_COLUMNS = ("pma_number", "supplement_number", "device_name", "generic_name", "applicant",
+               "product_code", "advisory_committee", "supplement_type", "supplement_reason",
+               "decision_code", "decision_date", "date_received", "expedited_review")
+# The tables the PMA part reads: without them the index has no PMAs (and no error).
+PMA_SOURCES = ("pma", "entity_premarket")
+
+
+def pma_sql(dataset: str, project: str = PROJECT) -> str:
+    """Every PMA decision (original approvals and supplements), without ao_statement."""
+    return f"""\
+SELECT pma_number, supplement_number, device_name_raw AS device_name, generic_name,
+       manufacturer_name_raw AS applicant, product_code, advisory_committee, supplement_type,
+       supplement_reason, decision_code, record_date AS decision_date, date_received,
+       expedited_review_flag AS expedited_review
+FROM `{project}.{dataset}.pma`
+WHERE pma_number IS NOT NULL"""
+
+
+def pma_devices_sql(dataset: str, project: str = PROJECT) -> str:
+    """Which site devices cite which PMA (their GUDID records, as on the device pages)."""
+    return f"""\
+SELECT DISTINCT submission_number AS pma_number, entity_id
+FROM `{project}.{dataset}.entity_premarket`
+WHERE entity_type = 'device' AND kind = 'pma'"""
+
+
 def recall_links_sql(dataset: str, project: str = PROJECT) -> str:
     """Which recalls belong to which entry: the links of the device pages (entity_recalls)."""
     return f"""\
@@ -165,6 +198,20 @@ CREATE TABLE entity_years (id TEXT NOT NULL, kind TEXT NOT NULL, year INTEGER NO
   malfunctions INTEGER NOT NULL, PRIMARY KEY (id, year)) WITHOUT ROWID;
 CREATE INDEX entity_years_kind_year ON entity_years (kind, year);
 CREATE TABLE product_codes (code TEXT PRIMARY KEY, name TEXT NOT NULL, specialty TEXT) WITHOUT ROWID;
+CREATE TABLE pma (
+  pma_number TEXT NOT NULL, supplement_number TEXT, device_name TEXT, generic_name TEXT,
+  applicant TEXT, product_code TEXT, advisory_committee TEXT, supplement_type TEXT,
+  supplement_reason TEXT, decision_code TEXT, decision_date TEXT, date_received TEXT,
+  expedited_review TEXT);
+CREATE INDEX pma_number ON pma (pma_number);
+CREATE TABLE pma_entries (
+  pma_number TEXT PRIMARY KEY, device_name TEXT, generic_name TEXT, applicant TEXT,
+  product_code TEXT, decision_code TEXT, decision_date TEXT, supplements INTEGER NOT NULL,
+  latest_supplement_date TEXT, devices INTEGER NOT NULL DEFAULT 0,
+  title_words TEXT NOT NULL, other_words TEXT NOT NULL) WITHOUT ROWID;
+CREATE VIRTUAL TABLE pma_fts USING fts5(pma_number UNINDEXED, text, tokenize='trigram');
+CREATE TABLE pma_devices (pma_number TEXT NOT NULL, entity_id TEXT NOT NULL,
+  PRIMARY KEY (pma_number, entity_id)) WITHOUT ROWID;
 """
 
 
@@ -240,6 +287,41 @@ def recall_rows(recalls: list[dict], categories: dict[str, str]) -> tuple[list[d
     return rows, unmapped
 
 
+def pma_rows(decisions: list[dict], devices: list[dict]) -> tuple[list[dict], list[dict],
+                                                               list[tuple[str, str]]]:
+    """PMA decisions → (pma rows, one search entry per PMA number, (pma_number, entity_id)
+    pairs). The entry shows the original approval (supplement_number NULL; the first supplement
+    when openFDA has none, as entity_premarket does). title_words: the PMA number, device and
+    generic name; other_words: the applicant and product code. Pure."""
+    rows = [{**{c: d.get(c) for c in PMA_COLUMNS},
+             "decision_date": _iso(d.get("decision_date")),
+             "date_received": _iso(d.get("date_received"))} for d in decisions]
+    by_number: dict[str, list[dict]] = {}
+    for r in rows:
+        by_number.setdefault(r["pma_number"], []).append(r)
+    links = sorted({(d["pma_number"], d["entity_id"]) for d in devices})
+    n_devices: dict[str, int] = {}
+    for number, _ in links:
+        n_devices[number] = n_devices.get(number, 0) + 1
+    entries = []
+    for number, group in sorted(by_number.items()):
+        orig = min(group, key=lambda r: (r["supplement_number"] or "", r["decision_date"] or ""))
+        supps = [r for r in group if r["supplement_number"]]
+        entries.append({
+            "pma_number": number,
+            **{c: orig[c] for c in ("device_name", "generic_name", "applicant", "product_code",
+                                    "decision_code", "decision_date")},
+            "supplements": len(supps),
+            "latest_supplement_date": max((r["decision_date"] for r in supps if r["decision_date"]),
+                                          default=None),
+            "devices": n_devices.get(number, 0),
+            "title_words": " ".join([number.lower(), norm(orig["device_name"]),
+                                     norm(orig["generic_name"])]).strip(),
+            "other_words": " ".join([norm(orig["applicant"]),
+                                     (orig["product_code"] or "").lower()]).strip()})
+    return rows, entries, links
+
+
 def _iso(value):
     return value.isoformat() if hasattr(value, "isoformat") else value
 
@@ -287,11 +369,13 @@ def code_rows(codes: dict[str, tuple[str, str | None]]) -> list[tuple[str, str, 
 def write_index(path: Path, rows: list[dict], udis: list[tuple[str, str]], meta: dict,
                 recalls: list[dict] | None = None, enforcement: list[dict] | None = None,
                 links: list[tuple[str, str]] | None = None, years: list[tuple] | None = None,
-                codes: list[tuple] | None = None) -> None:
+                codes: list[tuple] | None = None,
+                pma: tuple[list[dict], list[dict], list[tuple[str, str]]] | None = None) -> None:
     """Write a fresh index file (a temporary file, then renamed: never half-written).
     recalls: recall_rows() output; enforcement: enforcement_rows() output (empty when not
-    given); links: link_rows() output; years: year_rows(); codes: code_rows(). Entries without
-    `recalls`/`enforcement` counts get 0."""
+    given); links: link_rows() output; years: year_rows(); codes: code_rows(); pma: pma_rows()
+    output (empty PMA tables when not given). Entries without `recalls`/`enforcement` counts
+    get 0."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
@@ -316,6 +400,18 @@ def write_index(path: Path, rows: list[dict], udis: list[tuple[str, str]], meta:
         con.executemany("INSERT INTO recall_links VALUES (?, ?)", links or [])
         con.executemany("INSERT INTO entity_years VALUES (?, ?, ?, ?, ?, ?, ?)", years or [])
         con.executemany("INSERT INTO product_codes VALUES (?, ?, ?)", codes or [])
+        decisions, entries, pma_links = pma or ([], [], [])
+        pcols = list(PMA_COLUMNS)
+        con.executemany(f"INSERT INTO pma ({','.join(pcols)}) VALUES ({','.join('?' * len(pcols))})",
+                        [tuple(r[c] for c in pcols) for r in decisions])
+        ncols = ["pma_number", "device_name", "generic_name", "applicant", "product_code",
+                 "decision_code", "decision_date", "supplements", "latest_supplement_date",
+                 "devices", "title_words", "other_words"]
+        con.executemany(f"INSERT INTO pma_entries ({','.join(ncols)}) VALUES ({','.join('?' * len(ncols))})",
+                        [tuple(e[c] for c in ncols) for e in entries])
+        con.executemany("INSERT INTO pma_fts (pma_number, text) VALUES (?, ?)",
+                        [(e["pma_number"], f"{e['title_words']} {e['other_words']}") for e in entries])
+        con.executemany("INSERT INTO pma_devices VALUES (?, ?)", pma_links)
         con.executemany("INSERT INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in meta.items()])
         con.commit()
     finally:
@@ -336,6 +432,18 @@ def main(argv=None) -> int:
     sqls = {"entity_catalog": catalog_sql(a.dataset), "device_catalog": devices_sql(a.dataset),
             "recall": recalls_sql(a.dataset), "enforcement": enforcement_sql(a.dataset),
             "entity_recalls": recall_links_sql(a.dataset), "entity_counts": years_sql(a.dataset)}
+    from google.api_core.exceptions import NotFound
+    missing = []
+    for t in PMA_SOURCES:
+        try:
+            client.get_table(f"{PROJECT}.{a.dataset}.{t}")
+        except NotFound:
+            missing.append(t)
+    if missing:
+        print(f"NOTE: {', '.join(missing)} not in {a.dataset}: the index has no PMAs "
+              f"(the PMA search and PMA pages show nothing).")
+    else:
+        sqls |= {"pma": pma_sql(a.dataset), "entity_premarket": pma_devices_sql(a.dataset)}
     est = {k: client.query(s, job_config=bigquery.QueryJobConfig(dry_run=True)).total_bytes_processed
            for k, s in sqls.items()}
     for k, b in est.items():
@@ -358,6 +466,7 @@ def main(argv=None) -> int:
         print(f"WARNING: root_cause {cause!r} ({n} recalls) is not in {CATEGORIES_FILE.name}; "
               f"stored as {OTHER!r}. Add it to the file.")
     years = year_rows(data["entity_counts"])
+    pma = pma_rows(data.get("pma", []), data.get("entity_premarket", []))
     codes = code_rows(device_types.product_codes())
     out = a.out or index_path(a.dataset)
     kinds = {k: sum(r["kind"] == k for r in rows) for k in ("device", "manufacturer", "product_code")}
@@ -365,12 +474,13 @@ def main(argv=None) -> int:
                                   "built_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                                   **kinds, "udis": len(udis), "recalls": len(recalls),
                                   "enforcement": len(enforcement), "entity_years": len(years),
-                                  "product_codes": len(codes)},
-                recalls, enforcement, link_rows(data["entity_recalls"]), years, codes)
+                                  "product_codes": len(codes), "pma_decisions": len(pma[0]),
+                                  "pma_numbers": len(pma[1]), "pma_devices": len(pma[2])},
+                recalls, enforcement, link_rows(data["entity_recalls"]), years, codes, pma)
     print(f"=== {out}: {kinds['device']} devices, {kinds['manufacturer']} manufacturers, "
           f"{kinds['product_code']} product codes, {len(udis)} UDIs, {len(recalls)} recalls, "
           f"{len(enforcement)} enforcement records, {len(years)} entry-years, "
-          f"{len(codes)} product code names "
+          f"{len(codes)} product code names, {len(pma[1])} PMAs ({len(pma[0])} decisions) "
           f"({len(unmapped)} unmapped root_cause phrases) ===")
     return 0
 

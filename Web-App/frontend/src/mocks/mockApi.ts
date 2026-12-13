@@ -7,6 +7,7 @@
  *   entities/*.json     GET /api/entity/<kind>/<id>, matched on entity.type + entity.id inside
  *                       each file, so file names do not matter
  *   answers/*.json      POST /api/answer, picked by keywords (MOCK_QUESTIONS below)
+ *   pma.json            GET /api/pma/<number>, and the PMAs of a search (matched on the words)
  *   (in memory)         /api/auth/* and /api/history: accounts and history last until the
  *                       page is reloaded. One example account exists: MOCK_USER below.
  *
@@ -20,6 +21,7 @@ import type {
   AnswerResponse,
   EntityResponse,
   HistoryResponse,
+  PmaRecord,
   SearchResponse,
   User,
   WatchedItem,
@@ -33,6 +35,9 @@ export const MOCK_USER = { username: "demo", password: "password123", full_name:
 const searchFile = import.meta.glob<SearchResponse>("./search.json", { eager: true, import: "default" });
 const entityFiles = import.meta.glob<EntityResponse>("./entities/*.json", { eager: true, import: "default" });
 const answerFiles = import.meta.glob<AnswerResponse>("./answers/*.json", { eager: true, import: "default" });
+
+const pmaFile = import.meta.glob<{ records: PmaRecord[] }>("./pma.json", { eager: true, import: "default" });
+const PMAS: PmaRecord[] = Object.values(pmaFile)[0]?.records ?? [];
 
 const SEARCH: SearchResponse = Object.values(searchFile)[0] ?? { query: "", hits: [] };
 
@@ -226,7 +231,18 @@ export function createMockApi(
         const s = page ? mockPageSourceSummary(page, false) : null;
         return { ...h, recalls: s?.recalls ?? 0, enforcement: s?.enforcement ?? 0 };
       });
-      return { query, hits: shown, summary: mockSearchSummary(shown) };
+      const pma = PMAS.map((r) => r.pma).filter((p) => {
+        const hay = [p.pma_number, p.device_name, p.generic_name, p.applicant].join(" ").toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
+      return { query, hits: shown, summary: mockSearchSummary(shown), pma: copy(pma) };
+    },
+
+    async pma(pmaNumber, { signal } = {}) {
+      await sleep(delays.entity, signal);
+      const found = PMAS.find((r) => r.pma.pma_number === pmaNumber.trim().toUpperCase());
+      if (!found) throw new NotFoundError();
+      return copy(found);
     },
 
     async entity(kind, entityId, { signal } = {}) {

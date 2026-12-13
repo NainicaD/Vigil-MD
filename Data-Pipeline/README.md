@@ -321,13 +321,14 @@ MAUDE rows with one of its UDIs, i.e. exact UDI links only), a **product_code**,
 | `entity_problems` | entity × problem term | top 25 device and patient terms by reports (no-information terms left out), plus one `no_harm` row; term lists in [`summary_config.py`](scripts/warehouse/summary_config.py) |
 | `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action, `first_loaded_at`; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
 | `entity_catalog` | entity | title, company, product codes, top brand names, total reports, deaths, injuries, malfunctions (what a search index needs) |
+| `entity_premarket` | entity × premarket submission | `kind` (pma, 510k, hde, de_novo, other) and `submission_number`: a device's numbers from its GUDID records (`gudid_premarket`, `matched_by` = `udi`, with the supplements they cite and how many of its UDIs cite each); the PMAs of a product code or an applicant name (`pma`, `matched_by` = `product_code` / `manufacturer`). PMA rows carry the original approval's device name, applicant, decision and date, the supplement count and the latest supplement date; `in_fda_data` false = the number is not in openFDA's PMA data. Skipped, with a warning, until `pma` and `gudid_premarket` exist |
 
 - **Daily:** the `build_summaries` task of `vigil_md_load` runs after every source's chain (also
   when one failed) with `--if-changed`: it rebuilds only the tables whose inputs changed since
   they were built (table metadata, free). Recall-only days rebuild `entity_recalls` (about
   0.6 GB); MAUDE days about 11 GB (about 1.25 GB more with model links, for the possible matches);
-  a new GUDID release all seven (about 12 GB). The full load
-  always rebuilds all.
+  a new GUDID release all eight (about 12 GB); a PMA or premarket change only `entity_premarket`
+  (about 0.16 GB). The full load always rebuilds all.
 - **Cost guard:** each statement is dry-run just before it runs; the build stops before passing
   `--max-gb` (30); every job has `maximum_bytes_billed`. A duplicate `device_id` stops it (exit 3).
 - **Checked on `vigil_md_dev`** (2026-11-07, 0.24 GB): counts, top device and patient problems,

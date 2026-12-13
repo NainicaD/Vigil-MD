@@ -1,0 +1,92 @@
+{
+  "_comment": "FICTIONAL premarket approval for mock mode (GET /api/pma/<number> and the search's pma list).",
+  "records": [
+    {
+      "pma": {
+        "pma_number": "P000001",
+        "device_name": "Acme GlucoSense Insulin Delivery System",
+        "generic_name": "Insulin infusion pump (example)",
+        "applicant": "Acme Medical Devices (fictional)",
+        "product_code": "ZZX",
+        "decision_code": "APPR",
+        "decision_date": "2015-04-20",
+        "supplements": 3,
+        "latest_supplement_date": "2024-02-11",
+        "devices": 1
+      },
+      "decisions": [
+        {
+          "pma_number": "P000001",
+          "supplement_number": null,
+          "device_name": "Acme GlucoSense Insulin Delivery System",
+          "generic_name": "Insulin infusion pump (example)",
+          "applicant": "Acme Medical Devices (fictional)",
+          "product_code": "ZZX",
+          "advisory_committee": "GU",
+          "supplement_type": null,
+          "supplement_reason": null,
+          "decision_code": "APPR",
+          "decision_date": "2015-04-20",
+          "date_received": null,
+          "expedited_review": "N"
+        },
+        {
+          "pma_number": "P000001",
+          "supplement_number": "S003",
+          "device_name": "Acme GlucoSense Insulin Delivery System",
+          "generic_name": "Insulin infusion pump (example)",
+          "applicant": "Acme Medical Devices (fictional)",
+          "product_code": "ZZX",
+          "advisory_committee": "GU",
+          "supplement_type": "Real-Time Process",
+          "supplement_reason": "Labeling change",
+          "decision_code": "APPR",
+          "decision_date": "2024-02-11",
+          "date_received": null,
+          "expedited_review": "N"
+        },
+        {
+          "pma_number": "P000001",
+          "supplement_number": "S002",
+          "device_name": "Acme GlucoSense Insulin Delivery System",
+          "generic_name": "Insulin infusion pump (example)",
+          "applicant": "Acme Medical Devices (fictional)",
+          "product_code": "ZZX",
+          "advisory_committee": "GU",
+          "supplement_type": "30-day Notice",
+          "supplement_reason": "Process change",
+          "decision_code": "OK30",
+          "decision_date": "2019-08-02",
+          "date_received": null,
+          "expedited_review": "N"
+        },
+        {
+          "pma_number": "P000001",
+          "supplement_number": "S001",
+          "device_name": "Acme GlucoSense Insulin Delivery System",
+          "generic_name": "Insulin infusion pump (example)",
+          "applicant": "Acme Medical Devices (fictional)",
+          "product_code": "ZZX",
+          "advisory_committee": "GU",
+          "supplement_type": "PMA supplement (180 days)",
+          "supplement_reason": "Design change",
+          "decision_code": "APPR",
+          "decision_date": "2017-01-15",
+          "date_received": null,
+          "expedited_review": "N"
+        }
+      ],
+      "decisions_total": 4,
+      "devices": [
+        {
+          "entity_id": "dev:000000acme03",
+          "title": "Acme GlucoSense Continuous Insulin Delivery System",
+          "subtitle": "Acme Medical Devices",
+          "reports": 1200,
+          "recalls": 2
+        }
+      ],
+      "devices_total": 1
+    }
+  ]
+}
