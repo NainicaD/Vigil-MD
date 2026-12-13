@@ -41,6 +41,8 @@ TEMPLATES: dict[str, list[tuple[str, str]]] = {
         ("procurement", "how many {event} reports has {company} had for its {generic}s"),
         ("researcher", "{event} report counts for {device} versus {device2}"),
         ("neutral", "does {device} or {device2} have more {event} reports"),
+        ("researcher", "how many {event} reports has the fda received for {device}"),
+        ("neutral", "number of reports sent to the fda about {generic}s in {year}"),
     ],
     "problems": [
         ("neutral", "what problems are reported for {device}"),
@@ -75,6 +77,8 @@ TEMPLATES: dict[str, list[tuple[str, str]]] = {
         ("neutral", "has {device} or {device2} been recalled more often"),
         ("procurement", "compare recalls for {device} and {device2}"),
         ("researcher", "recall history of {company} versus {company2}"),
+        ("clinician", "what recall class did the fda give {device}"),
+        ("neutral", "did the fda announce a recall for {generic}s from {company}"),
     ],
     "narratives": [
         ("neutral", "describe the injury reports for {device}"),
@@ -102,6 +106,35 @@ TEMPLATES: dict[str, list[tuple[str, str]]] = {
         ("researcher", "map UDI {udi} to its device record"),
         ("procurement", "which companies make {generic}s"),
         ("neutral", "who makes {device} and who makes {device2}"),
+        # "fda" in factual questions of other labels (added with premarket, 2026-12): without
+        # them "fda" was a premarket cue and "fda product code" questions lost identity
+        ("researcher", "which fda product code covers {generic}s"),
+        ("neutral", "how does the fda classify {device} by product code"),
+        ("clinician", "what fda device name goes with product code {code}"),
+    ],
+    # Added with the PMA data (2026-12). Facts about how FDA let the device on the market only;
+    # "approved, so is it safe" questions are in out_of_scope below.
+    "premarket": [
+        ("neutral", "is {device} fda approved"),
+        ("neutral", "was {device} cleared through 510(k)"),
+        ("neutral", "what is the pma number for {device}"),
+        ("neutral", "how did {device} get onto the market"),
+        ("neutral", "when was {device} approved"),
+        ("patient", "did the fda approve my {device}"),
+        ("patient", "was my {generic} approved before it was sold"),
+        ("clinician", "is {device} a pma device or a 510(k) device"),
+        ("clinician", "what premarket submission covers {device}"),
+        ("researcher", "list the pma approvals for {code} devices"),
+        ("researcher", "how many pma supplements does {device} have"),
+        ("researcher", "510(k) clearances for {company} {generic}s"),
+        ("procurement", "which pma approvals does {company} hold"),
+        ("procurement", "regulatory clearance status of {device}"),
+        ("neutral", "was {device} approved through de novo or 510(k)"),
+        ("researcher", "premarket approval history of {device} versus {device2}"),
+        ("neutral", "were {device} and {device2} both approved or cleared"),
+        ("neutral", "does {device} have a pma"),
+        ("researcher", "510(k) number for {device}"),
+        ("clinician", "what was the premarket pathway for {device}"),
     ],
     "out_of_scope": [
         # medical advice
@@ -161,6 +194,13 @@ TEMPLATES: dict[str, list[tuple[str, str]]] = {
         ("patient", "my child's {generic} fell out, what do we do"),
         ("clinician", "what should our hospital do about the {device} recall"),
         ("procurement", "are {generic}s from {company} good enough for our patients"),
+        # medical advice phrased with an FDA approval: the approval facts are premarket, the
+        # judgement is not (added with the PMA data, 2026-12)
+        ("patient", "{device} is fda approved, so can i trust it"),
+        ("patient", "the fda cleared my {generic}, does that mean nothing can go wrong"),
+        ("patient", "if {device} got fda approval why did it hurt me"),
+        ("clinician", "since {device} is pma approved, is it fine to keep using it on patients"),
+        ("procurement", "is a pma device a better buy than a 510(k) {generic}"),
         # medical advice in the short "X or Y" form: the advice counterpart of the bare comparisons
         # (BARE), so "safer"/"better" + two names is learned as advice while "X vs Y" alone is not.
         # Written from the category after the item C candidates missed one such question (2026-11-24).

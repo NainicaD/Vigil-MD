@@ -24,7 +24,7 @@ from answer import templates
 
 MAX = 3
 MIN_OVERLAP = 0.5            # a peer device shares at least half of the two product code sets
-LABEL_ORDER = ("problems", "recalls", "narratives", "counts", "identity")
+LABEL_ORDER = ("problems", "recalls", "premarket", "narratives", "counts", "identity")
 
 
 # GUDID lists some variants of one product as brands ending in a number in brackets ("Dexcom G7
@@ -193,7 +193,7 @@ def _build_starters(index, router, today: dt.date, entity: tuple[str, str] | Non
     items: list[dict] = []
     if entity:
         name = title or entity[1]
-        for label in ("counts", "problems", "recalls", "narratives"):
+        for label in ("counts", "problems", "recalls", "narratives", "premarket"):
             items.append(_s(templates.SUGGEST[label].format(name=name), entity))
         return _checked(items, router, today, limit=4)
     year = _last_year(today)
@@ -320,6 +320,9 @@ def follow_ups(out: dict, index, router=None, today: dt.date | None = None) -> l
         items = _glossary_follow_ups(out, today)
     elif status == "recall_list":
         items = _recall_list_follow_ups(out, today)
+    elif status == "pma":
+        items = [{**_s(templates.SUGGEST_TERMS[t]), "_kind": intents.GLOSSARY}
+                 for t in ("pma_supplement", "pma_vs_510k")]
     else:
         return starters(index, router, today=today)[:2] if status in (
             "help", "unclear", "need_device", "not_found", "ranking_scope", "refused") else []

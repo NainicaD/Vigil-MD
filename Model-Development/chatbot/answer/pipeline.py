@@ -15,7 +15,8 @@ Steps (README, "Handoff: building the answer"):
      asked for advice (policy facts_with_refusal); disclaimer and sources last.
 
 status: answered | refused | help | scope | unclear | need_device |
-        not_found | ambiguous | budget | error | glossary | ranking | ranking_scope | recall_list
+        not_found | ambiguous | budget | error | glossary | ranking | ranking_scope | recall_list |
+        pma
 """
 
 import logging
@@ -40,7 +41,7 @@ from query_layer import summary
 from query_router import guardrails
 from query_router import predict
 
-SECTION_ORDER = ('identity', 'counts', 'problems', 'recalls', 'narratives')
+SECTION_ORDER = ('identity', 'counts', 'problems', 'recalls', 'premarket', 'narratives')
 # No label passed its threshold, no advice, but the question names one device clearly (or comes
 # from a device page): its summary is shown instead of "unclear" (the design always fetches it).
 SUMMARY_FALLBACK = ('counts', 'problems', 'recalls')
@@ -238,6 +239,7 @@ class Chatbot:
                'intent_used': False,
                'ranking': None,        # a ranking answer's data (answer/rankings.py), for links
                'recall_list': None,    # a recall list's data (answer/recall_lists.py), for links
+               'pma': None,            # a PMA-number answer's PMA, for the link to its page
                'intents_fingerprint': intents.intents_fingerprint(),
                # For monitoring (api/events.py); the API removes it before replying.
                ROUTER_SIGNALS: {'scores': route.get('scores') or {},
@@ -297,6 +299,18 @@ class Chatbot:
                 if not entity and back and not intent.scope:
                     out['context_used'] = CONTEXT_ENTITY     # rule 4: the previous answer's entry
                 return done(res['status'])
+        # "What is P970003?": the PMA from the search index (no BigQuery), with the site's devices
+        # that cite it. Only with no refusal and no guardrail rule hit, as rankings.
+        lookup = getattr(self.index, 'pma_record', None)
+        if (intent and intent.kind == intents.PMA_LOOKUP and lookup is not None
+                and route['reply_kind'] is None and not route.get('out_of_scope')
+                and not route.get('rule_hits')):
+            rec = lookup(intent.scope)
+            sections.append({'kind': 'pma', 'text': '\n'.join(render.pma_record(intent.scope, rec))})
+            out['pma'] = ({'pma_number': rec['pma']['pma_number'],
+                           'device_name': rec['pma'].get('device_name')} if rec else None)
+            out['intent_used'] = True
+            return done('pma' if rec else 'not_found')
         # No label passed its threshold ("How many deaths has the HeartMate 3 had?" scored
         # 0.768 for counts against 0.77). Refusals and fixed replies are settled above, so the
         # summary fallback below only ever answers a factual question.
@@ -422,7 +436,8 @@ class Chatbot:
         """
         et, eid = key['entity_type'], key['entity_id']
         facts = summary.device_summary(self.backend, et, eid, budget,
-                                       names=getattr(self.index, 'titles', None))
+                                       names=getattr(self.index, 'titles', None),
+                                       premarket='premarket' in asked)
         if collect is not None:
             collect.append(facts)
         has_reports = bool(facts['counts']['total_reports'])
@@ -442,6 +457,8 @@ class Chatbot:
                 blocks['problems'] = render.problems(facts)
             if 'recalls' in asked and 'recalls' not in skip:
                 blocks['recalls'] = render.recalls(facts)
+            if 'premarket' in asked:
+                blocks['premarket'] = render.premarket(facts)
             if 'narratives' in asked and has_reports:
                 blocks['narratives'] = self._narratives(
                     et, eid, asked_event_types(out['question']), budget, out)

@@ -77,6 +77,13 @@ export function BotReply({ turn, busy, onChoose, onRetry, onNavigate, onSuggest 
           ) : null}
         </p>
       )}
+      {r.status === "pma" && r.pma && (
+        <p className="reply-extra">
+          <Link className="btn secondary small" to={paths.pma(r.pma.pma_number)} onClick={onNavigate}>
+            Open the PMA page
+          </Link>
+        </p>
+      )}
       {onSuggest && r.suggestions && r.suggestions.length > 0 && (
         <SuggestionButtons
           suggestions={r.suggestions}

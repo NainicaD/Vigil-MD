@@ -26,7 +26,7 @@ Fields (SCHEMA_VERSION 1):
                                                    recall_list, compare or None, and whether the
                                                    answer used it (added later in version 1:
                                                    optional, absent in older events)
-  scores, top_score, unclear                       router scores per label (6 labels)
+  scores, top_score, unclear                       router scores per label (one per query_router.labels.LABELS)
   unknown_word_share                               share of words not in the router's vocabulary
   question_chars, question_words                   size of the question, not its content
   entity_given                                     the question came with an entity (device page)

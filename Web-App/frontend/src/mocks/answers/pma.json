@@ -1,0 +1,18 @@
+{
+  "status": "pma",
+  "text": "**PMA P000001 (Acme GlucoSense Insulin Delivery System):** Approved 2015-04-20, applicant Acme Medical Devices (fictional). 3 supplements since then. On this site, 1 device cites it in its GUDID records: Acme GlucoSense.\nAn FDA approval or clearance does not mean a device is free of problems: see the reports and recalls. A device without a PMA is often cleared through 510(k) or exempt. Details are in the FDA databases (PMA and 510(k)).",
+  "sections": [
+    {
+      "kind": "pma",
+      "text": "**PMA P000001 (Acme GlucoSense Insulin Delivery System):** Approved 2015-04-20, applicant Acme Medical Devices (fictional). 3 supplements since then. On this site, 1 device cites it in its GUDID records: Acme GlucoSense.\nAn FDA approval or clearance does not mean a device is free of problems: see the reports and recalls. A device without a PMA is often cleared through 510(k) or exempt. Details are in the FDA databases (PMA and 510(k))."
+    }
+  ],
+  "pma": {
+    "pma_number": "P000001",
+    "device_name": "Acme GlucoSense Insulin Delivery System"
+  },
+  "suggestions": [
+    { "text": "What is a PMA supplement?", "entity": null },
+    { "text": "What is the difference between a PMA and a 510(k)?", "entity": null }
+  ]
+}

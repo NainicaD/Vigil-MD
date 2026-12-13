@@ -73,6 +73,7 @@ export const MOCK_QUESTIONS: { answer: string; words: string[][]; example: strin
   { answer: "ranking-years", words: [["year had the most"]], example: "What year had the most device recalls?" },
   { answer: "recall-list-device", words: [["sleepbox"]], example: "Which SleepBox recalls were Class I?" },
   { answer: "recall-list", words: [["how many class i recalls"]], example: "How many Class I recalls were there in 2025?" },
+  { answer: "pma", words: [["p000001"]], example: "What is P000001?" },
   { answer: "compare-table", words: [["compare deaths"]], example: "Compare deaths for the DreamStation vs the AirSense 10" },
   { answer: "answered-compare", words: [[" vs "], ["compare"]], example: "AcmeAir vs Acme Infusion vs nebulizer vs ZZZ" },
   { answer: "ambiguous", words: [["acme pump"]], example: "How many reports for acme pumps?" },

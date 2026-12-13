@@ -11,6 +11,7 @@ from query_router import evaluate as ev
 from query_router import generate as gen
 from query_router import tracking
 from query_router.guardrails import rules_fingerprint
+from query_router.labels import LABELS
 from query_router.train import flat_metrics, train_and_log
 
 
@@ -105,7 +106,7 @@ def test_registered_model_has_a_text_signature_and_loads(logged):
     assert info.signature is not None
     assert info.signature.inputs.to_dict()[0]["tensor-spec"]["dtype"] == "str"
     model = mlflow.sklearn.load_model(uri)
-    assert model.predict_proba(["was the DreamStation recalled"]).shape == (1, 6)
+    assert model.predict_proba(["was the DreamStation recalled"]).shape == (1, len(LABELS))
 
 
 def test_experiment_artifacts_live_under_the_store(logged, mlflow_test_store):

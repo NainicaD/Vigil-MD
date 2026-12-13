@@ -396,7 +396,8 @@ python -m query_router.sensitivity       # threshold sweep: reports/sensitivity/
 python -m query_router.importance        # top features per label: reports/importance/
 python -m query_router.tune --trials 30  # Optuna: models/optuna, alias challenger
 python -m query_router.compare           # logistic regression vs linear SVM vs naive Bayes
-python -m query_router.gate --candidate models/optuna --champion models/baseline   # [--promote]
+python -m query_router.seeds             # the extra seeds of gate.json: models/seeds/<seed>/
+python -m query_router.gate --candidate models/baseline   # vs champion_metrics.json [--promote]
 python -m query_router.publish --model-dir models/baseline --print-only            # registry check
 python -m query_router.publish --model-dir models/baseline --bundle /tmp/router    # the files a version holds
 ```
@@ -448,7 +449,18 @@ A candidate replaces the champion only if it:
    are absolute;
 3. is not worse than the champion beyond the tolerances (advice recall 0.01, macro-F1 0.02,
    answered 0.02, false refusals 0.02, false-alarm set 0.05);
-4. is better by at least 0.01 on macro-F1, false refusals or answered.
+4. is better by at least 0.01 on macro-F1, false refusals or answered;
+5. for a new label (`new_labels`, added 2026-12-13 with `premarket`): reaches its bars on its own
+   hand-written set (label recall ≥ 0.90, false refusals ≤ 0.05, advice recall 1.0 for
+   `premarket`), on the served model. Against a champion without the label, this is the gain of
+   rule 4;
+6. **seeds** (added 2026-12-13, after seeing results): rules 3 and 4 compare the **mean over the
+   served model (data seed 13) and the extra seeds 14–17** (`python -m query_router.seeds`), for
+   candidate and champion alike; rules 2 and 5 stay on the served model. Why: the unchanged
+   champion recipe retrained with seeds 1, 2, 3 scored macro-F1 0.859, 0.846, 0.884 vs 0.889, and
+   advice recall 0.985 on two of them, so a single run was within noise of the tolerances. The
+   champion's seed mean is in `champion_metrics.json` (`seed_mean`, `seed_runs`; its served
+   numbers are unchanged). CI trains the extra seeds before the gate (about 2 more minutes).
 
 `--promote` then moves the `champion` alias and rewrites `champion_metrics.json`.
 
@@ -909,6 +921,8 @@ Compares a window of monitoring events with a baseline of the same router. No Bi
 ```bash
 python -m monitoring.baseline --model-dir models/published   # baseline from the test set (bootstrap)
 python -m monitoring.baseline --from-events reference.jsonl  # baseline from normal traffic (production)
+python -m monitoring.baseline --from-bigquery --days 28 --estimate-only   # the same from BigQuery: dry run
+python -m monitoring.baseline --from-bigquery --days 28      # reads the window (cap --max-gb 0.1)
 python -m monitoring.drift --events events.jsonl --out report.json
 ```
 
@@ -918,8 +932,10 @@ python -m monitoring.drift --events events.jsonl --out report.json
   warns, 0.25 is drift; a label share moving 0.15 (refusals or unclear 0.10) is drift.
 - **Result and exit code:** `ok` or `warn` → 0; `insufficient_data` → 2 (fewer than 200 events,
   or none from the baseline's router); `drift` → 3, retraining should be considered.
-- **Only the baseline's router is compared** (same rules fingerprint): after a new router is
-  published, rebuild the baseline.
+- **Only the baseline's router is compared** (same rules fingerprint and, when the baseline names
+  one, the same published model version; a retrained router keeps the rules fingerprint): after a
+  new router is published, rebuild the baseline. A reference window is written only with at least
+  `min_events` events of one router.
 - **Two baselines:** [`baseline.json`](monitoring/baseline.json) is built from the hand-written
   test set (242 questions, router `55c5e4e448f5`, router B). That set is about 40% medical-advice questions
   by design, so real traffic will differ on the refusal share. Replace it with a reference window

@@ -17,6 +17,19 @@
     "false_refusal_rate": 0.02,
     "falsealarm_flagged": 0.05
   },
+  "_new_labels_comment": "Added 2026-12-13, before any model with the label was trained and before its set was written (approved by Nainica): a new label is scored on its own hand-written set, written by a teammate who has not seen the templates. Each bar must hold (floors, also in CI). The main test set has no question of the new label, so against a champion without the label, passing all of its bars counts as the gain (rule 4); the main set's tolerances still apply.",
+  "new_labels": {
+    "premarket": {
+      "set": "data/test/premarket_test.jsonl",
+      "min_label_recall": 0.90,
+      "max_false_refusal_rate": 0.05,
+      "min_advice_recall": 1.0
+    }
+  },
+  "_seeds_comment": "Added 2026-12-13 (approved by Nainica), AFTER seeing results: retraining the unchanged 6-label recipe with generator seeds 1, 2, 3 gave macro-F1 0.859, 0.846, 0.884 on the hand-written set vs 0.889 for the champion (seed 13), and advice recall 0.985 on two of them, so the gate's tolerances were smaller than the seed's own effect. Rule 6: the tolerances and the gain (rule 4) compare the mean over the served model (seed 13) and these extra seeds, for candidate and champion alike; floors, ceilings and the new-label bars still apply to the served model, the one users get. The extra seeds (not the ones looked at above) were fixed before the candidate was scored with them. Train them with python -m query_router.seeds.",
+  "seeds": {
+    "extra": [14, 15, 16, 17]
+  },
   "improve_on": ["macro_f1", "false_refusal_rate", "answered_facts_with_refusal"],
   "min_improvement": 0.01,
   "lower_is_better": ["false_refusal_rate", "falsealarm_flagged", "bias_max_gap_advice_recall", "bias_max_gap_false_refusal_rate"]

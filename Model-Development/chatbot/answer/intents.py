@@ -31,7 +31,8 @@ import re
 from dataclasses import dataclass, field
 
 GLOSSARY, RANKING, RECALL_LIST, COMPARE = "glossary", "ranking", "recall_list", "compare"
-KINDS = (GLOSSARY, RANKING, RECALL_LIST, COMPARE)
+PMA_LOOKUP = "pma_lookup"
+KINDS = (GLOSSARY, RANKING, RECALL_LIST, COMPARE, PMA_LOOKUP)
 
 DEFAULT_TOP = 5
 MAX_TOP = 10
@@ -58,6 +59,12 @@ GLOSSARY_TERMS: dict[str, str] = {
     "death": r"(?:a\s+)?death\s+report",
     "matched": r"[\"']?matched\s+by\s+device\s+details[\"']?",
     "possible_match": r"(?:a\s+)?[\"']?possible\s+match(?:es)?[\"']?",
+    "pma_vs_510k": r"pma\s+(?:vs\.?|versus|or)\s+(?:a\s+)?510\s*\(?k\)?",
+    "pma_supplement": r"(?:pma\s+)?supplements?(?:\s+to\s+(?:a|an)\s+pma)?",
+    "pma": r"(?:pma|pre-?market\s+approval)(?:\s+(?:approval|application))?",
+    "510k": r"(?:510\s*\(?k\)?(?:\s+(?:clearance|submission|notification))?|pre-?market\s+notification)",
+    "de_novo": r"de\s*novo(?:\s+(?:request|classification|pathway|submission))?",
+    "hde": r"(?:hde|hud|humanitarian\s+device\s+exemption|humanitarian\s+use\s+device)",
 }
 # A term asked about on its own: "What is a Class I recall?", "what does UDI stand for", "define
 # product code". Anchored on both ends, so "What is the UDI for the Libre 3?" and "What is
@@ -77,6 +84,7 @@ _DIFFERENCE_TERMS = {
     frozenset({"udi", "udi_di"}): "udi_di",
     frozenset({"injury", "malfunction"}): "adverse_event", frozenset({"death", "injury"}): "adverse_event",
     frozenset({"maude", "gudid"}): "gudid",
+    frozenset({"pma", "510k"}): "pma_vs_510k",
 }
 
 # ── rankings, recalls, years ──────────────────────────────────────────────────
@@ -321,6 +329,21 @@ def _recall_list(q: str, today: dt.date) -> Intent | None:
                   rule="recall_list")
 
 
+# A PMA number in the question ("What is P970003?", "p970003/s002"): answered from the search
+# index. N numbers (old PMAs, N18286) only next to the word PMA, so model numbers are left alone.
+_PMA_NUMBER = re.compile(r"\b(p\d{6})(?:\s*/?\s*s\d{1,4})?\b")
+_PMA_N_NUMBER = re.compile(r"\bpma\b.*?\b(n\d{4,6})\b|\b(n\d{4,6})\b.*?\bpma\b")
+
+
+def _pma_lookup(q: str) -> Intent | None:
+    m = _PMA_NUMBER.search(q)
+    number = m.group(1) if m else None
+    if number is None:
+        n = _PMA_N_NUMBER.search(q)
+        number = (n.group(1) or n.group(2)) if n else None
+    return Intent(PMA_LOOKUP, scope=number.upper(), rule="pma_number") if number else None
+
+
 def detect(question: str, today: dt.date | None = None) -> Intent | None:
     """The question's intent, or None (the router's labels then decide, as before). Pure."""
     q = _norm(question)
@@ -332,6 +355,9 @@ def detect(question: str, today: dt.date | None = None) -> Intent | None:
         return gl
     if _JUDGEMENT.search(q):
         return None
+    pma = _pma_lookup(q)
+    if pma:
+        return pma
     if _COMPARE.search(q):
         return Intent(COMPARE, metric=_first(_METRICS, q), rule="compare")
     if not _years_ok(q):

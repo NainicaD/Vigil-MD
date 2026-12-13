@@ -17,6 +17,7 @@ import compareTable from "../../mocks/answers/compare-table.json";
 import ranking from "../../mocks/answers/ranking.json";
 import rankingRecalls from "../../mocks/answers/ranking-recalls.json";
 import rankingYears from "../../mocks/answers/ranking-years.json";
+import pmaAnswer from "../../mocks/answers/pma.json";
 import recallList from "../../mocks/answers/recall-list.json";
 import recallListDevice from "../../mocks/answers/recall-list-device.json";
 import error from "../../mocks/answers/error.json";
@@ -523,6 +524,18 @@ describe("suggested questions", () => {
     expect(screen.queryByRole("group", { name: "Example questions" })).toBeNull();
     await ask("Was the AcmeAir CPAP recalled?");
     await waitFor(() => expect(lastReply()).toHaveTextContent("AcmeAir"));
+  });
+});
+
+
+describe("PMA lookups (answer data)", () => {
+  it("shows the PMA and links its page", async () => {
+    reply(pmaAnswer);
+    renderPanel();
+    await ask("What is P000001?");
+    const page = await within(lastReply()).findByRole("link", { name: "Open the PMA page" });
+    expect(page).toHaveAttribute("href", "/pma/P000001");
+    expect(lastReply()).toHaveTextContent("does not mean a device is free of problems");
   });
 });
 

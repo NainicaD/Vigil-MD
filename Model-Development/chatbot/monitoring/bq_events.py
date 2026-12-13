@@ -43,24 +43,36 @@ def _plain(value):
     return value
 
 
+def estimate_gb(days: int, client=None, project: str = PROJECT, dataset: str = DATASET,
+                table: str = TABLE) -> float:
+    """GB the last `days` days of events would scan: a dry run only (free, reads nothing).
+
+    Raises NoEventsTable if the sink has not created its table yet.
+    """
+    from google.api_core import exceptions
+    from google.cloud import bigquery
+    client = client or bigquery.Client(project=project)
+    params = [bigquery.ScalarQueryParameter("days", "INT64", int(days))]
+    try:
+        dry = client.query(window_sql(project, dataset, table), job_config=bigquery.QueryJobConfig(
+            dry_run=True, use_query_cache=False, query_parameters=params))
+    except exceptions.NotFound as e:
+        raise NoEventsTable(f"{project}.{dataset}.{table} does not exist yet: no event has "
+                            f"been written since the sink was created") from e
+    return int(dry.total_bytes_processed or 0) / 1e9
+
+
 def read_window(days: int, client=None, project: str = PROJECT, dataset: str = DATASET,
                 table: str = TABLE, max_gb: float = DEFAULT_MAX_GB) -> tuple[list[dict], dict]:
     """(events, info) for the last `days` days. info: estimated and billed GB.
 
     Raises NoEventsTable if the sink has not created its table yet, BudgetExceeded above max_gb.
     """
-    from google.api_core import exceptions
     from google.cloud import bigquery
     client = client or bigquery.Client(project=project)
     sql = window_sql(project, dataset, table)
     params = [bigquery.ScalarQueryParameter("days", "INT64", int(days))]
-    try:
-        dry = client.query(sql, job_config=bigquery.QueryJobConfig(
-            dry_run=True, use_query_cache=False, query_parameters=params))
-    except exceptions.NotFound as e:
-        raise NoEventsTable(f"{project}.{dataset}.{table} does not exist yet: no event has "
-                            f"been written since the sink was created") from e
-    est_gb = int(dry.total_bytes_processed or 0) / 1e9
+    est_gb = estimate_gb(days, client, project, dataset, table)
     if est_gb > max_gb:
         raise BudgetExceeded(f"reading {days} days of events would scan {est_gb:.3f} GB "
                              f"(cap {max_gb} GB)")

@@ -350,7 +350,8 @@ export type AnswerStatus =
   | "glossary"
   | "ranking"
   | "ranking_scope"
-  | "recall_list";
+  | "recall_list"
+  | "pma";
 
 export type SectionKind =
   | "medical_refusal"
@@ -372,7 +373,9 @@ export type SectionKind =
   | "footer"
   | "glossary"
   | "ranking"
-  | "compare";
+  | "compare"
+  | "premarket"
+  | "pma";
 
 export interface AnswerSection {
   /** One of SectionKind; typed as string so an unknown new kind still renders. */
@@ -452,6 +455,14 @@ export interface AnswerResponse {
   suggestions?: Suggestion[] | null;
   /** Set for status "recall_list": the recall finder's filters, or the one device counted. */
   recall_list?: RecallListData | null;
+  /** Set for status "pma" (a PMA number looked up): the PMA, to link its page. */
+  pma?: AnswerPma | null;
+}
+
+/** The PMA a "What is P970003?" answer is about. */
+export interface AnswerPma {
+  pma_number: string;
+  device_name?: string | null;
 }
 
 /** A recall count's data (answer/recall_lists.py): where its recalls can be seen. */

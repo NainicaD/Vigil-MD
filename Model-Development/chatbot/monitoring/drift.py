@@ -44,16 +44,21 @@ def read_events(path: Path) -> list[dict]:
 
 
 def check(events: list[dict], baseline: dict, limits: dict) -> dict:
-    """The drift report. Events of another router are counted, not compared."""
-    fp = baseline.get("rules_fingerprint")
-    same = [e for e in events if e.get("rules_fingerprint") == fp]
+    """The drift report. Events of another router are counted, not compared. A router is its
+    rules fingerprint and, when the baseline names one, its published model version: a retrained
+    router keeps the rules fingerprint (2026-12-13), so the fingerprint alone would compare a new
+    router's traffic with the old router's baseline."""
+    fp, version = baseline.get("rules_fingerprint"), baseline.get("model_version")
+    same = [e for e in events if e.get("rules_fingerprint") == fp
+            and (version is None or e.get("model_version") == version)]
     report = stats.compare(baseline["profile"],
                            stats.profile([stats.record_from_event(e) for e in same]), limits)
     report.update({"rules_fingerprint": fp, "events_total": len(events),
                    "events_other_router": len(events) - len(same)})
     if events and not same:
         report["result"] = "insufficient_data"
-        report["note"] = (f"no event is from the baseline's router ({fp}): rebuild the baseline "
+        report["note"] = (f"no event is from the baseline's router ({fp}"
+                          f"{', ' + version if version else ''}): rebuild the baseline "
                           f"for the router that is serving (python -m monitoring.baseline)")
     return report
 

@@ -221,6 +221,77 @@ def recalls(result: dict) -> list[str]:
     return lines
 
 
+PREMARKET_SHOWN = 5  # Submissions listed (PMAs first, as the query sorts them).
+
+
+def premarket(result: dict) -> list[str]:
+    """Returns the premarket submissions and the note (device_summary(premarket=True))."""
+    p = result.get('premarket')
+    kind = result['entity']['type']
+    if p is None:
+        return [templates.PREMARKET_UNAVAILABLE]
+    if not p['total']:
+        return [templates.PREMARKET_NONE.get(kind, templates.PREMARKET_NONE['device']),
+                templates.PREMARKET_NOTE]
+    what = templates.PREMARKET_WHAT_ONE if p['total'] == 1 else templates.PREMARKET_WHAT_MANY
+    lines = [templates.PREMARKET.format(n=num(p['total']), what=what.get(kind, what['device']),
+                                        matched=templates.PREMARKET_MATCH.get(kind, ''))]
+    shown = p['shown'][:PREMARKET_SHOWN]
+    for r in shown:
+        number = r.get('submission_number') or 'number not given'
+        if r.get('kind') != 'pma':
+            lines.append(templates.PREMARKET_OTHER_ITEM.format(
+                kind=templates.PREMARKET_KIND.get(r.get('kind'), r.get('kind') or 'Other number'),
+                number=number))
+        elif r.get('in_fda_data') is False:
+            lines.append(templates.PREMARKET_PMA_UNKNOWN.format(number=number))
+        else:
+            code = r.get('decision_code')
+            n_supp = r.get('supplements') or 0
+            cited = r.get('cited_supplements') or []
+            lines.append(templates.PREMARKET_PMA_ITEM.format(
+                number=number,
+                name=f' ({r["device_name"]})' if r.get('device_name') else '',
+                decision=templates.PREMARKET_DECISION.get(code, code or 'decision not given'),
+                date=f' {str(r["decision_date"])[:10]}' if r.get('decision_date') else '',
+                supplements=f'{num(n_supp)} supplement{"" if n_supp == 1 else "s"}',
+                cited=(f'; the GUDID records name {join(cited[:5])}'
+                       + (' and more' if len(cited) > 5 else '')) if cited else ''))
+    if p['total'] > len(shown):
+        lines.append(templates.PREMARKET_MORE.format(n=num(p['total'] - len(shown))))
+    lines.append(templates.PREMARKET_NOTE)
+    return lines
+
+
+PMA_DEVICES_NAMED = 3  # Devices named in a PMA-number answer (the page lists the rest).
+
+
+def pma_record(number: str, rec: dict | None) -> list[str]:
+    """Returns a PMA's original approval and the site's devices citing it
+    (DeviceIndex.pma_record()), or the not-found text; always ends with the note."""
+    if rec is None:
+        return [templates.PMA_NOT_FOUND.format(number=number)]
+    p = rec['pma']
+    n_supp = p.get('supplements') or 0
+    devices = rec.get('devices') or []
+    total = rec.get('devices_total') or 0
+    names = [d['title'] for d in devices[:PMA_DEVICES_NAMED]]
+    if total > len(names):
+        names.append(f'{num(total - len(names))} more')
+    code = p.get('decision_code')
+    return [templates.PMA_RECORD.format(
+        number=p['pma_number'],
+        name=f' ({p["device_name"]})' if p.get('device_name') else '',
+        decision=templates.PREMARKET_DECISION.get(code, code or 'decision not given').capitalize(),
+        date=f' {str(p["decision_date"])[:10]}' if p.get('decision_date') else '',
+        applicant=f', applicant {p["applicant"]}' if p.get('applicant') else '',
+        supplements=f'{num(n_supp)} supplement{"" if n_supp == 1 else "s"} since then',
+        devices=(templates.PMA_RECORD_DEVICES.format(
+            n=num(total), devices='device' if total == 1 else 'devices', names=join(names))
+                 if total else templates.PMA_RECORD_NO_DEVICES)),
+            templates.PREMARKET_NOTE]
+
+
 def event_words(event_types: list[str]) -> str:
     """Returns e.g. "death" or "death and injury" for the event types asked about."""
     return join([EVENT_WORDS[et][0] for et in event_types if et in EVENT_WORDS])

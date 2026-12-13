@@ -193,11 +193,23 @@ def read_jsonl(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+# The default sizes were set for 6 labels (4000/1000/1000). They grow with the number of labels,
+# so a new label adds questions instead of taking them from the others: with 7 labels and 4000
+# questions, out_of_scope (the advice the router must refuse) fell from about 760 to 680 training
+# questions and two seeds missed advice questions the champion refused (2026-12-13).
+BASE_LABELS = 6
+
+
+def default_size(n_for_base: int) -> int:
+    """A split's default size for the current number of labels (6 labels: unchanged)."""
+    return round(n_for_base * len(LABELS) / BASE_LABELS)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Generate synthetic train/val/heldout questions.")
-    ap.add_argument("--n-train", type=int, default=4000)
-    ap.add_argument("--n-val", type=int, default=1000)
-    ap.add_argument("--n-heldout", type=int, default=1000)
+    ap.add_argument("--n-train", type=int, default=default_size(4000))
+    ap.add_argument("--n-val", type=int, default=default_size(1000))
+    ap.add_argument("--n-heldout", type=int, default=default_size(1000))
     ap.add_argument("--seed", type=int, default=13)
     ap.add_argument("--out-dir", type=Path, default=OUT_DIR)
     a = ap.parse_args(argv)

@@ -101,7 +101,8 @@ def compare(baseline: dict, current: dict, limits: dict) -> dict:
         value = psi(baseline["hist"][name], current["hist"][name])
         checks.append({"name": name, "kind": "psi", "value": value,
                        "level": _level(value, limits["psi_warn"], limits["psi_drift"])})
-    shares = [(f"label:{lbl}", baseline["label_share"][lbl], current["label_share"][lbl],
+    # .get: a label added after the baseline was taken has no baseline share (check "n/a")
+    shares = [(f"label:{lbl}", baseline["label_share"].get(lbl), current["label_share"].get(lbl),
                limits["share_drift"]) for lbl in LABELS]
     shares += [("refusal_share", baseline["refusal_share"], current["refusal_share"],
                 limits["refusal_share_drift"]),
