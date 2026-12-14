@@ -910,11 +910,16 @@ python -m monitoring.drift --events events.jsonl --out report.json
   or none from the baseline's router); `drift` → 3, retraining should be considered.
 - **Only the baseline's router is compared** (same rules fingerprint): after a new router is
   published, rebuild the baseline.
-- **Two baselines:** [`baseline.json`](monitoring/baseline.json) is built from the hand-written
-  test set (242 questions, router `55c5e4e448f5`, router B). That set is about 40% medical-advice questions
-  by design, so real traffic will differ on the refusal share. Replace it with a reference window
-  of real traffic (for example the first 2–4 weeks after launch) once there is traffic; the
-  thresholds were set before any live traffic and should be reviewed then too.
+- **Baseline from real traffic (since 2026-12-13):** [`baseline.json`](monitoring/baseline.json)
+  is a reference window of 274 router events (the 28 days up to 2026-12-13, router `55c5e4e448f5`,
+  the published versions of approved model 15), read from `vigil_md_monitoring` (0.0105 GB
+  billed; the `--from-bigquery` option that does this comes with the PMA branch, the same as
+  exporting the events and using `--from-events`). The earlier
+  baseline came from the hand-written test set (242 questions, about 40% medical-advice questions
+  by design): its refusal share was 34% against 13% in real traffic, so the weekly check reported
+  drift that was a different kind of question mix, not a change in users. `--model-dir` still
+  builds a test-set baseline. Rebuild the window after a new router goes live (at least 200 of
+  its events); the thresholds were set before any live traffic and should be reviewed too.
 - **Checked with the real router:** the test-set questions as events give `ok`; 240 off-topic
   and non-English questions give `drift` on 8 checks (e.g. unknown-word PSI 5.3).
 - **From BigQuery** ([`bq_events.py`](monitoring/bq_events.py)): `--from-bigquery --days 7`
