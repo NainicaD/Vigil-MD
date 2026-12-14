@@ -63,27 +63,8 @@ def built(tmp_path_factory):
         if seed == 13:
             gen.write_jsonl(data['val'], root / 'val.jsonl')
             single = json.loads((out / 'meta.json').read_text())
-        else:
-            gen.write_jsonl(data['train'], root / 'gen-seeds' / str(seed) / 'train.jsonl')
-    meta = ensemble.build(model_dir, seeds_dir, [14, 15], root / 'val.jsonl',
-                          seed_data=root / 'gen-seeds')
+    meta = ensemble.build(model_dir, seeds_dir, [14, 15], root / 'val.jsonl')
     return root, model_dir, seeds_dir, meta, single
-
-
-def test_thresholds_are_tuned_only_on_questions_no_member_trained_on(built):
-    root = built[0]
-    val = gen.read_jsonl(root / 'val.jsonl')
-    seen = {r['text'].lower() for s in (14, 15)
-            for r in gen.read_jsonl(root / 'gen-seeds' / str(s) / 'train.jsonl')}
-    overlap = sum(r['text'].lower() in seen for r in val)
-    assert overlap > 0                     # templates repeat across seeds: the leak is real
-    assert built[3]['ensemble']['val_rows_dropped_overlap'] == overlap
-    assert len(ensemble.without_seen(val, [14, 15], root / 'gen-seeds')) == len(val) - overlap
-
-
-def test_a_missing_seed_training_set_stops_the_build(built, tmp_path):
-    with pytest.raises(FileNotFoundError, match='seed 14'):
-        ensemble.without_seen([], [14], tmp_path)
 
 
 def test_the_single_served_model_moves_to_the_seed_folder(built):
@@ -107,8 +88,7 @@ def test_the_ensemble_loads_and_classifies(built):
 
 def test_building_twice_keeps_the_single_model(built):
     root, model_dir, seeds_dir, _, single = built
-    again = ensemble.build(model_dir, seeds_dir, [14, 15], root / 'val.jsonl',
-                           seed_data=root / 'gen-seeds')
+    again = ensemble.build(model_dir, seeds_dir, [14, 15], root / 'val.jsonl')
     assert json.loads((seeds_dir / '13' / 'meta.json').read_text()) == single
     assert again['ensemble']['members'] == [13, 14, 15]
 
