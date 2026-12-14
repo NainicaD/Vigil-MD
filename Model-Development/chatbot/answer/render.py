@@ -284,7 +284,8 @@ def pma_record(number: str, rec: dict | None) -> list[str]:
         name=f' ({p["device_name"]})' if p.get('device_name') else '',
         decision=templates.PREMARKET_DECISION.get(code, code or 'decision not given').capitalize(),
         date=f' {str(p["decision_date"])[:10]}' if p.get('decision_date') else '',
-        applicant=f', applicant {p["applicant"]}' if p.get('applicant') else '',
+        # "LivaNova USA, Inc." + the sentence's own full stop would read "Inc.."
+        applicant=f', applicant {p["applicant"].rstrip(".")}' if p.get('applicant') else '',
         supplements=f'{num(n_supp)} supplement{"" if n_supp == 1 else "s"} since then',
         devices=(templates.PMA_RECORD_DEVICES.format(
             n=num(total), devices='device' if total == 1 else 'devices', names=join(names))

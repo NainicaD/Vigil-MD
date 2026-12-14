@@ -649,8 +649,12 @@ under 3 letters ("go", "g6") are pre-selected by SQLite. Equal scores rank by re
 
 **Resolving a question:**
 
-1. A UDI (8–14 digits) wins, then a known product code in capitals.
-2. Device words are the question's words without question, judgement and pronoun words or years;
+1. A UDI (8–14 digits) wins, then a known product code in capitals. Capital words people write
+   anyway ("FDA", "PMA", "MRI", "LVAD": `COMMON_CAPITALS`) count as a code only after "code"
+   ("product code FDA"); before 2026-12-14, "Is the Micra FDA approved?" resolved to product code
+   FDA.
+2. Device words are the question's words without question, judgement and pronoun words or years,
+   premarket words ("approved", "cleared", "510k", "supplement"), days, months and "just";
    parts of hyphenated names ("V-Go") and a capitalised word or one-digit model number after a
    name word ("DreamStation Go", "HeartMate 3") are kept.
 3. "X vs Y", "X and Y" and lists resolve each part ("several"). In a comparison (compare, vs,
@@ -670,6 +674,21 @@ under 3 letters ("go", "g6") are pre-selected by SQLite. Equal scores rank by re
 6. A phrase that does not resolve is retried with only the words that match an entry
    confidently; a word with a digit is never dropped, and the retry counts only if it resolves to
    a device (an unknown model name never turns into its company).
+7. A long question that still finds nothing or only a choice ("Could you kindly provide a summary
+   of the adverse event history for the HeartMate 3?") is retried with the names as written: runs
+   of capitalised or numbered words ("Medtronic Guardian 4", "Plum 360"), without a plain
+   sentence-first word ("Would"), `COMMON_CAPITALS` or submission numbers ("510(k)", "K241837").
+   Each run is tried whole, then shorter parts, longest first (at most 12 searches per question);
+   one word alone from a longer run only if it is rare (in at most 50 index entries: "Navitor" yes,
+   "One" no). A result counts only if it is a device whose name or company has every word of the
+   part, so a typo-tolerant match ("Write" → wego) is not taken. If a rare name finds nothing, the
+   first result stays, so the bot does not answer for only one of two named devices. Different
+   devices from different runs are offered as a choice. Comparisons are not retried.
+   Measured on all 860 questions in `data/test/*.jsonl` with the `vigil_md_prod_pmadev` index
+   (2026-12-14): 237 results changed, from none 162 / resolved 54 / ambiguous 19 / several 2 to
+   resolved 206 / none 16 / ambiguous 14 / several 1. Median time per question 298 → 329 ms, the
+   slowest 5% about 2.0 s both before and after (laptop, local SQLite). Known limit: wrong matches
+   from the word search (steps 2–6) remain ("Bard IVC filters" → a Bard feeding tube, "stryker hip" → a Stryker saw).
 
 **Report counts for devices are exact UDI links plus matching-model links.** A report with a UDI
 counts for its device by UDI. A report without a usable UDI counts for a device when the matching

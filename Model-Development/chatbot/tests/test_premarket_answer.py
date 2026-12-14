@@ -86,6 +86,12 @@ def test_pma_record_names_three_devices_then_more():
     assert lines[-1] == templates.PREMARKET_NOTE
 
 
+def test_an_applicant_ending_in_a_full_stop_gets_one_full_stop():
+    rec = {**PMA_REC, "pma": {**PMA_REC["pma"], "applicant": "LivaNova USA, Inc."}}
+    line = render.pma_record("P970003", rec)[0]
+    assert "applicant LivaNova USA, Inc. " in line and ".." not in line
+
+
 def test_pma_record_not_found():
     assert render.pma_record("P999999", None) == [templates.PMA_NOT_FOUND.format(number="P999999")]
 

@@ -50,7 +50,14 @@ our ours we us they them their re ve ll
 per each every yearly monthly annually
 associated linked related connected caused due
 recent latest newest oldest highest lowest largest greatest fewest least single
-""".split())   # "our" is 0.86 like "four" (AF541 headgear) and resolved to it; "re" from "we're"
+pma premarket approved approval cleared clearance authorized authorization 510k hde
+submission submissions supplement supplements applicant pathway
+just monday tuesday wednesday thursday friday saturday sunday january february march april
+may june july august september october november december
+""".split())
+# "just" in "approved or just cleared?" resolved to a device "Just"; "Thursday" in "I'm supposed to
+# get one Thursday" was offered as a "Daily Countdown Scope Tag - Thursday" (2026-12-14). Days and
+# months are dates, not names; "MAY" as a product code still resolves through _CODE.   # "our" is 0.86 like "four" (AF541 headgear) and resolved to it; "re" from "we're"
 # "per" in "per year" matched "Professional" (Dexcom G6 Professional System, 24 reports, instead of
 # the G6 Transmitter); "each", "every", "yearly", "monthly" and "annually" are the same kind.
 # "associated" in "any deaths associated to this" matched GORE AND ASSOCIATED INC.; "linked",
@@ -61,6 +68,13 @@ recent latest newest oldest highest lowest largest greatest fewest least single
 # records, not part of a name.
 _UDI = re.compile(r"\b\d{8,14}\b")
 _CODE = re.compile(r"\b[A-Z]{3}\b")
+# Capital words people write in questions that are also FDA product codes ("Is the Micra FDA
+# approved?" resolved to product code FDA, 2026-12-13). They count as a product code only after
+# "product code" / "code"; otherwise the device words decide.
+COMMON_CAPITALS = frozenset("FDA PMA HDE UDI MRI LED USA CGM ICD OTC ECG EKG ICU AED CPR GPS ER "
+                            "ACE ICGM GUDID MAUDE TAVR LVAD".split())
+_SUBMISSION_WORD = re.compile(r"510\(?k\)?s?|[kp]\d{6}|den\d{6}|h\d{6}", re.IGNORECASE)
+_NAMED_CODE = re.compile(r"\bcode\s+([A-Z]{3})\b", re.IGNORECASE)
 _SPLIT = re.compile(r"\s+(?:vs\.?|versus|compared (?:to|with)|and|or)\s+|,", re.IGNORECASE)
 # Sentence ends inside a question ("Our contract is up for renewal; how many reports ...").
 # "t:slim" and "M.R.I.," have no space after the mark, so they are never split.
@@ -108,6 +122,38 @@ def score_entry(query_words: list[str], title_words: list[str], other_words: lis
     return total / len(query_words)
 
 
+def _named_runs(question: str) -> list[list[str]]:
+    """Runs of name-like words as written: capitalised or with a digit ("EMBLEM", "S-ICD",
+    "360"), not ignored words ("Has", "I") and not COMMON_CAPITALS ("FDA"). A run ends at
+    punctuation or a lowercase word. Returns each run's device words. Pure function."""
+    runs, run = [], []
+    sentence_start = True
+    for token in question.split():
+        clean = token.strip(".,;:!?\"'[]")
+        clean = clean.strip("()") if not re.search(r"\(\w\)", clean) else clean
+        # single letters only inside a name ("S-ICD"), not from "I'm"
+        short_ok = "-" in clean or re.search(r"\d", clean)
+        w = [x for x in words(clean) if x not in STOPWORDS and not re.fullmatch(r"(19|20)\d\d", x)
+             and (len(x) > 1 or short_ok)]
+        if _SUBMISSION_WORD.fullmatch(clean):            # "510(k)", "K241837": not a name
+            w = []
+        # "Would you…", "Red flag or no?": a sentence's first word is capitalised anyway; only
+        # a name-shaped one counts there ("AirMini", "EMBLEM", "G7")
+        plain_first = sentence_start and clean[1:] == clean[1:].lower() and not re.search(r"\d", clean)
+        sentence_start = token.endswith((".", "?", "!", ":"))
+        name_like = (clean[:1].isupper() or re.search(r"\d", clean)) and w \
+            and clean.upper() not in COMMON_CAPITALS and not plain_first
+        if name_like:
+            run.extend(w)
+        if run and (not name_like or token != clean):
+            runs.append(run)
+            run = []
+    if run:
+        runs.append(run)
+    # a name has a letter: "top 5" or "in 2025" alone is not one
+    return [r for r in runs if any(re.search(r"[a-z]", x) for x in r)]
+
+
 def name_parts(question: str) -> set[str]:
     """Words that belong to a name even if they are stopwords or single letters: parts of a
     hyphenated name ("V-Go", "Accu-Chek"), a capitalised word right after a device word
@@ -121,7 +167,7 @@ def name_parts(question: str) -> set[str]:
                 and not prev.endswith((".", "?", "!", ","))
                 and (tok[:1].isupper() or re.fullmatch(r"\d[™®]?[?.!,]?", tok))):
             keep.update(words(tok))
-    return keep
+    return keep - {c.lower() for c in COMMON_CAPITALS}   # "valve FDA approved": not a name part
 
 
 def device_words(question: str) -> list[str]:
@@ -380,7 +426,10 @@ class DeviceIndex:
             hit = self.by_udi(udi)
             if hit:
                 return Resolution("resolved", [hit], udi)
+        named = {c.upper() for c in _NAMED_CODE.findall(question)}
         for code in _CODE.findall(question):
+            if code in COMMON_CAPITALS and code not in named:
+                continue
             hit = self.get("product_code|" + code)
             if hit:
                 return Resolution("resolved", [hit], code)
@@ -405,7 +454,69 @@ class DeviceIndex:
             devices = [r for r, k in results if k == "device"]
             if len(devices) == 1 and all(k in ("device", "noise") for _, k in results):
                 return devices[0]
-        return self._resolve_words(question)
+        res = self._resolve_words(question)
+        if res.status in ("none", "ambiguous") and not _COMPARISON.search(question):
+            named = self._resolve_named_runs(question)
+            if named is not None:
+                return named
+        return res
+
+    def _resolve_named_runs(self, question: str) -> Resolution | None:
+        """A long question whose device words find nothing clear ("Has the Medtronic Guardian 4
+        glucose sensor been FDA cleared yet?": "glucose", "sensor", "yet" are not in the name
+        "Guardian 4 Sensor"): retry with the names as written. A name is a run of capitalised or
+        numbered words ("Boston Scientific EMBLEM S-ICD", "Plum 360"); each run is tried whole,
+        then without its first words (usually the company). Only a resolved device whose name or
+        company has every word of the run counts (the match itself is typo-tolerant); runs
+        finding different devices are offered as a choice. None: nothing found, keep the first
+        result. All-lowercase questions have no runs and are unchanged."""
+        found: list[Hit] = []
+        tries = 0
+        for run in _named_runs(question):
+            # longest first, then from the left: "HeartMate 3 LVAD" -> "HeartMate 3" before "3 LVAD"
+            spans = sorted(((i, j) for i in range(len(run)) for j in range(i + 1, len(run) + 1)),
+                           key=lambda ij: (ij[0] - ij[1], ij[0]))
+            hit = None
+            for i, j in spans:
+                part = run[i:j]
+                if part[0].isdigit():                      # a name does not start with a number
+                    continue
+                if len(part) == 1 and len(run) > 1 and not self._rare(part[0]):
+                    continue                               # "Inogen One" -> "One"
+                if tries >= self.NAMED_RUN_TRIES:
+                    break
+                tries += 1
+                r = self._resolve_exact(" ".join(part))
+                # exact words only: the match is typo-tolerant ("Write" found "wego")
+                if (r.status == "resolved" and r.matches[0].kind == "device"
+                        and set(part) <= set(words(r.matches[0].title))
+                        | set(words(r.matches[0].subtitle or ""))):
+                    hit = r.matches[0]
+                    break
+            if hit is None and any(self._rare(w) and not w.isdigit() for w in run):
+                return None     # a name that finds nothing ("…the HeartMate 3 or the Impella X")
+            if hit is not None and all(h.id != hit.id for h in found):
+                found.append(hit)
+        if not found:
+            return None
+        phrase = " | ".join(h.title for h in found)
+        if len(found) == 1:
+            return Resolution("resolved", found, phrase)
+        return Resolution("ambiguous", found[:3], phrase)
+
+    RARE_ENTRIES = 50
+    NAMED_RUN_TRIES = 12      # searches per question for _resolve_named_runs
+
+    def _rare(self, word: str) -> bool:
+        """A word in at most RARE_ENTRIES index entries ("navitor" 2, "barostim" 6; "one",
+        "space" thousands), or one with a digit. Trigram search: words under 3 letters are not."""
+        if re.search(r"\d", word):
+            return True
+        if len(word) < 3:
+            return False
+        n = self.con.execute("SELECT count(*) FROM (SELECT 1 FROM entities_fts WHERE text MATCH ? "
+                             "LIMIT ?)", ('"' + word + '"', self.RARE_ENTRIES + 1)).fetchone()[0]
+        return n <= self.RARE_ENTRIES
 
     def _resolve_words(self, question: str) -> Resolution:
         """resolve() without the identifier and clause steps: comparisons, then the phrase."""
