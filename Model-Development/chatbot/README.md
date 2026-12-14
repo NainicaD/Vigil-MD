@@ -752,7 +752,13 @@ bot.answer("DreamStation", context={"previous_question": "are there any deaths a
   approvals first with the original decision, then 510(k), HDE, De Novo numbers from its GUDID
   records). A PMA number ("What is P970003?", "P970003/S002") is answered from the search index
   without BigQuery (status `pma`; the website links the PMA page); a number the index does not hold
-  is `not_found`. A 510(k), De Novo or HDE number (`K213456`, `DEN180044`, `HDE H200003`) gets status
+  is `not_found`. A PMA number inside another question ("How many deaths for devices approved
+  under P150033?", "compare P180008 and P170011") stands for the site devices that cite it: one
+  device per number is answered or compared, a number with several devices gets "which one?" (top
+  3 by reports), a number no site device cites gets the PMA answer. The number is read *before*
+  the device search, which is typo-tolerant and matched P numbers to unrelated model numbers
+  (P150033 to a face mask; preview, 2026-12-14). Known limit: a question naming a device and a
+  PMA number together answers only the number's devices. A 510(k), De Novo or HDE number (`K213456`, `DEN180044`, `HDE H200003`) gets status
   `premarket_number`: what kind of number it is and the link to FDA's database for it, since this
   service holds PMA records only. Glossary entries explain PMA, supplements, 510(k), De Novo, HDE
   and "PMA vs 510(k)".

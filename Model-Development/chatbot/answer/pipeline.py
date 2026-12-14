@@ -373,15 +373,21 @@ class Chatbot:
         if entity:
             keys = [{'entity_type': entity[0], 'entity_id': entity[1]}]
         else:
-            res = self.index.resolve(question)
-            if res.status == 'none':
-                # "How many deaths for devices approved under P150033?", "compare P150033 and
-                # P160054": the device search cannot read a PMA number; the devices citing it can
-                by_pma, number = self._by_pma_number(question)
-                if by_pma is not None:
-                    res = by_pma
-                elif number and lookup is not None and plain:
+            # A PMA number stands for the site devices that cite it ("How many deaths for devices
+            # approved under P150033?", "compare P180008 and P170011"). It is read before the
+            # device search: that search is typo-tolerant and matched P numbers to unrelated
+            # model numbers at 0.92 (P150033 -> a face mask, P180008 -> a hip system; preview,
+            # 2026-12-14), as the search box already avoids (api/app.py). Known limit: a question
+            # naming a device and a PMA number gets only the number's devices.
+            by_pma, number = self._by_pma_number(question)
+            if by_pma is not None:
+                res = by_pma
+            elif number:
+                if lookup is not None and plain:
                     return pma_answer(number)     # no site device cites it: the PMA itself
+                res = search.Resolution('none', [], number)   # never matched loosely
+            else:
+                res = self.index.resolve(question)
             out['search'] = self._search_dict(res)
         if not entity and carry and not fallback and res.status == 'none' and not res.phrase:
             # Rule 4: no device named here; the previous answer's entity is used. Only for a

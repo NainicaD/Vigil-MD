@@ -294,3 +294,66 @@ def test_a_pma_number_no_site_device_cites_gets_the_pma_record():
 def test_an_unknown_pma_number_inside_a_question_says_it_is_not_in_the_pma_data():
     out = number_bot().answer("How many deaths for devices approved under P999999?")
     assert out["status"] == "not_found" and "P999999" in out["text"]
+
+
+# ── the PMA number before the device search (2026-12-14 preview, c204689) ────
+# The typo-tolerant device search matched P numbers to unrelated model numbers at 0.92:
+# "Is P150033 safe for me?" answered for a face mask, "compare P180008 and P170011" asked
+# about a hip system. The number is now read first; the device search is not asked.
+
+FACE_MASK = ta.hit(eid="dev:mask", title="Protect U Guard Earloop Face Mask", subtitle="Acme",
+                   reports=0)
+
+
+class LooseMatchIndex(PmaNumberIndex):
+    """The device search 'finds' an unrelated device for any P number, as the real one did."""
+
+    def __init__(self):
+        super().__init__()
+        self.resolution = search.Resolution("resolved", [FACE_MASK], "p970001")
+        self.searched = []
+
+    def resolve(self, question):
+        self.searched.append(question)
+        return self.resolution
+
+
+def loose_bot(labels=("counts",)):
+    client = tq.FakeClient(rows=ta.ROWS)
+    index = LooseMatchIndex()
+    return pipeline.Chatbot(ta.FakeRouter(list(labels)), index, tq.backend(client)), index
+
+
+@pytest.mark.parametrize("question,status,device", [
+    ("How many deaths for devices approved under P970001?", "answered", "DreamStation"),
+    ("Is P970001 safe for me?", "answered", "DreamStation"),
+    ("How many deaths for devices approved under P970003?", "ambiguous", "Pacer 0"),
+])
+def test_a_pma_number_is_read_before_the_device_search(question, status, device):
+    bot, index = loose_bot()
+    out = bot.answer(question)
+    assert out["status"] == status and device in out["text"], out["text"]
+    assert "Face Mask" not in out["text"] and index.searched == []
+
+
+def test_two_pma_numbers_are_compared_without_the_device_search():
+    bot, index = loose_bot()
+    out = bot.answer("compare P970001 and P970002")
+    assert [e["id"] for e in out["entities"]] == [ta.DEV, "dev:other"]
+    assert "Face Mask" not in out["text"] and index.searched == []
+
+
+def test_a_refused_question_with_an_uncited_pma_number_is_never_matched_loosely():
+    """No site device cites P970009 and the question is not plain (a guardrail rule or the
+    classifier refused it): no PMA answer, and no loose device match either."""
+    bot, index = loose_bot(["medical_refusal"])
+    out = bot.answer("Should I get the device approved under P970009?")
+    assert out["status"] != "pma" and out["pma"] is None
+    assert "Face Mask" not in out["text"] and index.searched == []
+
+
+def test_a_question_without_a_pma_number_still_uses_the_device_search():
+    bot, index = loose_bot()
+    out = bot.answer("How many deaths has the face mask had?")
+    # the fake database returns DreamStation rows for any device: check the device chosen
+    assert index.searched and [e["id"] for e in out["entities"]] == ["dev:mask"]
