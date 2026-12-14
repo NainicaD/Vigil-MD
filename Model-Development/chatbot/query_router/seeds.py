@@ -3,14 +3,15 @@
 The synthetic questions depend on the generator's seed, and so does the router: the same recipe
 scored 0.846 to 0.889 macro-F1 on the hand-written set across four seeds (2026-12-13), a wider
 spread than the gate's 0.02 tolerance. The gate therefore compares recipes on the average over
-the served model (default seed) and these extra seeds (gate.py rule 6). The served model is
-unchanged: models/baseline, trained by `python -m query_router.train` as before.
+the served model (default seed) and these extra seeds (gate.py rule 6), and the chatbot serves
+their average (ensemble.py, run after this).
 
 Each extra seed gets its own questions (data/generated-seeds/<seed>/) and model
 (models/seeds/<seed>/). No MLflow run and no registry version: these models are only scored.
 
 Usage (from Model-Development/chatbot/, after query_router.train):
     python -m query_router.seeds
+    python -m query_router.ensemble
     python -m query_router.gate --candidate models/baseline --seeds-dir models/seeds
 """
 from __future__ import annotations

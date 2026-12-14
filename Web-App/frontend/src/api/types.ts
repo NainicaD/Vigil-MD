@@ -351,7 +351,8 @@ export type AnswerStatus =
   | "ranking"
   | "ranking_scope"
   | "recall_list"
-  | "pma";
+  | "pma"
+  | "premarket_number";
 
 export type SectionKind =
   | "medical_refusal"
@@ -375,7 +376,8 @@ export type SectionKind =
   | "ranking"
   | "compare"
   | "premarket"
-  | "pma";
+  | "pma"
+  | "premarket_number";
 
 export interface AnswerSection {
   /** One of SectionKind; typed as string so an unknown new kind still renders. */

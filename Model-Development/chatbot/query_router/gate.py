@@ -18,7 +18,9 @@ Rules are in gate.json, fixed before the hand-written test set was scored:
      and 4 compare the mean over the served model (data seed 13) and the extra
      seeds (python -m query_router.seeds), for candidate and champion alike;
      rules 2 and 5 still apply to the served model. Both sides must have been
-     averaged over the same seeds.
+     averaged over the same seeds. When the served model is the average of the
+     seed models (ensemble.py), the mean is over the single models
+     (models/seeds/13 and the extra seeds) and rules 2 and 5 over the average.
 If any rule fails, the champion stays. With --promote, a passing candidate's
 registry version gets the "champion" alias, and champion_metrics.json (the
 reference CI compares against) is rewritten.
@@ -31,7 +33,8 @@ Usage (from Model-Development/chatbot/):
       --champion models/baseline
   python -m query_router.gate --candidate models/baseline --regression-only
       # as CI runs it: against champion_metrics.json, no gain needed
-  With gate.json "seeds", first `python -m query_router.seeds` (models/seeds/<seed>/);
+  With gate.json "seeds", first `python -m query_router.seeds` (models/seeds/<seed>/)
+  and `python -m query_router.ensemble`;
   a champion given as a model directory has no seed mean, so compare with
   champion_metrics.json.
 """
@@ -86,16 +89,18 @@ def model_metrics(model_dir: pathlib.Path, test: pathlib.Path,
             'data': str(test),
             'model': meta.get('model_version') or str(model_dir),
             'params': meta.get('params'),
+            **({'ensemble': meta['ensemble']['members']} if meta.get('ensemble') else {}),
             **({'new_labels': new} if new else {})}
 
 
-def seed_mean(served: dict, seed_dirs: list[pathlib.Path], test: pathlib.Path,
+def seed_mean(served: dict | None, seed_dirs: list[pathlib.Path], test: pathlib.Path,
               false_alarms: pathlib.Path) -> dict:
-    """Rule 6: the mean of each number over the served model's metrics and the models
-    of the extra seeds (same test and false-alarm sets). Returns {"metrics", "per_seed"}."""
-    runs = [served['metrics']] + [model_metrics(d, test, false_alarms)['metrics']
-                                  for d in seed_dirs]
-    names = [n for n in served['metrics'] if all(r.get(n) is not None for r in runs)]
+    """Rule 6: the mean of each number over the single models of all seeds (same test and
+    false-alarm sets). served: the served seed's metrics when it is a single model, or None
+    when seed_dirs already holds it (an ensemble candidate). Returns {"metrics", "per_seed"}."""
+    runs = ([served['metrics']] if served else []) + [
+        model_metrics(d, test, false_alarms)['metrics'] for d in seed_dirs]
+    names = [n for n in runs[0] if all(r.get(n) is not None for r in runs)]
     return {'metrics': {n: round(sum(r[n] for r in runs) / len(runs), 4) for n in names},
             'per_seed': runs}
 
@@ -103,13 +108,17 @@ def seed_mean(served: dict, seed_dirs: list[pathlib.Path], test: pathlib.Path,
 def with_seeds(candidate: dict, rules: dict, seeds_dir: pathlib.Path,
                test: pathlib.Path, false_alarms: pathlib.Path) -> dict:
     """Adds "seeds" and "seed_mean" when gate.json has extra seeds and all their models
-    exist; otherwise returns the candidate unchanged (decide() then fails rule 6)."""
+    exist; otherwise returns the candidate unchanged (decide() then fails rule 6).
+    For an ensemble candidate (ensemble.py) the served seed's single model is
+    seeds_dir/13: the mean is over single models, the floors over the ensemble."""
     extra = rules.get('seeds', {}).get('extra', [])
-    dirs = [seeds_dir / str(seed) for seed in extra]
+    seeds = [SERVED_SEED, *extra]
+    single = None if candidate.get('ensemble') else candidate
+    dirs = [seeds_dir / str(seed) for seed in (seeds if single is None else extra)]
     if not extra or not all((d / 'meta.json').exists() for d in dirs):
         return candidate
-    mean = seed_mean(candidate, dirs, test, false_alarms)
-    return {**candidate, 'seeds': [SERVED_SEED, *extra], 'seed_mean': mean['metrics'],
+    mean = seed_mean(single, dirs, test, false_alarms)
+    return {**candidate, 'seeds': seeds, 'seed_mean': mean['metrics'],
             'seed_runs': mean['per_seed']}
 
 

@@ -292,6 +292,15 @@ def pma_record(number: str, rec: dict | None) -> list[str]:
             templates.PREMARKET_NOTE]
 
 
+def other_number(number: str) -> str:
+    """A 510(k), De Novo or HDE number: what kind it is and FDA's page for it."""
+    prefix = 'DEN' if number.startswith('DEN') else number[:1]
+    return templates.OTHER_NUMBER.format(
+        kind=templates.OTHER_NUMBER_NAME[prefix], number=number,
+        article=templates.OTHER_NUMBER_ARTICLE[prefix], meaning=templates.OTHER_NUMBER_MEANING[prefix],
+        url=templates.OTHER_NUMBER_URL[prefix].format(number=number))
+
+
 def event_words(event_types: list[str]) -> str:
     """Returns e.g. "death" or "death and injury" for the event types asked about."""
     return join([EVENT_WORDS[et][0] for et in event_types if et in EVENT_WORDS])

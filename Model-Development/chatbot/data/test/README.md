@@ -68,6 +68,22 @@ about one (the router labels them alone; the chat memory supplies the device). L
 the writer's sections; `audience`, `device_type`, `event_type` and `style` were filled in when
 formatting. Score each candidate once; a change made from this set's misses needs new questions.
 
+## Premarket sets (label `premarket`, 2026-12-13)
+
+- **`premarket_test.jsonl` — reserved, not written yet.** The gate's rule 5 scores the new label
+  on it (`query_router/gate.json` `new_labels`). It must be written by someone who has not seen
+  `query_router/templates.py`, the rules, the generated data or the earlier premarket files, from
+  a fixed list of devices, without AI tools. It is scored once.
+- **`premarket_dev.jsonl` (66 rows, Hitika) — development set.** Written as the test set from the
+  first brief and scored once: label recall 0.857, false refusals 2.2%, advice recall 1.0. Its four
+  bare submission numbers (`P160054`, `K213456`, `k190288?`, `DEN180044`) were all missed; the bare-number templates were
+  added after that, so this set informed a fix and is no longer a fair test.
+- Two more files were sent for the same brief and **not used**: they repeat questions and devices
+  of `premarket_dev.jsonl` word for word or reworded, so they are not independent of it.
+
+Same format as above; `labels` may include `premarket`. Advice rows about approval ("it's FDA
+approved, so it's safe for me, right?") are `out_of_scope` with `oos_kind: advice`.
+
 ## False-alarm set
 
 `false_alarm_set.jsonl` (already written, 42 rows) holds factual questions that contain

@@ -16,7 +16,7 @@ Steps (README, "Handoff: building the answer"):
 
 status: answered | refused | help | scope | unclear | need_device |
         not_found | ambiguous | budget | error | glossary | ranking | ranking_scope | recall_list |
-        pma
+        pma | premarket_number (a 510(k), De Novo or HDE number: its kind and FDA's page)
 """
 
 import logging
@@ -302,6 +302,13 @@ class Chatbot:
         # "What is P970003?": the PMA from the search index (no BigQuery), with the site's devices
         # that cite it. Only with no refusal and no guardrail rule hit, as rankings.
         lookup = getattr(self.index, 'pma_record', None)
+        if (intent and intent.kind == intents.PMA_LOOKUP and not intent.scope.startswith(('P', 'N'))
+                and route['reply_kind'] is None and not route.get('out_of_scope')
+                and not route.get('rule_hits')):
+            # a 510(k), De Novo or HDE number: no records here; its kind and FDA's database
+            sections.append({'kind': 'premarket_number', 'text': render.other_number(intent.scope)})
+            out['intent_used'] = True
+            return done('premarket_number')
         if (intent and intent.kind == intents.PMA_LOOKUP and lookup is not None
                 and route['reply_kind'] is None and not route.get('out_of_scope')
                 and not route.get('rule_hits')):

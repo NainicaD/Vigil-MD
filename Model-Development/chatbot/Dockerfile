@@ -35,6 +35,7 @@ ENV MLFLOW_TRACKING_URI=sqlite:////tmp/mlflow.db \
     VIGIL_AUTHOR=docker-build \
     MLFLOW_DISABLE_AGENT_HINT=1
 RUN python -m query_router.generate && python -m query_router.train \
+    && python -m query_router.seeds && python -m query_router.ensemble \
     && python -m query_router.publish --model-dir models/baseline --bundle /model
 
 FROM python:3.12-slim AS model-published

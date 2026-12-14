@@ -89,6 +89,19 @@ PREMARKET_NOTE = ('An FDA approval or clearance does not mean a device is free o
 PMA_RECORD = ('**PMA {number}{name}:** {decision}{date}{applicant}. {supplements}.{devices}')
 PMA_RECORD_DEVICES = ' On this site, {n} {devices} cite it in their GUDID records: {names}.'
 PMA_RECORD_NO_DEVICES = ' No device on this site cites it in its GUDID records.'
+# A 510(k), De Novo or HDE number: this service holds no records for these (PMA data only).
+OTHER_NUMBER = ("**{kind} {number}:** this is {article} {kind} number ({meaning}). This "
+                "service holds FDA's PMA records, not {kind} records, so it cannot show this one "
+                "here. FDA's {kind} database has it: {url}")
+_FDA_DB = 'https://www.accessdata.fda.gov/scripts/cdrh/cfdocs/'
+OTHER_NUMBER_NAME = {'K': '510(k)', 'DEN': 'De Novo', 'H': 'HDE'}
+OTHER_NUMBER_ARTICLE = {'K': 'a', 'DEN': 'a', 'H': 'an'}
+OTHER_NUMBER_MEANING = {'K': 'premarket notification, a clearance',
+                        'DEN': 'a De Novo classification request',
+                        'H': 'a humanitarian device exemption'}
+OTHER_NUMBER_URL = {'K': _FDA_DB + 'cfpmn/pmn.cfm?ID={number}',
+                    'DEN': _FDA_DB + 'cfpmn/denovo.cfm?ID={number}',
+                    'H': _FDA_DB + 'cfhde/hde.cfm?id={number}'}
 PMA_NOT_FOUND = ('**PMA {number}:** this number is not in the FDA PMA data this service holds. '
                  'Check the number, or look it up in the FDA PMA database.')
 PREMARKET_KIND = {'510k': '510(k)', 'hde': 'HDE', 'de_novo': 'De Novo', 'other': 'Other number'}

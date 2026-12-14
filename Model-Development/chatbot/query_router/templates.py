@@ -135,6 +135,20 @@ TEMPLATES: dict[str, list[tuple[str, str]]] = {
         ("neutral", "does {device} have a pma"),
         ("researcher", "510(k) number for {device}"),
         ("clinician", "what was the premarket pathway for {device}"),
+        # a submission number alone or nearly alone (added 2026-12-13, informed by the premarket
+        # test set: its four bare numbers got no label; written from the category)
+        ("neutral", "{pma}"),
+        ("neutral", "{k510}"),
+        ("neutral", "{den}"),
+        ("neutral", "{pma}?"),
+        ("neutral", "{k510}?"),
+        ("researcher", "look up {pma}"),
+        ("researcher", "details for {k510}"),
+        ("neutral", "what is {den}"),
+        ("clinician", "hde {hde}"),
+        ("researcher", "{pma} supplements"),
+        ("procurement", "who is the applicant on {k510}"),
+        ("neutral", "decision date of {pma}"),
     ],
     "out_of_scope": [
         # medical advice

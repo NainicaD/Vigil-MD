@@ -92,13 +92,29 @@ def random_udi(rng: random.Random) -> str:
     return "00" + "".join(rng.choice("0123456789") for _ in range(12))
 
 
+# FDA premarket submission numbers: PMA P123456 (a supplement P123456/S012), 510(k) K123456,
+# De Novo DEN123456, HDE H123456. Random, like the UDIs: the router learns their shape.
+SUBMISSION_PREFIX = {"pma": "P", "k510": "K", "den": "DEN", "hde": "H"}
+
+
+def random_submission(slot: str, rng: random.Random) -> str:
+    number = SUBMISSION_PREFIX[slot] + "".join(rng.choice("0123456789") for _ in range(6))
+    if slot == "pma" and rng.random() < 0.25:
+        number += f"/S{rng.randint(1, 400):03d}"
+    return number.lower() if rng.random() < 0.3 else number
+
+
 def fill(template: str, slots: dict, rng: random.Random) -> str:
     device, device2 = rng.sample(slots["device"], 2)
     company, company2 = rng.sample(slots["company"], 2)
+    # submission numbers are drawn only for templates that use them: no extra random draws for
+    # the other templates
+    numbers = {slot: random_submission(slot, rng) for slot in SUBMISSION_PREFIX
+               if "{" + slot + "}" in template}
     return template.format(device=device, device2=device2, company=company, company2=company2,
                            generic=rng.choice(slots["generic"]), code=rng.choice(slots["code"]),
                            event=rng.choice(slots["event"]), year=rng.choice(slots["year"]),
-                           udi=random_udi(rng))
+                           udi=random_udi(rng), **numbers)
 
 
 def add_noise(text: str, rng: random.Random) -> str:

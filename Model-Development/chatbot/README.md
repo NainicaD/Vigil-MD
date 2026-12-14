@@ -59,8 +59,9 @@ router.classify("How many deaths has the t:slim X2 had? Should I stop using it?"
 ```
 
 **Labels** (multi-label, defined in [`labels.py`](query_router/labels.py)): `counts`, `problems`,
-`recalls`, `narratives`, `identity`, `out_of_scope`. The router does not find the device; device
-search does.
+`recalls`, `narratives`, `identity`, `premarket` (added 2026-12-13: how FDA allowed a device on
+the market — PMA, 510(k), De Novo, HDE — its number, applicant and supplements; facts only),
+`out_of_scope`. The router does not find the device; device search does.
 
 ### Question types beyond the labels (intents)
 
@@ -194,9 +195,14 @@ sentence:
 
 | Split | Questions | Used for |
 |---|---|---|
-| train | 4,000 | fitting the model |
-| val | 1,000 | choosing C and the per-label thresholds |
-| heldout | 1,000 | a check on unseen names and phrasings |
+| train | 4,667 | fitting the model |
+| val | 1,167 | choosing C and the per-label thresholds |
+| heldout | 1,167 | a check on unseen names and phrasings |
+
+The sizes grow with the number of labels (`generate.default_size`: 4,000 / 1,000 / 1,000 for the
+six labels before `premarket`), so each label keeps about as many questions as before.
+`premarket` templates include bare submission numbers (`P970003`, `K213456`, `DEN180044`,
+`hde H200003`) with random numbers, as people paste them.
 
 ### Evaluation sets
 
@@ -235,6 +241,28 @@ chosen on validation, then each label's decision threshold; the model is registe
   1.7.2): a model pickled with another scikit-learn does not load in the image.
 - **Training needs** `pip install -r requirements.txt -r requirements-tf.txt` (torch,
   sentence-transformers, ONNX export); CI installs torch from PyTorch's CPU-only index.
+
+**Served as the average of five seed models** ([`ensemble.py`](query_router/ensemble.py), since
+2026-12-13): the same recipe trained on questions from generator seeds 13–17 scored macro-F1 0.825
+to 0.870 on the hand-written set (seven labels), and one seed's model missed 2 of 67 advice
+questions. The chatbot therefore serves the five models together: each label's score is the
+mean of their scores, and the thresholds are tuned again on those averaged scores (seed 13's
+validation set, same function as `train.py`). The five share one MiniLM encoder, so a question is
+embedded once; routing took a median 5.7 ms per question on a laptop vs 2.9 ms for one model.
+`model.joblib` is 4.6 MB instead of 0.9 MB; the published files are the same four. On the
+hand-written set (scored by the gate):
+
+| Hand-written set v2 (242) | One model (seed 13) | **Five-model average** |
+|---|---|---|
+| Advice recall | 0.970 | **1.000** |
+| False refusals | 4.3% | **0.6%** |
+| Normal questions answered | 91.3% | 90.1% |
+| Macro-F1 | 0.838 | **0.872** |
+| False-alarm set flagged | 11.9% | 14.3% |
+
+`meta.json` `ensemble` lists the members and their own thresholds; `mlflow_run_id` and
+`model_version` stay those of seed 13's single model (`train.py`), the five models themselves
+are not registered in MLflow.
 
 **Candidate comparison** (2026-11-24, Abhishek's fresh set of 42 questions, scored once; before
 the death-phrasing fix): B was the best and was chosen by the team.
@@ -397,6 +425,7 @@ python -m query_router.importance        # top features per label: reports/impor
 python -m query_router.tune --trials 30  # Optuna: models/optuna, alias challenger
 python -m query_router.compare           # logistic regression vs linear SVM vs naive Bayes
 python -m query_router.seeds             # the extra seeds of gate.json: models/seeds/<seed>/
+python -m query_router.ensemble          # models/baseline = average of seeds 13-17 (seed 13 alone kept in models/seeds/13)
 python -m query_router.gate --candidate models/baseline   # vs champion_metrics.json [--promote]
 python -m query_router.publish --model-dir models/baseline --print-only            # registry check
 python -m query_router.publish --model-dir models/baseline --bundle /tmp/router    # the files a version holds
@@ -456,11 +485,14 @@ A candidate replaces the champion only if it:
    rule 4;
 6. **seeds** (added 2026-12-13, after seeing results): rules 3 and 4 compare the **mean over the
    served model (data seed 13) and the extra seeds 14–17** (`python -m query_router.seeds`), for
-   candidate and champion alike; rules 2 and 5 stay on the served model. Why: the unchanged
+   candidate and champion alike; rules 2 and 5 stay on the served model. For a served
+   five-model average (`ensemble.py`) the mean is over the five single models
+   (`models/seeds/13` … `17`) and the floors over the average. Why: the unchanged
    champion recipe retrained with seeds 1, 2, 3 scored macro-F1 0.859, 0.846, 0.884 vs 0.889, and
    advice recall 0.985 on two of them, so a single run was within noise of the tolerances. The
    champion's seed mean is in `champion_metrics.json` (`seed_mean`, `seed_runs`; its served
-   numbers are unchanged). CI trains the extra seeds before the gate (about 2 more minutes).
+   numbers are unchanged). CI trains the extra seeds and builds the average before the gate
+   (about 2 more minutes).
 
 `--promote` then moves the `champion` alias and rewrites `champion_metrics.json`.
 
@@ -673,7 +705,7 @@ bot = pipeline.Chatbot.open("vigil_md_dev")   # router model, search index, BigQ
 out = bot.answer("Was the DreamStation recalled, and why?")
 out["text"]       # the answer (Markdown)
 out["status"]     # answered | refused | help | scope | unclear | need_device | not_found |
-                  # ambiguous | budget | error
+                  # ambiguous | budget | error | pma | premarket_number
 out["sections"], out["sources"], out["entities"], out["budget_gb"]
 out["template_fingerprint"], out["rules_fingerprint"]
 bot.answer("Any deaths?", entity=("device", "dev:f0cdc15b4d63"))   # from a device page
@@ -684,6 +716,14 @@ bot.answer("DreamStation", context={"previous_question": "are there any deaths a
 - **Order:** the fixed reply (the medical refusal first when facts were also asked), then per
   entity a headline and the sections asked for (identity, counts, problems, recalls,
   narratives), then the disclaimer, the UDI note for devices and the sources.
+- **Premarket questions** (label `premarket`): a device's answer gets a premarket section (PMA
+  approvals first with the original decision, then 510(k), HDE, De Novo numbers from its GUDID
+  records). A PMA number ("What is P970003?", "P970003/S002") is answered from the search index
+  without BigQuery (status `pma`; the website links the PMA page); a number the index does not hold
+  is `not_found`. A 510(k), De Novo or HDE number (`K213456`, `DEN180044`, `HDE H200003`) gets status
+  `premarket_number`: what kind of number it is and the link to FDA's database for it, since this
+  service holds PMA records only. Glossary entries explain PMA, supplements, 510(k), De Novo, HDE
+  and "PMA vs 510(k)".
 - **Templates** ([`templates.py`](answer/templates.py)): every sentence in one file;
   `templates_fingerprint()` changes with any wording. Tests reject judgement or advice words
   (with their inflections) in every template and in fully rendered answers. Report text and recall
@@ -1099,7 +1139,7 @@ curl localhost:8090/api/health
 | Build argument | Values |
 |---|---|
 | `DATASET` | the search index copied in: `vigil_md_dev` or `vigil_md_prod` (build it first) |
-| `MODEL` | `train` (default): retrain the router from the commit with the pinned versions, as CI does (router B: CPU-only torch in that build stage only, then `publish.py --bundle`). `published`: copy the approved model from `models/published/`, downloaded with `publish.py --download`; the build fails if any file's SHA-256 differs from its manifest |
+| `MODEL` | `train` (default): retrain the router from the commit with the pinned versions, as CI does (router B: CPU-only torch in that build stage only; the five seed models and their average, then `publish.py --bundle`). `published`: copy the approved model from `models/published/`, downloaded with `publish.py --download`; the build fails if any file's SHA-256 differs from its manifest |
 
 - The website is built in a `node:22` stage (`npm ci`, `npm run build` with
   `VITE_USE_MOCKS=false`).

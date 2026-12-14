@@ -101,6 +101,7 @@ jobs:
           python -m query_router.generate
           python -m query_router.train
           python -m query_router.seeds        # gate.json "seeds": the extra seeds of rule 6
+          python -m query_router.ensemble     # served router = average of those seed models
           python -m query_router.gate --candidate models/baseline --regression-only
 
       # The site serves router B with ONNX Runtime, not torch: the retrained model's ONNX

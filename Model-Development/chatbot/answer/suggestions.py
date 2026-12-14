@@ -323,6 +323,11 @@ def follow_ups(out: dict, index, router=None, today: dt.date | None = None) -> l
     elif status == "pma":
         items = [{**_s(templates.SUGGEST_TERMS[t]), "_kind": intents.GLOSSARY}
                  for t in ("pma_supplement", "pma_vs_510k")]
+    elif status == "premarket_number":
+        number = ((out.get("intent") or {}).get("scope") or "").upper()
+        term = "de_novo" if number.startswith("DEN") else "hde" if number.startswith("H") else "510k"
+        items = [{**_s(templates.SUGGEST_TERMS[t]), "_kind": intents.GLOSSARY}
+                 for t in (term, "pma_vs_510k")]
     else:
         return starters(index, router, today=today)[:2] if status in (
             "help", "unclear", "need_device", "not_found", "ranking_scope", "refused") else []

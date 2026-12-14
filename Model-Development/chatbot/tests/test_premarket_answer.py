@@ -156,3 +156,44 @@ def test_premarket_follow_up_comes_after_problems_and_recalls():
            "entities": [{"found": True, "type": "manufacturer", "id": "m:1", "title": "Acme"}]}
     got = [s["text"] for s in suggestions.follow_ups(out, None, router=None, today=TODAY)]
     assert got == ["Was Acme FDA approved or cleared?", "Show example reports for Acme"]
+
+
+# ── 510(k), De Novo and HDE numbers (no records here) ──────────────────────────
+
+@pytest.mark.parametrize("question,number", [
+    ("K213456", "K213456"), ("k190288?", "K190288"), ("DEN180044", "DEN180044"),
+    ("what is hde h990014", "H990014"), ("H990014 hde approval", "H990014"),
+])
+def test_other_submission_numbers_are_a_lookup(question, number):
+    got = intents.detect(question, TODAY)
+    assert got is not None and got.kind == intents.PMA_LOOKUP and got.scope == number
+
+
+@pytest.mark.parametrize("question", ["catalog number H749392", "K2134567", "is K213456 safe?"])
+def test_lookalike_numbers_and_judgements_are_not_a_lookup(question):
+    got = intents.detect(question, TODAY)
+    assert got is None or got.kind != intents.PMA_LOOKUP
+
+
+@pytest.mark.parametrize("number,kind,url", [
+    ("K213456", "510(k)", "cfpmn/pmn.cfm?ID=K213456"),
+    ("DEN180044", "De Novo", "cfpmn/denovo.cfm?ID=DEN180044"),
+    ("H990014", "HDE", "cfhde/hde.cfm?id=H990014"),
+])
+def test_other_number_names_its_kind_and_fda_page(number, kind, url):
+    text = render.other_number(number)
+    assert text.startswith(f"**{kind} {number}:**") and text.endswith(url)
+    assert not ta._banned_in(text)
+
+
+def test_a_510k_number_is_answered_without_the_index_or_bigquery():
+    bot, client, index = pma_bot()
+    out = bot.answer("K213456")
+    assert out["status"] == "premarket_number" and index.looked_up == [] and client.calls == []
+    assert ta.kinds(out) == ["premarket_number"] and "510(k)" in out["text"]
+
+
+def test_other_number_follow_ups_explain_that_kind():
+    out = {"status": "premarket_number", "entities": [], "intent": {"scope": "DEN180044"}}
+    got = [s["text"] for s in suggestions.follow_ups(out, None, router=None, today=TODAY)]
+    assert got == [templates.SUGGEST_TERMS["de_novo"], templates.SUGGEST_TERMS["pma_vs_510k"]]

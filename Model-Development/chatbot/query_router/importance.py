@@ -136,11 +136,16 @@ def run(model_dir: pathlib.Path, out_dir: pathlib.Path, top_n: int = TOP_N,
         for step in _steps(pipe):
             if isinstance(step, SentenceEmbedder):
                 step.use_saved_encoder(model_dir)
+    members = (meta.get('ensemble') or {}).get('members')
+    if members:                               # an average of seed models (ensemble.py):
+        pipe = pipe.members[0]                # coefficients are per model, explain the first
     features = top_features(pipe, top_n)
     questions = ([json.loads(l)['text'] for l in val.read_text().splitlines() if l.strip()]
                  if val.exists() else [])
     report = {
         'model_version': meta.get('model_version'),
+        **({'explained_member': f'seed {members[0]}, the first of the average of seeds {members}'}
+           if members else {}),
         'rules_fingerprint': meta.get('rules_fingerprint'),
         'code_rules_fingerprint': guardrails.rules_fingerprint(),
         'top_n': top_n,

@@ -82,9 +82,11 @@ class QueryRouter:
 
 
 def _steps(est) -> list:
-    """Every estimator inside a Pipeline / FeatureUnion, depth first."""
-    inner = getattr(est, "steps", None) or getattr(est, "transformer_list", None) or []
+    """Every estimator inside a Pipeline / FeatureUnion / ensemble.AveragedRouter, depth first."""
     out = [est]
+    for member in getattr(est, "members", None) or []:
+        out += _steps(member)
+    inner = getattr(est, "steps", None) or getattr(est, "transformer_list", None) or []
     for _, child in inner:
         out += _steps(child)
     return out

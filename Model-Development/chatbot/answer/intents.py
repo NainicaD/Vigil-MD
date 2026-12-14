@@ -333,6 +333,11 @@ def _recall_list(q: str, today: dt.date) -> Intent | None:
 # index. N numbers (old PMAs, N18286) only next to the word PMA, so model numbers are left alone.
 _PMA_NUMBER = re.compile(r"\b(p\d{6})(?:\s*/?\s*s\d{1,4})?\b")
 _PMA_N_NUMBER = re.compile(r"\bpma\b.*?\b(n\d{4,6})\b|\b(n\d{4,6})\b.*?\bpma\b")
+# Other submission numbers (no data here; the answer names the kind and FDA's database): 510(k)
+# K123456 and De Novo DEN123456 anywhere; HDE H123456 only next to "hde" (H + 6 digits is also
+# a common catalog number shape).
+_OTHER_NUMBER = re.compile(r"\b(k\d{6}|den\d{6})\b")
+_HDE_NUMBER = re.compile(r"\bhde\b.*?\b(h\d{6})\b|\b(h\d{6})\b.*?\bhde\b")
 
 
 def _pma_lookup(q: str) -> Intent | None:
@@ -341,6 +346,10 @@ def _pma_lookup(q: str) -> Intent | None:
     if number is None:
         n = _PMA_N_NUMBER.search(q)
         number = (n.group(1) or n.group(2)) if n else None
+    if number is None:
+        o = _OTHER_NUMBER.search(q)
+        h = None if o else _HDE_NUMBER.search(q)
+        number = o.group(1) if o else ((h.group(1) or h.group(2)) if h else None)
     return Intent(PMA_LOOKUP, scope=number.upper(), rule="pma_number") if number else None
 
 
