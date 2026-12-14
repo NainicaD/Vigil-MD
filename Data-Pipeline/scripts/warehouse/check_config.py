@@ -228,11 +228,12 @@ CHECKS: dict[str, dict] = {
 
 # PMA baseline: test load of the openFDA export 2026-12-07 into vigil_md_*_pmadev on
 # 2026-12-13: 57,624 rows in raw, staging and prod (0 null keys, 0 duplicates). Every load
-# holds the full file, like enforcement, so the volume and mix checks are meaningful.
+# holds the full file, like enforcement, so the volume and mix checks are meaningful. FDA only
+# adds decisions, so the volume limits are tight: a full file that shrinks is a broken file.
 CHECKS["pma"] = {
     "min_rows_for_pct": DEFAULT_MIN_ROWS_FOR_PCT,
     "gap": {"warn_pct": 0.5, "fail_pct": 2.0},
-    "volume": {"warn_drop_pct": 20.0, "fail_drop_pct": 50.0},
+    "volume": {"warn_drop_pct": 2.0, "fail_drop_pct": 5.0},
     "null_points": {"warn": 5.0, "fail": 10.0},
     "null_baseline_pct": {
         "pma_number": 0.0,

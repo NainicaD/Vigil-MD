@@ -23,9 +23,14 @@ Reads vigil_md_prod (enforcement, recall, gudid_premarket, recall_premarket, pma
 the link tables and the links view in the same dataset. A link table whose input tables do not
 exist yet is skipped with a warning (and left out of the view). --dataset vigil_md_dev builds them on the dev extract.
 
-Checks after the build: no duplicate (left_id, right_id) pair, and at least one link when both
-sources have rows. The counts (links, records on either side without a link, links whose
-events differ) are logged.
+Checks after the build: no duplicate (left_id, right_id) pair, at least one link when both
+sources have rows, and the share of left rows without a link under UNLINKED_FAIL_PCT (a warning
+above UNLINKED_WARN_PCT). For the PMA links a left row is one (record, PMA number), so a recall
+citing one known and one unknown number counts once as unlinked. PMA links also warn when more
+than FALLBACK_WARN_PCT of them cite a supplement that is not found (linked to the original
+instead), and when the share of supplement links falls more than SUPPLEMENT_DROP_PTS points
+below the previous build (a changed supplement format). The counts are logged; right_unlinked
+(PMA decisions nobody cites) is reported only.
 
 Cost guard: each statement is dry-run first; the build stops above --max-gb, and every job has
 maximum_bytes_billed. On PROD (2026-11-10) the join reads about 2 MB (40,449 enforcement and
@@ -56,6 +61,12 @@ log = get_logger("build_links")
 EXIT_OVER_BUDGET = 2
 EXIT_CHECK_FAILED = 3
 MAX_GB = 1.0
+# Test load 2026-12-13: GUDID 0 PMA numbers unlinked, recall 31 of 3,021 (1%);
+# enforcement → recall 2 unlinked (docs/WAREHOUSE_PLAN.md, docs/BIAS_REPORT.md)
+UNLINKED_WARN_PCT = 2.0
+UNLINKED_FAIL_PCT = 10.0
+FALLBACK_WARN_PCT = 5.0
+SUPPLEMENT_DROP_PTS = 10.0
 ORDER = list(schemas.LINK_TABLES)
 
 
@@ -160,35 +171,77 @@ def view_sql(project: str, dataset: str, tables: list[str] = ORDER) -> str:
     return f"CREATE OR REPLACE VIEW `{target}` AS\n{union}"
 
 
+def _pma_left_sql(name: str, project: str, dataset: str) -> str:
+    """PMA links: side-table rows with no PMA record (the same match as _pma_select_sql), and
+    rows citing a supplement that is not found (they link to the original). Pure."""
+    side, pma = _t(project, dataset, PMA_LINKS[name][1]), _t(project, dataset, "pma")
+    return f"""
+  (SELECT COUNT(*) FROM {side} AS x WHERE x.kind = 'pma' AND NOT EXISTS (
+     SELECT 1 FROM {pma} AS p WHERE p.pma_number = x.submission_number
+       AND (p.supplement_number IS NULL OR p.supplement_number = x.supplement_number)))
+     AS left_unlinked,
+  (SELECT COUNT(*) FROM {side} AS x WHERE x.kind = 'pma' AND x.supplement_number IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM {pma} AS p WHERE p.pma_number = x.submission_number
+       AND p.supplement_number = x.supplement_number)) AS supplement_fallback,
+  (SELECT COUNTIF(match_kind = 'supplement') FROM {_t(project, dataset, name)})
+     AS supplement_links,"""
+
+
+def prior_sql(name: str, project: str, dataset: str) -> str:
+    """The supplement share of a PMA link table before it is replaced. Pure."""
+    return (f"SELECT COUNTIF(match_kind = 'supplement') AS supplement_links, COUNT(*) AS links "
+            f"FROM {_t(project, dataset, name)}")
+
+
 def check_sql(name: str, project: str, dataset: str) -> str:
     """One row of counts after a build: links, duplicates, unlinked records, other events. Pure."""
     left, lkey, lfilter, right, rkey = CHECK_SIDES[name]
     lwhere = f" WHERE {lfilter}" if lfilter else ""
     land = f" AND {lfilter}" if lfilter else ""
+    left_unlinked = _pma_left_sql(name, project, dataset) if name in PMA_LINKS else f"""
+  (SELECT COUNT(*) FROM {_t(project, dataset, left)} AS x
+     WHERE (x.{lkey} IS NULL OR x.{lkey} NOT IN
+       (SELECT left_id FROM {_t(project, dataset, name)})){land}) AS left_unlinked,"""
     return f"""\
 SELECT
   (SELECT COUNT(*) FROM {_t(project, dataset, name)}) AS links,
   (SELECT COUNT(*) - COUNT(DISTINCT CONCAT(left_id, '|', right_id))
      FROM {_t(project, dataset, name)}) AS duplicates,
   (SELECT COUNT(*) FROM {_t(project, dataset, left)}{lwhere}) AS left_rows,
-  (SELECT COUNT(*) FROM {_t(project, dataset, right)}) AS right_rows,
-  (SELECT COUNT(*) FROM {_t(project, dataset, left)} AS x
-     WHERE (x.{lkey} IS NULL OR x.{lkey} NOT IN
-       (SELECT left_id FROM {_t(project, dataset, name)})){land}) AS left_unlinked,
+  (SELECT COUNT(*) FROM {_t(project, dataset, right)}) AS right_rows,{left_unlinked}
   (SELECT COUNT(*) FROM {_t(project, dataset, right)} AS x
      WHERE x.{rkey} IS NULL OR x.{rkey} NOT IN
        (SELECT right_id FROM {_t(project, dataset, name)})) AS right_unlinked,
   (SELECT COUNTIF(NOT same_event) FROM {_t(project, dataset, name)}) AS other_event"""
 
 
-def check_problems(counts: dict) -> list[str]:
-    """What is wrong with a built link table, from its check_sql counts. Pure."""
-    problems = []
+def check_problems(counts: dict, prior: dict | None = None) -> tuple[list[str], list[str]]:
+    """(failures, warnings) for a built link table, from its check_sql counts and, for a PMA
+    link table, the previous build's supplement counts (prior_sql). Pure."""
+    fails, warns = [], []
     if counts["duplicates"]:
-        problems.append(f"{counts['duplicates']} duplicate (left_id, right_id) pairs")
+        fails.append(f"{counts['duplicates']} duplicate (left_id, right_id) pairs")
     if counts["links"] == 0 and counts["left_rows"] and counts["right_rows"]:
-        problems.append("no links although both sources have rows")
-    return problems
+        fails.append("no links although both sources have rows")
+    if counts["left_rows"]:
+        pct = 100.0 * counts["left_unlinked"] / counts["left_rows"]
+        msg = f"{counts['left_unlinked']} of {counts['left_rows']} left rows ({pct:.2f}%) unlinked"
+        if pct > UNLINKED_FAIL_PCT:
+            fails.append(f"{msg} (fail above {UNLINKED_FAIL_PCT}%)")
+        elif pct > UNLINKED_WARN_PCT:
+            warns.append(f"{msg} (warn above {UNLINKED_WARN_PCT}%)")
+    if counts.get("supplement_fallback") and counts["links"]:
+        pct = 100.0 * counts["supplement_fallback"] / counts["links"]
+        if pct > FALLBACK_WARN_PCT:
+            warns.append(f"{counts['supplement_fallback']} cited supplements not found, linked to "
+                         f"the original ({pct:.2f}% of links; warn above {FALLBACK_WARN_PCT}%)")
+    if prior and prior.get("links") and counts["links"] and "supplement_links" in counts:
+        before = 100.0 * prior["supplement_links"] / prior["links"]
+        now = 100.0 * counts["supplement_links"] / counts["links"]
+        if before - now > SUPPLEMENT_DROP_PTS:
+            warns.append(f"supplement links fell from {before:.1f}% to {now:.1f}% of links "
+                         f"(warn on a drop above {SUPPLEMENT_DROP_PTS} points)")
+    return fails, warns
 
 
 def tables_to_build(source_modified: dict, link_modified: dict) -> list[str]:
@@ -213,6 +266,17 @@ def _modified(client, project: str, dataset: str, names) -> dict:
         except NotFound:
             out[n] = None
     return out
+
+
+def _prior(client, name: str, project: str, dataset: str) -> dict | None:
+    from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
+    try:
+        return dict(next(iter(client.query(prior_sql(name, project, dataset),
+                                           job_config=bigquery.QueryJobConfig(
+                                               maximum_bytes_billed=200_000_000)).result())))
+    except NotFound:
+        return None
 
 
 def view_tables(client, project: str, dataset: str) -> list[str]:
@@ -276,6 +340,7 @@ def main(argv=None) -> int:
             log.error("STOP before %s: %.2f GB so far + %.2f GB > --max-gb %.1f",
                       n, spent, gb, a.max_gb)
             return EXIT_OVER_BUDGET
+        prior = _prior(client, n, a.project, a.dataset) if n in PMA_LINKS else None
         job = client.query(create_sql(n, a.project, a.dataset), job_config=bigquery.QueryJobConfig(
             maximum_bytes_billed=max(10 * 1024 * 1024, int((a.max_gb - spent) * 1e9))))
         job.result()
@@ -287,9 +352,11 @@ def main(argv=None) -> int:
         print(f"  {n:24} {counts['links']:>9,} links; unlinked: {counts['left_unlinked']:,} "
               f"{schemas.LINK_TABLES[n][0]}, {counts['right_unlinked']:,} "
               f"{schemas.LINK_TABLES[n][1]}; other event: {counts['other_event']:,}")
-        problems = check_problems(counts)
-        if problems:
-            log.error("%s failed its checks: %s", n, "; ".join(problems))
+        fails, warns = check_problems(counts, prior)
+        for w in warns:
+            log.warning("%s: %s", n, w)
+        if fails:
+            log.error("%s failed its checks: %s", n, "; ".join(fails))
             return EXIT_CHECK_FAILED
     if a.estimate_only:
         return 0

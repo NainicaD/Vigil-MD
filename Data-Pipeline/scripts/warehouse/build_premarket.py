@@ -15,7 +15,8 @@ partition is empty (no new file) changes nothing.
 
 Cleaning (the same rules for both sources; FDA writes recall numbers in several forms,
 e.g. P123456, P123456S084, P123456/S9, P123456-Rene):
-  submission_number  the leading letters + digits, upper case (P123456, K123456, DEN123456)
+  submission_number  the leading letters + digits, upper case (P123456, K123456, DEN123456);
+                     a leading "PMA " is dropped first ("PMA P123456" → P123456)
   supplement_number  S + at least 3 digits (S009, S084); GUDID writes "055", recalls "S9";
                      all zeros (GUDID "000" = the original approval) → NULL
   kind               pma (P###### or N####–N######), 510k (K######), hde (H######),
@@ -24,9 +25,13 @@ e.g. P123456, P123456S084, P123456/S9, P123456-Rene):
                      PMA data does not hold)
 submission_raw keeps FDA's value, so nothing is lost.
 
+Before the build: an --ingest-date older than the one the table was built from is refused
+(exit 3; --force to rebuild from an old day on purpose).
+
 Checks after the build: rows exist when the RAW partition has rows; the share of values
 whose kind is 'other' stays under OTHER_FAIL_PCT (exit 3 above it, a warning above
-OTHER_WARN_PCT).
+OTHER_WARN_PCT); a drop of more than DROP_WARN_PCT rows against the previous build is a
+warning.
 
 Cost guard: the build is dry-run first (free); above --max-gb nothing runs (exit 2), and the
 job gets maximum_bytes_billed. One scan of the payload column of the day's RAW partition:
@@ -58,14 +63,19 @@ SOURCES = list(schemas.PREMARKET_TABLES)            # gudid, recall
 DEFAULT_MAX_GB = {"gudid": 10.0, "recall": 2.0}     # measured: 6.3 GB / 0.9 GB (2026-12)
 OTHER_WARN_PCT = 1.0
 OTHER_FAIL_PCT = 5.0
+DROP_WARN_PCT = 5.0
 EXIT_OVER_BUDGET = 2
 EXIT_CHECK_FAILED = 3
 COLUMNS = [n for n, _ in schemas.PREMARKET_COLUMNS]
 
 # Cleaning rules, shared by both sources (see the module docstring).
 FUNCTIONS = r"""
+CREATE TEMP FUNCTION clean_num(v STRING) AS (
+  -- recalls sometimes write "PMA P123456"
+  REGEXP_REPLACE(UPPER(TRIM(v)), r'^PMA\s+', '')
+);
 CREATE TEMP FUNCTION sub_num(v STRING) AS (
-  REGEXP_EXTRACT(UPPER(TRIM(v)), r'^([A-Z]{1,3}\d{4,7})')
+  REGEXP_EXTRACT(clean_num(v), r'^([A-Z]{1,3}\d{4,7})')
 );
 CREATE TEMP FUNCTION sub_kind(n STRING) AS (
   CASE
@@ -77,8 +87,9 @@ CREATE TEMP FUNCTION sub_kind(n STRING) AS (
   END
 );
 CREATE TEMP FUNCTION supp(digits STRING) AS (
-  -- GUDID writes 000 for "no supplement" (the original approval); PMA supplements start at S001
-  IF(digits IS NULL OR REGEXP_CONTAINS(digits, r'^0+$'), NULL, CONCAT('S', LPAD(digits, 3, '0')))
+  -- GUDID writes 000 for "no supplement" (the original approval); PMA supplements start at S001.
+  -- Not LPAD: it cuts strings longer than 3 ("0055" would become S005, not S055).
+  IF(digits IS NULL OR REGEXP_CONTAINS(digits, r'^0+$'), NULL, CONCAT('S', FORMAT('%03d', CAST(digits AS INT64))))
 );
 """
 
@@ -135,7 +146,7 @@ SELECT DISTINCT
   CAST(NULL AS STRING) AS udi_di,
   num_raw AS submission_raw,
   sub_num(num_raw) AS submission_number,
-  supp(REGEXP_EXTRACT(UPPER(num_raw), r'^[A-Z]{{1,3}}\d{{4,7}}\s*[/-]?\s*S(\d{{1,4}})\b')) AS supplement_number,
+  supp(REGEXP_EXTRACT(clean_num(num_raw), r'^[A-Z]{{1,3}}\d{{4,7}}\s*[/-]?\s*S(\d{{1,4}})\b')) AS supplement_number,
   sub_kind(sub_num(num_raw)) AS kind,
   @ingest_date AS _ingest_date,
   CURRENT_TIMESTAMP() AS built_at
@@ -177,13 +188,20 @@ SELECT
 FROM `{target}`"""
 
 
-def check_problems(counts: dict) -> tuple[list[str], list[str]]:
+def prior_sql(target: str) -> str:
+    return f"SELECT MAX(_ingest_date) AS newest, COUNT(*) AS rows_total FROM `{target}`"
+
+
+def check_problems(counts: dict, prior_rows: int | None = None) -> tuple[list[str], list[str]]:
     """(failures, warnings) for a built premarket table, from its counts. Pure."""
     fails, warns = [], []
     rows = counts["rows_total"]
     if rows == 0:
         fails.append("no submission numbers although the RAW partition has rows")
         return fails, warns
+    if prior_rows and rows < prior_rows * (1 - DROP_WARN_PCT / 100):
+        warns.append(f"{rows} rows against {prior_rows} in the previous build "
+                     f"(warn on a drop above {DROP_WARN_PCT}%)")
     other_pct = 100.0 * counts["other"] / rows
     msg = f"{counts['other']} of {rows} values ({other_pct:.2f}%) are not a known kind"
     if other_pct > OTHER_FAIL_PCT:
@@ -205,6 +223,8 @@ def main(argv=None) -> int:
                     help=f"Refuse to run above this scan size. Defaults: {DEFAULT_MAX_GB}")
     ap.add_argument("--print-only", action="store_true", help="Print the SQL. No GCP calls.")
     ap.add_argument("--estimate-only", action="store_true", help="Dry run only (free).")
+    ap.add_argument("--force", action="store_true",
+                    help="Build even if the table was built from a newer ingest date.")
     a = ap.parse_args(argv)
     max_gb = a.max_gb if a.max_gb is not None else DEFAULT_MAX_GB[a.source]
 
@@ -235,6 +255,11 @@ def main(argv=None) -> int:
         log.info("%s raw partition %s has no rows (no new file): %s unchanged",
                  a.source, a.ingest_date, target)
         return 0
+    prior = _prior(client, target)
+    if prior and prior.newest and str(prior.newest) > a.ingest_date and not a.force:
+        log.error("REFUSING: %s was built from %s, newer than --ingest-date %s "
+                  "(--force to rebuild from the old day)", target, prior.newest, a.ingest_date)
+        return EXIT_CHECK_FAILED
     if gb > max_gb:
         log.error("STOP: dry run %.2f GB is above --max-gb %.1f; nothing ran", gb, max_gb)
         return EXIT_OVER_BUDGET
@@ -248,13 +273,24 @@ def main(argv=None) -> int:
           f"{counts['records']:,} records — pma {counts['pma']:,}, 510k {counts['k510']:,}, "
           f"hde {counts['hde']:,}, de_novo {counts['de_novo']:,}, other {counts['other']:,}; "
           f"{counts['with_supplement']:,} with a supplement ===")
-    fails, warns = check_problems(counts)
+    fails, warns = check_problems(counts, prior.rows_total if prior else None)
     for w in warns:
         log.warning("%s: %s", a.source, w)
     if fails:
         log.error("%s failed its checks: %s", a.source, "; ".join(fails))
         return EXIT_CHECK_FAILED
     return 0
+
+
+def _prior(client, target):
+    """The current table's newest ingest date and row count; None before the first build."""
+    from google.api_core.exceptions import NotFound
+    from google.cloud import bigquery
+    try:
+        return next(iter(client.query(prior_sql(target), job_config=bigquery.QueryJobConfig(
+            maximum_bytes_billed=500_000_000)).result()))
+    except NotFound:
+        return None
 
 
 if __name__ == "__main__":

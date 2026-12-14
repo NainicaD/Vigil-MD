@@ -132,10 +132,14 @@ def branch(acq, fake_gcp, monkeypatch):
     client = fake_gcp.storage.Client.return_value
     client.bucket.return_value = bucket
     client.list_blobs.side_effect = bucket.client.list_blobs
+    sent = []
+    monkeypatch.setattr(acq, "send_email", lambda subject, html: sent.append(html) or True)
 
-    def run(dates, snapshot, pending=False, link=None, rss=None, state=None):
+    def run(dates, snapshot, pending=False, link=None, rss=None, state=None, pma_loaded=False):
         if state is not None:
             bucket.store["manifests/manifest_state.json"] = json.dumps(state).encode()
+        if pma_loaded:
+            bucket.store["manifests/partitions/pma.json"] = b"{}"
         if pending:
             bucket.store["manifests/pending/maude/20261024T060000Z.json"] = b"[]"
         link = link or f"https://accessgudid.nlm.nih.gov/x/gudid_full_release_{snapshot}.zip"
@@ -153,6 +157,7 @@ def branch(acq, fake_gcp, monkeypatch):
                 content=f"<rss><channel><item><link>{link}</link></item></channel></rss>".encode())
         monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=get))
         return acq.check_manifest()
+    run.sent = sent
     return run
 
 
@@ -177,18 +182,32 @@ def test_branch_skips_pma_before_its_first_full_load(branch, caplog):
     """No openfda_pma_export_date yet: fetching PMA incrementally would fail (no partition state)."""
     caplog.set_level("WARNING")
     assert branch(dict(SAME, pma="P2"), "20261001") == "no_update"
-    assert "pma not loaded yet" in caplog.text
+    assert "PMA is not loaded (no openfda_pma_export_date" in caplog.text
+    assert len(branch.sent) == 1                      # e-mailed every run until loaded
+
+
+def test_branch_skips_pma_whose_full_load_failed_after_the_fetch(branch, caplog):
+    """Export date saved, RAW load never committed (no partition state): skipped and e-mailed,
+    instead of failing days later in fetch_pma with "No partition state"."""
+    caplog.set_level("WARNING")
+    STATE_PMA = dict(STATE, openfda_pma_export_date="P1")
+    assert branch(dict(SAME, pma="P2"), "20261001", state=STATE_PMA) == "no_update"
+    assert "RAW load never finished" in caplog.text and len(branch.sent) == 1
 
 
 def test_branch_fetches_pma_once_loaded(branch, acq):
     STATE_PMA = dict(STATE, openfda_pma_export_date="P1")
-    assert branch(dict(SAME, pma="P2"), "20261001", state=STATE_PMA) == [
+    assert branch(dict(SAME, pma="P2"), "20261001", state=STATE_PMA, pma_loaded=True) == [
         "fetch.fetch_pma", "trigger_load"]
     assert branch(dict(SAME, pma="P1"), "20261001", state=STATE_PMA) == "no_update"
+    assert branch.sent == []
 
 
-def test_branch_works_when_openfda_lists_no_pma(branch):
-    assert branch(SAME, "20261001", state=dict(STATE, openfda_pma_export_date="P1")) == "no_update"
+def test_branch_works_when_openfda_lists_no_pma(branch, caplog):
+    caplog.set_level("WARNING")
+    assert branch(SAME, "20261001", state=dict(STATE, openfda_pma_export_date="P1"),
+                  pma_loaded=True) == "no_update"
+    assert "lists no device.pma" in caplog.text
 
 
 def test_branch_raises_without_a_dated_gudid_release(branch):

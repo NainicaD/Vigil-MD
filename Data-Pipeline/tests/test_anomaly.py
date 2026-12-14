@@ -134,6 +134,14 @@ def test_volume_drop_limits():
     assert one(cs.evaluate_volume(make_cfg(), 15000, prev), "volume").status == cs.FAIL   # -62%
 
 
+def test_pma_volume_limits_are_tight_for_a_full_file():
+    cfg = copy.deepcopy(check_config.CHECKS["pma"])
+    prev = {"rows_total": 57624, "ingest_date": "2026-12-13"}
+    assert one(cs.evaluate_volume(cfg, 57000, prev), "volume").status == cs.PASS   # -1.1%
+    assert one(cs.evaluate_volume(cfg, 56000, prev), "volume").status == cs.WARN   # -2.8%
+    assert one(cs.evaluate_volume(cfg, 54000, prev), "volume").status == cs.FAIL   # -6.3%
+
+
 def test_volume_growth_is_not_flagged():
     prev = {"rows_total": 40000, "ingest_date": "2026-10-19"}
     assert one(cs.evaluate_volume(make_cfg(), 50000, prev), "volume").status == cs.PASS

@@ -68,23 +68,29 @@ def test_recall_reads_pma_and_510k_numbers():
 def test_cleaning_functions():
     """The SQL rules, mirrored in Python on the formats seen in the FDA data."""
     num = re.compile(r"^([A-Z]{1,3}\d{4,7})")
+    clean = lambda v: re.sub(r"^PMA\s+", "", v.upper().strip())   # noqa: E731
     supp_recall = re.compile(r"^[A-Z]{1,3}\d{4,7}\s*[/-]?\s*S(\d{1,4})\b")
     assert "r'^([A-Z]{1,3}\\d{4,7})'" in B.FUNCTIONS
     cases = {   # FDA value → (submission_number, supplement digits)
         "P830055S084": ("P830055", "084"), "P020018": ("P020018", None),
         "P123456/S9": ("P123456", "9"), "P123456-Rene": ("P123456", None),
         "K123456": ("K123456", None), "DEN123456": ("DEN123456", None),
-        "p123456 s12": ("P123456", "12"),
+        "p123456 s12": ("P123456", "12"), "PMA P123456": ("P123456", None),
+        "PMA P123456/S0055": ("P123456", "0055"),
     }
     for value, (n, d) in cases.items():
-        v = value.upper().strip()
+        v = clean(value)
         assert num.match(v).group(1) == n
         m = supp_recall.match(v)
         assert (m.group(1) if m else None) == d, value
     for kind, pattern in [("pma", "^P\\d{6}$"), ("510k", "^K\\d{6}$"), ("hde", "^H\\d{6}$"),
                           ("de_novo", "^DEN\\d{6}$")]:
         assert f"r'{pattern}')" in B.FUNCTIONS and f"'{kind}'" in B.FUNCTIONS
-    assert "CONCAT('S', LPAD(digits, 3, '0'))" in B.FUNCTIONS
+    assert "REGEXP_REPLACE(UPPER(TRIM(v)), r'^PMA\\s+', '')" in B.FUNCTIONS
+    assert "CONCAT('S', FORMAT('%03d', CAST(digits AS INT64)))" in B.FUNCTIONS
+    supp = lambda d: None if re.fullmatch("0+", d) else "S%03d" % int(d)   # noqa: E731
+    assert [supp(d) for d in ["5", "055", "0055", "1234", "000"]] == [
+        "S005", "S055", "S055", "S1234", None]
     # GUDID "000" (no supplement) → NULL, i.e. the original approval (2026-12-13 test load:
     # 1.85M 510(k) rows had "000")
     assert "IF(digits IS NULL OR REGEXP_CONTAINS(digits, r'^0+$'), NULL," in B.FUNCTIONS
@@ -115,8 +121,8 @@ def test_check_problems(counts, fail, warn):
 # ── main (fake BigQuery) ──────────────────────────────────────────────────────
 
 class FakeClient:
-    def __init__(self, n_raw=100, dry_gb=0.9, counts=None):
-        self.n_raw, self.dry_gb = n_raw, dry_gb
+    def __init__(self, n_raw=100, dry_gb=0.9, counts=None, prior=None):
+        self.n_raw, self.dry_gb, self.prior = n_raw, dry_gb, prior
         self.counts = counts or dict(rows_total=3000, records=2800, pma=2900, k510=90, hde=5,
                                      de_novo=0, other=5, with_supplement=400)
         self.built, self.caps = [], []
@@ -126,6 +132,12 @@ class FakeClient:
             return types.SimpleNamespace(total_bytes_processed=int(self.dry_gb * 1e9))
         if sql.startswith("SELECT COUNT(*) AS n FROM"):
             return types.SimpleNamespace(result=lambda: iter([types.SimpleNamespace(n=self.n_raw)]))
+        if sql.startswith("SELECT MAX(_ingest_date)"):
+            if self.prior is None:
+                from google.api_core.exceptions import NotFound
+                raise NotFound("no table")
+            return types.SimpleNamespace(result=lambda: iter([types.SimpleNamespace(
+                newest=self.prior[0], rows_total=self.prior[1])]))
         if "CREATE OR REPLACE TABLE" in sql:
             self.built.append(re.search(r"TABLE `([^`]+)`", sql).group(1))
             self.caps.append(job_config.maximum_bytes_billed)
@@ -178,6 +190,32 @@ def test_a_failed_check_exits_3(client):
     client(counts=dict(rows_total=100, records=90, pma=50, k510=0, hde=0, de_novo=0,
                        other=50, with_supplement=0))
     assert run() == B.EXIT_CHECK_FAILED
+
+
+def test_an_older_ingest_date_than_the_table_is_refused(client):
+    from datetime import date
+    c = client(prior=(date(2026, 12, 10), 3000))
+    assert run() == B.EXIT_CHECK_FAILED and c.built == []
+    assert run("recall", "--force") == 0 and c.built == ["p.vigil_md_prod.recall_premarket"]
+
+
+def test_the_same_or_a_newer_date_rebuilds(client):
+    from datetime import date
+    c = client(prior=(date(2026, 12, 9), 3000))
+    assert run() == 0 and len(c.built) == 1
+
+
+def test_a_row_drop_against_the_previous_build_warns(client, caplog):
+    from datetime import date
+    client(prior=(date(2026, 12, 1), 4000))           # 3000 now: a 25% drop
+    assert run() == 0
+    assert "against 4000 in the previous build" in caplog.text
+
+
+@pytest.mark.parametrize("prior,warn", [(None, False), (3100, False), (3200, True)])
+def test_check_problems_row_drop(prior, warn):
+    _, warns = B.check_problems(dict(rows_total=3000, other=0), prior)
+    assert bool(warns) == warn
 
 
 def test_print_only_makes_no_gcp_call(monkeypatch, capsys):

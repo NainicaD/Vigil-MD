@@ -73,14 +73,31 @@ def test_check_counts_both_sides_and_duplicates():
 
 
 @pytest.mark.parametrize("counts,problem", [
-    (dict(links=10, duplicates=0, left_rows=10, right_rows=12), None),
-    (dict(links=10, duplicates=2, left_rows=10, right_rows=12), "duplicate"),
-    (dict(links=0, duplicates=0, left_rows=10, right_rows=12), "no links"),
-    (dict(links=0, duplicates=0, left_rows=0, right_rows=0), None),   # empty dev source: fine
+    (dict(links=10, duplicates=0, left_rows=10, right_rows=12, left_unlinked=0), None),
+    (dict(links=10, duplicates=2, left_rows=10, right_rows=12, left_unlinked=0), "duplicate"),
+    (dict(links=0, duplicates=0, left_rows=10, right_rows=12, left_unlinked=10), "no links"),
+    (dict(links=0, duplicates=0, left_rows=0, right_rows=0, left_unlinked=0), None),  # empty dev
+    (dict(links=80, duplicates=0, left_rows=100, right_rows=12, left_unlinked=20), "unlinked"),
 ])
 def test_check_problems(counts, problem):
-    found = L.check_problems(counts)
-    assert (problem is None and not found) or (problem and problem in " ".join(found))
+    fails, _ = L.check_problems(counts)
+    assert (problem is None and not fails) or (problem and problem in " ".join(fails))
+
+
+@pytest.mark.parametrize("counts,prior,warning", [
+    # recall test load: 31 of 3,021 unlinked (1%): fine
+    (dict(links=2988, left_rows=3021, left_unlinked=31), None, None),
+    (dict(links=95, left_rows=100, left_unlinked=5), None, "unlinked"),          # 5%: warn
+    (dict(links=100, left_rows=100, left_unlinked=0, supplement_fallback=10), None, "not found"),
+    (dict(links=100, left_rows=100, left_unlinked=0, supplement_links=50),
+     dict(links=100, supplement_links=81), "fell from 81.0% to 50.0%"),
+    (dict(links=100, left_rows=100, left_unlinked=0, supplement_links=78),
+     dict(links=100, supplement_links=81), None),
+])
+def test_check_warnings(counts, prior, warning):
+    fails, warns = L.check_problems(dict(duplicates=0, right_rows=1, **counts), prior)
+    assert not fails
+    assert (warning is None and not warns) or (warning and warning in " ".join(warns))
 
 
 @pytest.mark.parametrize("sources,links,expected", [
@@ -123,8 +140,12 @@ def test_pma_links_prefer_the_cited_supplement_then_the_original(name, side, lef
 def test_pma_link_check_counts_only_pma_numbers_on_the_left():
     sql = L.check_sql("link_gudid_pma", P, DS)
     assert "FROM `p.vigil_md_prod.gudid_premarket` WHERE kind = 'pma') AS left_rows" in sql
-    assert "AND kind = 'pma') AS left_unlinked" in sql
-    assert "x.source_record_id NOT IN" in sql and "x.link_key" not in sql
+    # unlinked per (record, number), with the same match as the link SQL
+    assert "WHERE x.kind = 'pma' AND NOT EXISTS" in sql
+    assert ("p.pma_number = x.submission_number\n       AND (p.supplement_number IS NULL OR "
+            "p.supplement_number = x.supplement_number)))\n     AS left_unlinked") in sql
+    assert "AS supplement_fallback" in sql and "AS supplement_links" in sql
+    assert "x.link_key" not in sql
     # the enforcement ↔ recall check is unchanged
     old = L.check_sql("link_enforcement_recall", P, DS)
     assert "x.link_key IS NULL OR x.link_key NOT IN" in old and "kind" not in old
@@ -133,7 +154,8 @@ def test_pma_link_check_counts_only_pma_numbers_on_the_left():
 # ── main (fake BigQuery) ──────────────────────────────────────────────────────
 
 class FakeClient:
-    def __init__(self, modified=None, dry_gb=0.002, counts=None):
+    def __init__(self, modified=None, dry_gb=0.002, counts=None, prior=None):
+        self.prior = prior or dict(supplement_links=0, links=0)
         # enforcement and recall exist unless a test says otherwise; the PMA inputs do not
         self.modified = {"enforcement": T0, "recall": T0} if modified is None else modified
         self.dry_gb = dry_gb
@@ -159,6 +181,8 @@ class FakeClient:
             self.modified[self.created[-1]] = T1
             self.caps.append(job_config.maximum_bytes_billed)
             return types.SimpleNamespace(result=lambda: None, total_bytes_billed=int(self.dry_gb * 1e9))
+        if sql.startswith("SELECT COUNTIF(match_kind"):                     # PMA prior
+            return types.SimpleNamespace(result=lambda: iter([self.prior]))
         assert sql.startswith("SELECT\n  (SELECT COUNT(*)"), sql[:60]          # the check
         return types.SimpleNamespace(result=lambda: iter([self.counts]))
 
