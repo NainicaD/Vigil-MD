@@ -503,8 +503,9 @@ def test_summary_args(load, full):
                                  "--model-links"]
     assert "--if-changed" not in summary_args("p", if_changed=False)
     r = run_print_only(summary_args("vigil-md-1792696816"))
-    assert r.returncode == 0 and r.stdout.count("CREATE OR REPLACE TABLE") == 7, r.stderr[-300:]
+    assert r.returncode == 0 and r.stdout.count("CREATE OR REPLACE TABLE") == 8, r.stderr[-300:]
     assert "vigil_md_prod.link_maude_gudid_model" in r.stdout
+    assert "vigil_md_prod.entity_premarket" in r.stdout          # the PMA branch's 8th table
 
 
 def test_model_links_in_summaries_only_for_switched_on_datasets(load, full):
