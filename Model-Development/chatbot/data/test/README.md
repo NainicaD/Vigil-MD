@@ -70,10 +70,18 @@ formatting. Score each candidate once; a change made from this set's misses need
 
 ## Premarket sets (label `premarket`, 2026-12-13)
 
-- **`premarket_test.jsonl` — reserved, not written yet.** The gate's rule 5 scores the new label
-  on it (`query_router/gate.json` `new_labels`). It must be written by someone who has not seen
-  `query_router/templates.py`, the rules, the generated data or the earlier premarket files, from
-  a fixed list of devices, without AI tools. It is scored once.
+- **`premarket_test.jsonl` (24 rows) — test set for `premarket`.** Written on 2026-12-13 for the
+  third brief by a teammate who had not seen the templates, rules, generated data or earlier
+  premarket files, from a fixed list of 18 devices not used before. Checked before scoring:
+  no question close to an earlier test question or template (highest text similarity 0.61),
+  all devices on the list, submission numbers (`P170012`, `K241837`, `DEN230047`) in no earlier
+  file. The author sent question groups instead of labels; we added labels from the groups
+  (premarket; premarket + identity; advice → `out_of_scope` with `oos_kind: advice`; one each of
+  recalls, counts, identity); `group` and `source_id` keep the author's grouping. Scored once,
+  on the five-model router: premarket recall 13/13, false refusals 0/16, advice refused 8/8
+  (gate rule 5 passed; the router became champion version 16). One extra label: question 13
+  (approved → "is it safe for my seizures?") was refused and also tagged `premarket`. It is
+  small: a fresh set is needed after any change made from it.
 - **`premarket_dev.jsonl` (66 rows, Hitika) — development set.** Written as the test set from the
   first brief and scored once: label recall 0.857, false refusals 2.2%, advice recall 1.0. Its four
   bare submission numbers (`P160054`, `K213456`, `k190288?`, `DEN180044`) were all missed; the bare-number templates were

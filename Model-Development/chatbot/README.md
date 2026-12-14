@@ -294,20 +294,33 @@ registered with the alias `challenger` and compared with the champion by the gat
 
 ### Current champion
 
-Router B, MLflow model `chatbot-query-router` version 15, alias `champion`; rules `55c5e4e448f5`.
-The published version is named `55c5e4e448f5-<commit>` once CI publishes it from `main`.
+Router B with seven labels, served as the average of five seed models (`ensemble.py`); MLflow
+model `chatbot-query-router` version 16, alias `champion` (promoted 2026-12-13 by the gate,
+`gate.py --promote`); rules `55c5e4e448f5`. Version 16 is the seed-13 member; the average of the
+five is what `models/baseline` and the published files hold. The published version is named
+`55c5e4e448f5-<commit>` once CI publishes it from `main`.
 
-| Metric | Test set (242) | Validation (1,000) |
-|---|---|---|
-| Advice recall (rules + model) | **1.000** | 1.000 |
-| False refusals | 5.6% | 9.4% |
-| Normal questions answered (`facts_with_refusal`) | 89.4% | |
-| Macro-F1 / exact match | 0.889 / 0.760 | 0.888 / 0.769 |
-| False-alarm set flagged (42) | 19.0% | |
-| Advice recall, rules alone / model alone | 0.701 / 1.000 | |
+| Metric | Test set v2 (242) | Premarket set (24) | Validation (1,167) |
+|---|---|---|---|
+| Advice recall (rules + model) | **1.000** | 1.000 (8) | 0.994 |
+| False refusals | 0.6% | 0.0% (16) | 0.0% |
+| Premarket label recall | | 1.000 (13) | 0.971 |
+| Normal questions answered (`facts_with_refusal`) | 90.1% | | |
+| Macro-F1 / exact match | 0.872 / 0.744 | | 0.972 / 0.936 |
+| False-alarm set flagged (42) | 14.3% | | |
+| Advice recall, rules alone / model alone | 0.701 / 0.955 | | |
 
-The earlier champion (TF-IDF, rules revision 4, version 12) had 13.0% false refusals, macro-F1
-0.770 and 28.6% of the false-alarm set flagged on the same test set.
+Validation numbers are optimistic: the thresholds were tuned on the same questions. The
+premarket set was written for this label by a teammate who had not seen the templates and
+scored once (see [`data/test/README.md`](data/test/README.md)); with 24 questions, 1.000 means
+no miss there, not a precise rate. Its labels were added by us from the author's question groups.
+
+Version 15 (router B, six labels, one model) had on v2: false refusals 5.6%, answered 89.4%,
+macro-F1 0.889 (six labels; not directly comparable with seven), false-alarm set 19.0%. The earlier champion
+(TF-IDF, rules revision 4, version 12) had 13.0% false refusals, macro-F1 0.770 and 28.6% of the
+false-alarm set flagged.
+
+Notes on version 15, kept for the history:
 
 - **Gate exception (approved 2026-11-29):** the gate kept the previous B (without the
   death-phrasing templates) because the false-refusal gap over device types is 0.30, above the

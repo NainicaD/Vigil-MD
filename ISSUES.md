@@ -38,7 +38,6 @@ Last reviewed: 2026-12-13.
 | Answers that query BigQuery for two devices are slow on Cloud Run | 8 to 21 s measured on 2 Dec (comparisons, some device answers) | Check `latency_ms` in the router events; cache or combine the queries |
 | Whole-answer evaluation (`answer/evaluate.py`) not re-run with router B | The 87.5% end-to-end figure is from the earlier router | Re-run it |
 | Router drift alert (GitHub issue, Dec 2026): question words PSI 2.10, refusal share 0.34 → 0.13 | The drift baseline is the hand-written test set (36% advice questions), not real traffic, so normal short questions look like drift | Real-traffic baseline built on 2026-12-13 (274 events, 28 days, approved model 15): replace `monitoring/baseline.json` on `main`, then close the issue. Rebuild again after the next router goes live (200 of its events) |
-| `premarket` label has no independent test set yet | The gate's rule 5 fails until `data/test/premarket_test.jsonl` exists; the branch `feature/pma` cannot be promoted | A teammate who has not seen the templates writes it (brief sent; `premarket_dev.jsonl` informed a fix and is a development set) |
 | The router is not retrained automatically (by design) | Router drift opens a GitHub issue for review instead | None planned: real questions need a human review before they become training data |
 
 ### Website, accounts and deployment
