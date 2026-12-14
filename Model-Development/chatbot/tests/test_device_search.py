@@ -9,6 +9,7 @@ import pytest
 
 from device_search.build_index import alias_words, entity_rows, write_index
 from device_search.normalize import norm, phrase_score, trigrams, word_similarity
+from device_search import search
 from device_search.search import DeviceIndex, _named_runs, device_words, score_entry
 
 ALIASES = {"philips": ["respironics"], "abbott": ["st jude", "thoratec"]}
@@ -578,3 +579,32 @@ def test_the_retry_stops_after_a_fixed_number_of_searches(index, monkeypatch):
 def test_a_comparison_is_not_retried(index, monkeypatch):
     monkeypatch.setattr(index, "_resolve_named_runs", lambda q: pytest.fail("retried"))
     index.resolve("Compare the Zorblatt X9 versus the Quixel Q2")
+
+
+# ── typos and all-lowercase questions (PMA review 3.2, 2026-12-14) ───────────
+
+@pytest.mark.parametrize("word,stop", [
+    ("aproved", True), ("recals", True), ("malfuntions", True), ("manufacurer", True),
+    ("approved", True),
+    # real device words stay, also prefixes of a stopword ("clear" / "cleared")
+    ("impella", False), ("implant", False), ("supply", False), ("reporter", False),
+    ("clear", False), ("summit", False), ("reveal", False),
+])
+def test_a_typo_of_a_long_stopword_is_a_stopword(word, stop):
+    assert search.is_stopword(word) is stop
+
+
+@pytest.mark.parametrize("question,title", [
+    ("is the impella fda aproved", "Impella"),                 # was 'couldn't find impella aproved'
+    ("is the impella heart pumpp fda approved", "Impella"),    # extra word matching no title
+    ("is the omnipod insulin pmp fda approved", "Omnipod DASH PDM"),
+    ("heartmate 3 recals", "HeartMate 3"),
+])
+def test_lowercase_questions_with_a_typo_find_the_device(index, question, title):
+    r = index.resolve(question)
+    assert r.status == "resolved" and r.matches[0].title == title
+
+
+def test_lowercase_plain_words_are_not_taken_for_a_name(index):
+    """'insulin' is rare in this small index, but no device name starts with it."""
+    assert index.resolve("insulin pump problems").status == "ambiguous"

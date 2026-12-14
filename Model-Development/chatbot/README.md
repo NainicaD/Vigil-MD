@@ -33,7 +33,7 @@ From `Model-Development/chatbot/`, in the project's Python 3.12 environment:
 pip install -r requirements.txt
 python -m query_router.generate                 # synthetic training data: data/generated/
 python -m query_router.train                    # router: models/baseline/ + an MLflow run
-python -m device_search.build_index             # search index for vigil_md_dev
+python -m device_search.build_index --no-pma    # search index for vigil_md_dev (no PMA tables)
 VIGIL_BQ_DATASET=vigil_md_dev python -m answer "Was the DreamStation recalled, and why?"
 VIGIL_BQ_DATASET=vigil_md_dev uvicorn api.app:app --port 8000   # API at localhost:8000/api/docs
 pytest -q                                       # unit tests: no network, no cost
@@ -715,7 +715,7 @@ query selects `* EXCEPT (bucket, entity_type, entity_id)`, so it also works on s
 built before `model_reports` existed.
 
 ```bash
-python -m device_search.build_index                                         # vigil_md_dev
+python -m device_search.build_index --no-pma                                # vigil_md_dev (no PMAs)
 python -m device_search.build_index --dataset vigil_md_prod --estimate-only # about 0.15 GB
 python -m device_search.build_index --dataset vigil_md_prod                 # 712 MB file
 ```
@@ -1333,7 +1333,7 @@ python scripts/build_dev_extract.py --estimate-only    # dry runs (free)
 python scripts/build_dev_extract.py --yes              # rebuild the extract (about 12.8 GB read once)
 python ../../Data-Pipeline/scripts/warehouse/build_summaries.py --project vigil-md-1792696816 \
        --dataset vigil_md_dev --max-gb 1               # its summary tables (about 0.24 GB)
-python -m device_search.build_index                    # its search index
+python -m device_search.build_index --no-pma           # its search index (no PMAs)
 ```
 
 The extract script writes only to a `vigil_md_dev*` dataset. To change what is copied, edit

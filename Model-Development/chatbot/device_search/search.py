@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import collections
 import copy
+import functools
+import itertools
 import json
 import re
 import sqlite3
@@ -23,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .paths import index_path
-from .normalize import norm, phrase_score, trigrams, word_similarity, words
+from .normalize import PMA_NUMBER, norm, phrase_score, trigrams, word_similarity, words
 
 MIN_SCORE = 0.75           # below this a hit is not shown
 RESOLVE_SCORE = 0.85       # the top hit must reach this to be taken without asking
@@ -55,6 +57,20 @@ submission submissions supplement supplements applicant pathway
 just monday tuesday wednesday thursday friday saturday sunday january february march april
 may june july august september october november december
 """.split())
+_LONG_STOPWORDS = tuple(sorted(w for w in STOPWORDS if len(w) >= 5))
+
+
+@functools.lru_cache(maxsize=20_000)
+def is_stopword(w: str) -> bool:
+    """A stopword, or a typo of a long one ("aproved", "recals", "malfuntions"): left in, a typo
+    counts as a device word and pulls the match under SUGGEST_SCORE. Not a prefix ("clear" of
+    "cleared"): word_similarity scores prefixes high, and short names are real names."""
+    if w in STOPWORDS:
+        return True
+    return len(w) >= 5 and any(abs(len(w) - len(s)) <= 2 and not s.startswith(w)
+                               and word_similarity(w, s) >= 0.88 for s in _LONG_STOPWORDS)
+
+
 # "just" in "approved or just cleared?" resolved to a device "Just"; "Thursday" in "I'm supposed to
 # get one Thursday" was offered as a "Daily Countdown Scope Tag - Thursday" (2026-12-14). Days and
 # months are dates, not names; "MAY" as a product code still resolves through _CODE.   # "our" is 0.86 like "four" (AF541 headgear) and resolved to it; "re" from "we're"
@@ -80,7 +96,6 @@ _SPLIT = re.compile(r"\s+(?:vs\.?|versus|compared (?:to|with)|and|or)\s+|,", re.
 # "t:slim" and "M.R.I.," have no space after the mark, so they are never split.
 _CLAUSE = re.compile(r"(?<=[.;:?!])\s+")
 _COMPARISON = re.compile(r"\b(?:compar\w*|vs\.?|versus|which (?:one |of them )?has more|both|each)\b", re.I)
-_PMA_NUMBER = re.compile(r"([pn]\d{4,6})(?:s\d{1,4})?")   # on norm(text) without spaces
 _COMPARE_MIN_SCORE = 0.9   # an unclear part of a comparison is asked about only if it is a strong match
 
 
@@ -133,7 +148,7 @@ def _named_runs(question: str) -> list[list[str]]:
         clean = clean.strip("()") if not re.search(r"\(\w\)", clean) else clean
         # single letters only inside a name ("S-ICD"), not from "I'm"
         short_ok = "-" in clean or re.search(r"\d", clean)
-        w = [x for x in words(clean) if x not in STOPWORDS and not re.fullmatch(r"(19|20)\d\d", x)
+        w = [x for x in words(clean) if not is_stopword(x) and not re.fullmatch(r"(19|20)\d\d", x)
              and (len(x) > 1 or short_ok)]
         if _SUBMISSION_WORD.fullmatch(clean):            # "510(k)", "K241837": not a name
             w = []
@@ -163,7 +178,7 @@ def name_parts(question: str) -> set[str]:
     tokens = question.split()
     for prev, tok in zip(tokens, tokens[1:]):
         prev_words = words(prev)
-        if (prev_words and prev_words[-1] not in STOPWORDS
+        if (prev_words and not is_stopword(prev_words[-1])
                 and not prev.endswith((".", "?", "!", ","))
                 and (tok[:1].isupper() or re.fullmatch(r"\d[™®]?[?.!,]?", tok))):
             keep.update(words(tok))
@@ -175,8 +190,16 @@ def device_words(question: str) -> list[str]:
     letters removed, unless they are part of a name (name_parts). Pure function."""
     keep = name_parts(question)
     return [w for w in words(question)
-            if w in keep or (w not in STOPWORDS and len(w) > 1
+            if w in keep or (not is_stopword(w) and len(w) > 1
                              and not re.fullmatch(r"(19|20)\d\d", w))]
+
+
+def _name_starts_with(hit: "Hit", part: list[str]) -> bool:
+    """True when hit's title, after any leading words of its company's name, starts with part
+    ("micra" → "Micra AV", "medtronic micra" → "Medtronic Micra"). Pure function."""
+    title, company = words(hit.title), set(words(hit.company_norm or ""))
+    rest = list(itertools.dropwhile(lambda w: w in company, title))
+    return title[:len(part)] == part or rest[:len(part)] == part
 
 
 def _same_device_relisted(hit: "Hit", named: "Hit") -> bool:
@@ -455,7 +478,12 @@ class DeviceIndex:
             if len(devices) == 1 and all(k in ("device", "noise") for _, k in results):
                 return devices[0]
         res = self._resolve_words(question)
-        if res.status in ("none", "ambiguous") and not _COMPARISON.search(question):
+        # "is the micra pacemakr fda approved" (all lower case) resolved to product code PNJ:
+        # a lower-case question that found a code or a company also gets the named-run retry
+        lower_not_device = (res.status == "resolved" and res.matches[0].kind != "device"
+                            and question == question.lower() and len(device_words(question)) > 1)
+        if ((res.status in ("none", "ambiguous") or lower_not_device)
+                and not _COMPARISON.search(question)):
             named = self._resolve_named_runs(question)
             if named is not None:
                 return named
@@ -469,10 +497,14 @@ class DeviceIndex:
         then without its first words (usually the company). Only a resolved device whose name or
         company has every word of the run counts (the match itself is typo-tolerant); runs
         finding different devices are offered as a choice. None: nothing found, keep the first
-        result. All-lowercase questions have no runs and are unchanged."""
+        result. An all-lowercase question has no capitals to go by: its device words are one run."""
         found: list[Hit] = []
         tries = 0
-        for run in _named_runs(question):
+        runs = _named_runs(question)
+        lower = not runs and question == question.lower()
+        if lower:
+            runs = [device_words(question)]
+        for run in runs:
             # longest first, then from the left: "HeartMate 3 LVAD" -> "HeartMate 3" before "3 LVAD"
             spans = sorted(((i, j) for i in range(len(run)) for j in range(i + 1, len(run) + 1)),
                            key=lambda ij: (ij[0] - ij[1], ij[0]))
@@ -490,7 +522,10 @@ class DeviceIndex:
                 # exact words only: the match is typo-tolerant ("Write" found "wego")
                 if (r.status == "resolved" and r.matches[0].kind == "device"
                         and set(part) <= set(words(r.matches[0].title))
-                        | set(words(r.matches[0].subtitle or ""))):
+                        | set(words(r.matches[0].subtitle or ""))
+                        # no capitals to tell a name from a plain word ("insulin pump" is not
+                        # "V-Go Disposable Insulin Delivery"): the name must start with the words
+                        and (not lower or _name_starts_with(r.matches[0], part))):
                     hit = r.matches[0]
                     break
             if hit is None and any(self._rare(w) and not w.isdigit() for w in run):
@@ -557,8 +592,9 @@ class DeviceIndex:
 
     @staticmethod
     def pma_number(text: str) -> str | None:
-        """'P970003', 'p970003/S050', 'N18286' → the PMA number (upper case); None otherwise."""
-        m = _PMA_NUMBER.fullmatch(norm(text).replace(" ", ""))
+        """'P970003', 'p970003/S050', 'PMA P970003', 'P970003 supplement 3', 'N18286' → the PMA
+        number (upper case); None otherwise."""
+        m = PMA_NUMBER.fullmatch(re.sub(r"^pma\s*", "", norm(text)))
         return m.group(1).upper() if m else None
 
     def search_pma(self, text: str, limit: int = 5, candidates: int = 500) -> list[dict]:

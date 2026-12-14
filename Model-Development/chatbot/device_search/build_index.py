@@ -25,8 +25,10 @@ themselves (`recall_links`), so a search's summary counts each recall once acros
 It also stores the FDA premarket approvals (PMA): every PMA decision from the pma table
 (originals and supplements, without the long ao_statement text) in `pma`, one entry per PMA
 number for the search box in `pma_entries` (+ `pma_fts`), and which site devices cite each PMA
-in `pma_devices` (from entity_premarket). A dataset without those tables (before the PMA
-rollout, or vigil_md_dev) gets empty PMA tables and a note, not an error.
+in `pma_devices` (from entity_premarket). A dataset without those tables, or with no PMA in
+them, is refused (exit 3): the bot would otherwise tell users a real PMA number is wrong. Pass
+--no-pma to build such a dataset (before the PMA rollout, or vigil_md_dev) on purpose; its PMA
+tables are then empty. meta records the pma table's last change (pma_source_modified).
 
 The file is rebuilt, not updated, and is not in git (data/search/). Search runs on it at no
 cost; only this build reads BigQuery (vigil_md_prod about 0.27 GB with the recalls, the
@@ -42,6 +44,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -293,7 +296,7 @@ def pma_rows(decisions: list[dict], devices: list[dict]) -> tuple[list[dict], li
     pairs). The entry shows the original approval (supplement_number NULL; the first supplement
     when openFDA has none, as entity_premarket does). title_words: the PMA number, device and
     generic name; other_words: the applicant and product code. Pure."""
-    rows = [{**{c: d.get(c) for c in PMA_COLUMNS},
+    rows = [{**{c: _cp1252(d.get(c)) for c in PMA_COLUMNS},
              "decision_date": _iso(d.get("decision_date")),
              "date_received": _iso(d.get("date_received"))} for d in decisions]
     by_number: dict[str, list[dict]] = {}
@@ -320,6 +323,17 @@ def pma_rows(decisions: list[dict], devices: list[dict]) -> tuple[list[dict], li
             "other_words": " ".join([norm(orig["applicant"]),
                                      (orig["product_code"] or "").lower()]).strip()})
     return rows, entries, links
+
+
+_C1 = re.compile("[\x80-\x9f]")
+
+
+def _cp1252(value):
+    """openFDA sends some Windows-1252 characters as C1 controls (\\x99 for ™, P210027):
+    read them as Windows-1252; the five it leaves undefined are dropped. Pure."""
+    if not isinstance(value, str):
+        return value
+    return _C1.sub(lambda m: m[0].encode("latin-1").decode("cp1252", "ignore"), value)
 
 
 def _iso(value):
@@ -426,6 +440,8 @@ def main(argv=None) -> int:
     ap.add_argument("--estimate-only", action="store_true")
     ap.add_argument("--max-gb", type=float, default=0.5,
                     help="refuse above this (vigil_md_prod about 0.2 GB)")
+    ap.add_argument("--no-pma", action="store_true",
+                    help="build without PMAs when the dataset has no pma / entity_premarket")
     a = ap.parse_args(argv)
     from google.cloud import bigquery
     client = bigquery.Client(project=PROJECT)
@@ -433,12 +449,18 @@ def main(argv=None) -> int:
             "recall": recalls_sql(a.dataset), "enforcement": enforcement_sql(a.dataset),
             "entity_recalls": recall_links_sql(a.dataset), "entity_counts": years_sql(a.dataset)}
     from google.api_core.exceptions import NotFound
-    missing = []
+    missing, pma_modified = [], None
     for t in PMA_SOURCES:
         try:
-            client.get_table(f"{PROJECT}.{a.dataset}.{t}")
+            table = client.get_table(f"{PROJECT}.{a.dataset}.{t}")
+            if t == "pma":
+                pma_modified = table.modified.isoformat(timespec="seconds")
         except NotFound:
             missing.append(t)
+    if missing and not a.no_pma:
+        print(f"REFUSING: {', '.join(missing)} not in {a.dataset}: the index would have no PMAs. "
+              f"Pass --no-pma to build it without them. Nothing was built.")
+        return 3
     if missing:
         print(f"NOTE: {', '.join(missing)} not in {a.dataset}: the index has no PMAs "
               f"(the PMA search and PMA pages show nothing).")
@@ -467,6 +489,10 @@ def main(argv=None) -> int:
               f"stored as {OTHER!r}. Add it to the file.")
     years = year_rows(data["entity_counts"])
     pma = pma_rows(data.get("pma", []), data.get("entity_premarket", []))
+    if not pma[1] and not a.no_pma:
+        print("REFUSING: the pma table has no rows: the index would have no PMAs. "
+              "Pass --no-pma to build it without them. Nothing was built.")
+        return 3
     codes = code_rows(device_types.product_codes())
     out = a.out or index_path(a.dataset)
     kinds = {k: sum(r["kind"] == k for r in rows) for k in ("device", "manufacturer", "product_code")}
@@ -475,7 +501,8 @@ def main(argv=None) -> int:
                                   **kinds, "udis": len(udis), "recalls": len(recalls),
                                   "enforcement": len(enforcement), "entity_years": len(years),
                                   "product_codes": len(codes), "pma_decisions": len(pma[0]),
-                                  "pma_numbers": len(pma[1]), "pma_devices": len(pma[2])},
+                                  "pma_numbers": len(pma[1]), "pma_devices": len(pma[2]),
+                                  "pma_source_modified": pma_modified},
                 recalls, enforcement, link_rows(data["entity_recalls"]), years, codes, pma)
     print(f"=== {out}: {kinds['device']} devices, {kinds['manufacturer']} manufacturers, "
           f"{kinds['product_code']} product codes, {len(udis)} UDIs, {len(recalls)} recalls, "

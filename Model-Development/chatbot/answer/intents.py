@@ -30,6 +30,8 @@ import pathlib
 import re
 from dataclasses import dataclass, field
 
+from device_search.normalize import PMA_NUMBER
+
 GLOSSARY, RANKING, RECALL_LIST, COMPARE = "glossary", "ranking", "recall_list", "compare"
 PMA_LOOKUP = "pma_lookup"
 KINDS = (GLOSSARY, RANKING, RECALL_LIST, COMPARE, PMA_LOOKUP)
@@ -330,8 +332,8 @@ def _recall_list(q: str, today: dt.date) -> Intent | None:
 
 
 # A PMA number in the question ("What is P970003?", "p970003/s002"): answered from the search
-# index. N numbers (old PMAs, N18286) only next to the word PMA, so model numbers are left alone.
-_PMA_NUMBER = re.compile(r"\b(p\d{6})(?:\s*/?\s*s\d{1,4})?\b")
+# index. The pattern is the search box's (device_search.normalize.PMA_NUMBER). N numbers (old
+# PMAs, N18286) only next to the word PMA, so model numbers are left alone.
 _PMA_N_NUMBER = re.compile(r"\bpma\b.*?\b(n\d{4,6})\b|\b(n\d{4,6})\b.*?\bpma\b")
 # Other submission numbers (no data here; the answer names the kind and FDA's database): 510(k)
 # K123456 and De Novo DEN123456 anywhere; HDE H123456 only next to "hde" (H + 6 digits is also
@@ -341,8 +343,11 @@ _HDE_NUMBER = re.compile(r"\bhde\b.*?\b(h\d{6})\b|\b(h\d{6})\b.*?\bhde\b")
 
 
 def _pma_lookup(q: str) -> Intent | None:
-    m = _PMA_NUMBER.search(q)
-    number = m.group(1) if m else None
+    # "How many deaths for devices approved under P150033?", "K123456 recalls": the question is
+    # about reports or recalls, not the number; the router answers it, as without a number
+    if _first(_METRICS, q):
+        return None
+    number = next((m.group(1) for m in PMA_NUMBER.finditer(q) if m.group(1)[0] == "p"), None)
     if number is None:
         n = _PMA_N_NUMBER.search(q)
         number = (n.group(1) or n.group(2)) if n else None
@@ -364,14 +369,12 @@ def detect(question: str, today: dt.date | None = None) -> Intent | None:
         return gl
     if _JUDGEMENT.search(q):
         return None
-    pma = _pma_lookup(q)
-    if pma:
-        return pma
+    # A submission number answers the question only when nothing else does: "compare P150033
+    # and P160054" or "K123456 recalls" keep their compare / recall-list intent.
     if _COMPARE.search(q):
         return Intent(COMPARE, metric=_first(_METRICS, q), rule="compare")
-    if not _years_ok(q):
-        return None
-    return _ranking(q, today) or _recall_list(q, today)
+    other = (_ranking(q, today) or _recall_list(q, today)) if _years_ok(q) else None
+    return other or _pma_lookup(q)
 
 
 def intents_fingerprint() -> str:

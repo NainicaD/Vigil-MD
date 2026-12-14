@@ -126,6 +126,16 @@ def test_gate_promotes_a_safe_clear_improvement():
     assert ok, failed(checks)
 
 
+def test_a_tolerance_metric_missing_from_the_mean_is_a_warning_not_silence():
+    """seed_mean leaves out a number missing on one seed; the gate says it was not compared."""
+    cand = side(false_refusal_rate=0.09)
+    del cand['seed_mean']['macro_f1']
+    ok, checks = gate.decide(cand, side(), RULES)
+    assert ok, failed(checks)
+    assert [(n, s) for n, s, d in checks if n.startswith('macro_f1 not worse')] == [
+        (f"macro_f1 not worse by > {RULES['tolerance']['macro_f1']}", 'WARN')]
+
+
 def test_gate_keeps_the_champion_when_nothing_improves():
     ok, checks = gate.decide(side(), side(), RULES)
     assert not ok and failed(checks)[0].startswith('better by')

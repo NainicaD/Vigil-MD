@@ -16,7 +16,8 @@ DEV = test_answer.DEV
 
 class FakeSearchIndex(test_answer.FakeIndex):
     """FakeIndex plus search() and meta, as DeviceIndex has."""
-    meta = {"built_at": "2026-11-09T06:00:00"}
+    meta = {"built_at": "2026-11-09T06:00:00", "index_version": "6", "pma_numbers": "1755",
+            "pma_source_modified": "2026-12-13T05:00:00+00:00"}
 
     def search(self, text, limit=10):
         del text
@@ -48,6 +49,8 @@ def test_health_reports_fingerprints_and_runs_no_query():
     from answer import intents
     assert body["intents_fingerprint"] == intents.intents_fingerprint()
     assert "model_version" in body
+    assert body["index_version"] == "6" and body["pma_numbers"] == "1755"
+    assert body["pma_source_modified"].startswith("2026-12-13")
     assert not bq.calls
 
 

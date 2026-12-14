@@ -72,6 +72,14 @@ def test_pma_rows_make_one_entry_per_number_from_the_original():
     assert q["decision_date"] == "1990-02-01" and q["supplements"] == 1 and q["devices"] == 0
 
 
+def test_pma_rows_read_windows_1252_characters():
+    """openFDA sends ™ as \\x99 (P210027)."""
+    rows, entries, _ = bi.pma_rows([{**DECISIONS[0], "device_name": "QDOT MICRO\x99 System",
+                                     "applicant": "Acme\x81 Inc"}], [])
+    assert rows[0]["device_name"] == "QDOT MICRO™ System" == entries[0]["device_name"]
+    assert rows[0]["applicant"] == "Acme Inc"                        # undefined in cp1252: dropped
+
+
 def test_pma_queries_leave_out_the_long_statement_text():
     assert "ao_statement" not in bi.pma_sql("vigil_md_prod")
     assert "FROM `vigil-md-1792696816.vigil_md_prod.pma`" in bi.pma_sql("vigil_md_prod")
@@ -104,6 +112,8 @@ def test_an_older_index_has_no_pma(tmp_path):
     ("P970003", "P970003"), ("p970003", "P970003"), ("P970003/S002", "P970003"),
     ("P970003 S002", "P970003"), ("p970003s002", "P970003"), ("N18286", "N18286"),
     ("pacemaker", None), ("K123456", None), ("P97", None), ("", None),
+    ("P970003/S002/A001", "P970003"), ("P970003 supplement 2", "P970003"),
+    ("PMA P970003", "P970003"), ("P9700", None),                  # a P number has 6 digits
 ])
 def test_pma_number_is_read_from_the_search_text(text, number):
     assert DeviceIndex.pma_number(text) == number
@@ -165,8 +175,11 @@ def api(index, monkeypatch):
 def test_search_returns_pmas_beside_the_hits(api):
     c, bq = api
     body = c.get("/api/search", params={"q": "P970003"}).json()
-    assert [p["pma_number"] for p in body["pma"]] == ["P970003"] and "hits" in body
+    assert [p["pma_number"] for p in body["pma"]] == ["P970003"]
+    assert body["hits"] == []                 # a PMA number lists no fuzzy-matched devices
     assert not bq.calls                                   # local index, no BigQuery
+    words = c.get("/api/search", params={"q": "pacemaker"}).json()
+    assert words["hits"]                                  # words still search the devices
 
 
 def test_pma_page_and_unknown_numbers(api):

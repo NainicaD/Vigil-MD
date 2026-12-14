@@ -49,6 +49,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from answer import intents
+from device_search import search as search_mod
 from answer import pipeline
 from answer import suggestions
 from api import events
@@ -90,6 +91,10 @@ def warm_up(open_bot, sink=events.stdout_sink) -> dict:
     t = time.perf_counter()
     bot.router.classify("How many deaths has the DreamStation had?")
     times["route"] = time.perf_counter() - t
+    t = time.perf_counter()
+    # built on first use otherwise: several seconds on the first "not found" answer
+    suggestions.starters(bot.index, bot.router)
+    times["starters"] = time.perf_counter() - t
     times = {k: round(v, 2) for k, v in times.items()}
     sink({"event": "startup", "seconds": times})
     return times
@@ -296,11 +301,14 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     @app.get("/api/health")
     def health():
         bot_ = chatbot()
+        meta = getattr(bot_.index, "meta", {})
         return {"status": "ok", "dataset": dataset,
                 "rules_fingerprint": guardrails.rules_fingerprint(),
                 "template_fingerprint": templates.templates_fingerprint(),
                 "intents_fingerprint": intents.intents_fingerprint(),
-                "index_built": getattr(bot_.index, "meta", {}).get("built_at"),
+                "index_built": meta.get("built_at"), "index_version": meta.get("index_version"),
+                "pma_numbers": meta.get("pma_numbers"),
+                "pma_source_modified": meta.get("pma_source_modified"),
                 "model_version": model_version, "accounts": accounts}
 
     starters_cache: dict = {}
@@ -338,7 +346,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                limit: int = Query(10, ge=1, le=25)):
         limited_search(request)
         index = chatbot().index
-        hits = index.search(q, limit=limit)
+        # a PMA number is answered by the PMA list alone: the fuzzy search finds unrelated devices
+        hits = [] if search_mod.DeviceIndex.pma_number(q) else index.search(q, limit=limit)
         return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits],
                 "summary": index.source_summary(hits),      # per FDA source, each record once
                 # FDA premarket approvals (PMA) matching the words or the number; [] for an

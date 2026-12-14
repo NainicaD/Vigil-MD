@@ -221,6 +221,9 @@ def decide(candidate: dict, champion: dict, rules: dict,
     for name, tol in rules['tolerance'].items():
         new, old = cand_cmp.get(name), champ_cmp.get(name)
         if new is None or old is None:
+            # not comparable (e.g. missing on one seed, so left out of the mean): say so
+            checks.append((f'{name} not worse by > {tol}', 'WARN',
+                           f'not compared: {new} vs champion {old}{mean_note}'))
             continue
         worse = (new - old) if name in lower else (old - new)
         checks.append((f'{name} not worse by > {tol}', status(worse <= tol),

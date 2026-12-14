@@ -85,9 +85,26 @@ def tune(router: AveragedRouter, val_rows: list[dict]) -> tuple[dict, dict]:
     return thresholds, metrics
 
 
-def build(model_dir: Path, seeds_dir: Path, extra: list[int], val: Path) -> dict:
+def without_seen(val_rows: list[dict], extra: list[int], seed_data: Path) -> list[dict]:
+    """The validation rows no extra seed trained on. Each seed generates its own questions, so
+    seed 13's validation set can hold questions that seeds 14-17 trained on; tuning on those
+    would set the thresholds on questions the members have seen. Same key as the generator's
+    dedup (text, lower case)."""
+    seen = set()
+    for seed in extra:
+        path = seed_data / str(seed) / "train.jsonl"
+        if not path.exists():
+            raise FileNotFoundError(f"{path} missing: the overlap with seed {seed}'s training "
+                                    f"questions cannot be removed (run query_router.seeds)")
+        seen |= {r["text"].lower() for r in generate.read_jsonl(path)}
+    return [r for r in val_rows if r["text"].lower() not in seen]
+
+
+def build(model_dir: Path, seeds_dir: Path, extra: list[int], val: Path,
+          seed_data: Path = seeds.DATA_DIR) -> dict:
     """Moves the single served-seed model to seeds_dir/13 (first run only), averages it with
-    the extra seeds' models and saves the ensemble in model_dir. Returns the new meta."""
+    the extra seeds' models and saves the ensemble in model_dir. Thresholds are tuned on the
+    validation rows no member trained on (without_seen). Returns the new meta."""
     import joblib
     from .predict import QueryRouter  # pylint: disable=import-outside-toplevel
     meta = json.loads((model_dir / "meta.json").read_text())
@@ -110,7 +127,9 @@ def build(model_dir: Path, seeds_dir: Path, extra: list[int], val: Path) -> dict
     # the pickle must name query_router.ensemble, which the chatbot imports.
     from query_router.ensemble import AveragedRouter as Averaged  # pylint: disable=import-outside-toplevel
     router = Averaged([QueryRouter.load(d).pipe for d in dirs])
-    thresholds, val_metrics = tune(router, generate.read_jsonl(val))
+    val_rows = generate.read_jsonl(val)
+    unseen = without_seen(val_rows, extra, seed_data)
+    thresholds, val_metrics = tune(router, unseen)
     single = metas[0]
     out = {**{k: v for k, v in single.items() if k != "ensemble"},
            "thresholds": thresholds, "val_metrics": val_metrics,
@@ -118,6 +137,7 @@ def build(model_dir: Path, seeds_dir: Path, extra: list[int], val: Path) -> dict
                         "member_thresholds": {str(s): m["thresholds"]
                                               for s, m in zip([SERVED_SEED, *extra], metas)},
                         "thresholds_tuned_on": str(val),
+                        "val_rows_dropped_overlap": len(val_rows) - len(unseen),
                         "note": "mean of the members' scores; mlflow_run_id / model_version "
                                 "are the served seed's single model (train.py)"}}
     train.save(router, out, model_dir, encoder=False)

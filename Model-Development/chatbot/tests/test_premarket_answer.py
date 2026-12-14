@@ -106,6 +106,29 @@ def test_a_pma_number_is_a_lookup(question, number):
     assert got is not None and got.kind == intents.PMA_LOOKUP and got.scope == number
 
 
+# The same written forms the search box reads (test_pma_search.test_pma_number_is_read_...)
+PMA_FORMS = [("P150033/S003/A001", "P150033"), ("P150033 supplement 3", "P150033"),
+             ("PMA P150033", "P150033"), ("p150033s003", "P150033"), ("P150033 S003", "P150033")]
+
+
+@pytest.mark.parametrize("text,number", PMA_FORMS)
+def test_chat_and_search_box_read_the_same_pma_forms(text, number):
+    from device_search.search import DeviceIndex
+    assert DeviceIndex.pma_number(text) == number
+    got = intents.detect(f"what is {text}", TODAY)
+    assert got is not None and got.kind == intents.PMA_LOOKUP and got.scope == number
+
+
+@pytest.mark.parametrize("question,kind", [
+    ("How many deaths for devices approved under P150033?", None),   # router: a count question
+    ("K123456 recalls", None),
+    ("compare P150033 and P160054", intents.COMPARE),
+])
+def test_a_number_inside_another_question_does_not_take_it_over(question, kind):
+    got = intents.detect(question, TODAY)
+    assert (got.kind if got else None) == kind
+
+
 @pytest.mark.parametrize("question", ["Is P970003 safe?", "What is a PMA?", "What is product code LZG?"])
 def test_judgement_glossary_and_other_codes_are_not_a_lookup(question):
     got = intents.detect(question, TODAY)

@@ -40,6 +40,8 @@ def problems(health: dict, search: dict, version: str, dataset: str) -> list[str
         out.append(f"dataset {health.get('dataset')!r}, expected {dataset!r}")
     if not health.get("index_built"):
         out.append("the search index reports no build time")
+    if not int(health.get("pma_numbers") or 0):
+        out.append("the search index has no PMAs (built without the pma tables?)")
     if not search.get("hits"):
         out.append(f"search for {SEARCH_QUERY!r} found nothing")
     if health.get("accounts") is False:     # absent on revisions from before accounts existed
