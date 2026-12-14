@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { ENTITY_KINDS, type EntityKind, type PmaHit, type SearchHit } from "../api/types";
 import { KIND_LABEL, formatNumber, formatReports, resultsHeading } from "../lib/format";
+import { decisionLabel } from "../lib/premarket";
 import { paths } from "../routes";
 
 export const NO_RESULTS_MESSAGE = "Nothing found. Try the brand name, the company or the 3-letter product code.";
@@ -65,7 +66,8 @@ export function SearchResults({ hits, pma = [], onOpen }: { hits: SearchHit[]; p
 function PmaItem({ pma: p, onOpen }: { pma: PmaHit; onOpen?: () => void }) {
   const facts = [
     p.applicant,
-    p.decision_date ? `approved ${p.decision_date.slice(0, 10)}` : null,
+    // the decision, as on the PMA page: a withdrawn PMA is not "approved"
+    [decisionLabel(p.decision_code), p.decision_date?.slice(0, 10)].filter(Boolean).join(" ") || null,
     `${formatNumber(p.supplements)} ${p.supplements === 1 ? "supplement" : "supplements"}`,
   ].filter(Boolean);
   return (
