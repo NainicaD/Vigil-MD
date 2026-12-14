@@ -16,7 +16,8 @@ DEV = test_answer.DEV
 
 class FakeSearchIndex(test_answer.FakeIndex):
     """FakeIndex plus search() and meta, as DeviceIndex has."""
-    meta = {"built_at": "2026-11-09T06:00:00"}
+    meta = {"built_at": "2026-11-09T06:00:00", "index_version": "6", "pma_numbers": "1755",
+            "pma_source_modified": "2026-12-13T05:00:00+00:00"}
 
     def search(self, text, limit=10):
         del text
@@ -48,6 +49,8 @@ def test_health_reports_fingerprints_and_runs_no_query():
     from answer import intents
     assert body["intents_fingerprint"] == intents.intents_fingerprint()
     assert "model_version" in body
+    assert body["index_version"] == "6" and body["pma_numbers"] == "1755"
+    assert body["pma_source_modified"].startswith("2026-12-13")
     assert not bq.calls
 
 
@@ -59,13 +62,20 @@ def test_published_version_comes_from_the_manifest(tmp_path):
     assert api.published_version(tmp_path) is None
 
 
+def test_the_approved_model_version_comes_from_the_manifest(tmp_path):
+    (tmp_path / "manifest.json").write_text('{"version": "x-1", "approved_model_version": 15}')
+    assert api.published_version(tmp_path, field="approved_model_version") == "15"
+    (tmp_path / "manifest.json").write_text('{"version": "x-1"}')           # older manifest
+    assert api.published_version(tmp_path, field="approved_model_version") is None
+
+
 def test_search_returns_the_contract_fields_only():
     c, bq = client()
     r = c.get("/api/search", params={"q": "dreamstation"})
     assert r.status_code == 200
     hit = r.json()["hits"][0]
     assert set(hit) == set(api.HIT_FIELDS) and hit["entity_id"] == DEV
-    assert set(r.json()) == {"query", "hits", "summary"}
+    assert set(r.json()) == {"query", "hits", "summary", "pma"}
     assert not bq.calls                       # local index, no BigQuery
 
 
@@ -83,6 +93,14 @@ def test_entity_page_has_no_sql_in_its_sources():
     assert body["entity"]["id"] == DEV and body["counts"]["total_reports"] == 2146
     assert body["sources"] and all(set(s) == {"query", "tables"} for s in body["sources"])
     assert "SELECT" not in r.text and "@entity_id" not in r.text
+
+
+def test_entity_page_has_its_premarket_section():
+    c, bq = client(fake=test_query_layer.FakeClient(
+        rows={**test_answer.ROWS, "premarket": test_query_layer.PREMARKET_ROWS}))
+    body = c.get(f"/api/entity/device/{DEV}").json()
+    assert body["premarket"]["total"] == 2 and body["premarket"]["shown"][0]["submission_number"] == "P970003"
+    assert body["premarket"]["shown"][0]["decision_date"] == "1997-06-01"
 
 
 def test_unknown_entity_kind_is_404_json():

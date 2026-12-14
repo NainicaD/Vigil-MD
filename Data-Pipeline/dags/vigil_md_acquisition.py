@@ -50,7 +50,7 @@ LOAD_DAG_ID = "vigil_md_load"          # started by trigger_load
 if str(REPO) not in sys.path:          # for scripts.acquisition.gudid_release
     sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # dags/ (shared modules)
-from vigil_helpers import alert_on_failure, run_script  # noqa: E402,F401  (shared, issue #14)
+from vigil_helpers import alert_on_failure, run_script, send_email  # noqa: E402,F401  (shared, issue #14)
 
 default_args = {
     "owner":            "nainica",
@@ -142,6 +142,30 @@ def check_manifest(**context):
         else:
             log.info("%s unchanged: %s", endpoint, new_date)
 
+    # PMA is checked only after its first full load (vigil_md_full_load, sources ["pma"],
+    # refetch on) is complete: the export date is saved at the fetch, the partition state only
+    # after the RAW load commits. Without both the incremental fetch would fail every day, so
+    # PMA is skipped, and an e-mail says so every run until the full load is done.
+    pma = device.get("pma")
+    has_date = "openfda_pma_export_date" in state
+    loaded = has_date and bucket.blob("manifests/partitions/pma.json").exists()
+    if not pma:
+        log.warning("openFDA's download index lists no device.pma: PMA not checked this run")
+    elif loaded:
+        if pma["export_date"] != state["openfda_pma_export_date"]:
+            log.info("pma changed: %s → %s", state["openfda_pma_export_date"], pma["export_date"])
+            changed.append("pma")
+        else:
+            log.info("pma unchanged: %s", pma["export_date"])
+    else:
+        why = ("its export date is saved but its RAW load never finished (no "
+               "manifests/partitions/pma.json)" if has_date
+               else "no openfda_pma_export_date in the manifest state")
+        msg = (f"PMA is not loaded ({why}): skipped. Run vigil_md_full_load with sources "
+               f"[\"pma\"] and refetch on once.")
+        log.warning(msg)
+        send_email("Vigil MD: PMA not loaded", f"<p>{msg}</p>")
+
     # Also check GUDID via NLM's RSS feed (same picker as the fetch). If NLM cannot be reached
     # (timeout, connection error, HTTP error such as 504), GUDID counts as unchanged for this run
     # and the openFDA sources still load; the state is not touched, so the next run checks again.
@@ -228,6 +252,7 @@ def log_summary(**context):
         "recall":      "raw/recall/",
         "maude_event": "raw/event/",
         "gudid":       "raw/gudid/",
+        "pma":         "raw/pma/",
     }
 
     total_files = 0
@@ -282,7 +307,7 @@ with DAG(
     # ── Fetch ─────────────────────────────────────────────────────────────────
     #from airflow.utils.task_group import TaskGroup
 
-        # ── Fetch (4 parallel tasks) ──────────────────────────────────────────────
+        # ── Fetch (5 parallel tasks) ──────────────────────────────────────────────
     with TaskGroup("fetch", dag=dag) as fetch_group:
         fetch_enforcement = PythonOperator(
             task_id="fetch_enforcement",
@@ -307,6 +332,12 @@ with DAG(
             python_callable=fetch_one_source,
             op_kwargs={"source": "gudid"},
             retries=5,
+        )
+        fetch_pma = PythonOperator(
+            task_id="fetch_pma",
+            python_callable=fetch_one_source,
+            op_kwargs={"source": "pma"},
+            retries=3,
         )
 
     # ── Validate ──────────────────────────────────────────────────────────────

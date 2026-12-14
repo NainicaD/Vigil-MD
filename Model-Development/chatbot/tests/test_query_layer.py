@@ -19,7 +19,8 @@ INJECTION = "x'; DROP TABLE maude; --"
 TABLE_TO_QUERY = {"entity_catalog": "catalog", "entity_counts": "counts",
                   "entity_problems": "problems", "entity_recalls": "recalls",
                   "entity_reports": "narrative_candidates", "maude_text": "narrative_texts",
-                  "device_catalog": "device_details", "entity_possible_reports": "possible_devices"}
+                  "device_catalog": "device_details", "entity_possible_reports": "possible_devices",
+                  "entity_premarket": "premarket"}
 
 
 def name_of(sql):
@@ -469,3 +470,82 @@ def test_table_dates_are_remembered_then_refreshed():
     now[0] = 300.0
     b.data_as_of(["entity_counts"])
     assert client.table_calls == 3                  # refreshed
+
+
+# ── premarket submissions (website pages only) ──────────────────────────────
+
+PREMARKET_ROWS = [
+    {"matched_by": "udi", "kind": "pma", "submission_number": "P970003", "cited_supplements": ["S050"],
+     "udis": 3, "in_fda_data": True, "device_name": "PACEMAKER", "decision_code": "APPR",
+     "decision_date": dt.date(1997, 6, 1), "supplements": 120, "total": 2, "pma_total": 1},
+    {"matched_by": "udi", "kind": "510k", "submission_number": "K123456", "cited_supplements": [],
+     "udis": 1, "in_fda_data": None, "device_name": None, "decision_code": None,
+     "decision_date": None, "supplements": None, "total": 2, "pma_total": 1},
+]
+
+
+def test_premarket_query_reads_one_partition_pmas_first():
+    q = queries.premarket(T, "device", "dev:1")
+    queries.assert_read_only(q.sql)
+    assert "FROM `p.vigil_md_test.entity_premarket`" in q.sql and queries.ENTITY_FILTER in q.sql
+    assert "ORDER BY kind != 'pma', decision_date DESC" in q.sql
+    assert q.params["limit"] == ("INT64", config.MAX_PREMARKET) and q.tables == ("entity_premarket",)
+
+
+def test_premarket_query_binds_the_entity_never_pastes_it():
+    q = queries.premarket(T, "manufacturer", INJECTION)
+    assert INJECTION not in q.sql and q.params["entity_id"] == ("STRING", INJECTION.strip())
+
+
+def test_device_page_has_premarket_when_asked():
+    client = FakeClient(rows={"catalog": [{"title": "X", "subtitle": "Y", "product_codes": []}],
+                              "premarket": PREMARKET_ROWS})
+    out = summary.device_summary(backend(client), "device", "dev:1", Budget(), premarket=True)
+    pre = out["premarket"]
+    assert pre["total"] == 2 and pre["pma_total"] == 1 and len(pre["shown"]) == 2
+    assert "total" not in pre["shown"][0] and "pma_total" not in pre["shown"][0]
+    assert "510(k)" in pre["note"] and "does not" in pre["note"]       # no PMA is not "unapproved"
+    assert "premarket" in [s["query"] for s in out["sources"]]
+
+
+def test_premarket_is_left_out_for_the_chatbot():
+    client = FakeClient()
+    out = summary.device_summary(backend(client), "device", "dev:1", Budget())
+    assert "premarket" not in out and "premarket" not in [n for n, _ in client.calls]
+
+
+class NoPremarketTable(FakeClient):
+    """A dataset without entity_premarket (before the PMA rollout, or vigil_md_dev)."""
+    def get_table(self, table_id):
+        if table_id.endswith(".entity_premarket"):
+            from google.api_core.exceptions import NotFound
+            raise NotFound(table_id)
+        return super().get_table(table_id)
+
+
+def test_a_dataset_without_the_table_still_shows_the_page():
+    client = NoPremarketTable()
+    out = summary.device_summary(backend(client), "product_code", "LZG", Budget(), premarket=True)
+    assert out["premarket"] is None and out["entity"]["found"] is False
+    assert "premarket" not in [n for n, _ in client.calls]
+
+
+def test_has_table_is_remembered():
+    class Counting(NoPremarketTable):
+        n = 0
+
+        def get_table(self, table_id):
+            Counting.n += 1
+            return super().get_table(table_id)
+    now = [0.0]
+    b = BigQueryBackend(project="p", dataset="d", client=Counting(), clock=lambda: now[0])
+    assert b.has_table("entity_premarket") is False and b.has_table("entity_premarket") is False
+    assert b.has_table("entity_counts") is True and Counting.n == 2
+    now[0] += 10_000                                          # after the TTL: asked again
+    assert b.has_table("entity_premarket") is False and Counting.n == 3
+
+
+@pytest.mark.parametrize("kind", config.ENTITY_TYPES)
+def test_every_entity_type_has_a_premarket_note(kind):
+    assert summary.summarize_premarket(kind, [])["note"]
+    assert summary.summarize_premarket(kind, [])["total"] == 0

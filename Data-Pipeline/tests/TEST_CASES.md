@@ -31,11 +31,11 @@ The warehouse conversion tests need `ijson`. It is installed in `~/.venvs/vigil-
 | `test_fakes.py` | The shared test fakes and the Logstash guard | 13 | pass |
 | `test_convert.py` | zip → `{"payload": record}` NDJSON (openFDA JSON, GUDID XML) | 17 | pass |
 | `test_gudid_convert.py` | GUDID: download once, keep the zip, convert locally | 8 | pass |
-| `test_fetch_incremental.py` | `fetch_sources.py` incremental mode | 29 | pass |
+| `test_fetch_incremental.py` | `fetch_sources.py` incremental mode | 34 | pass |
 | `test_unzip_to_ndjson.py` | Unzip step and `--scope all` file list | 20 | pass |
 | `test_load_raw_to_bq.py` | Idempotent RAW load into BigQuery (mocked) | 23 | pass |
-| `test_schemas.py` | Warehouse table definitions | 32 | pass |
-| `test_build_staging.py` | STAGING SQL (flatten, cast, dedup) | 30 | pass |
+| `test_schemas.py` | Warehouse table definitions | 45 | pass |
+| `test_build_staging.py` | STAGING SQL (flatten, cast, dedup) | 38 | pass |
 | `test_merge_prod.py` | MERGE into PROD and `--rebuild` | 33 | pass |
 | `dags/test_warehouse_dags.py` | `vigil_md_acquisition` → `vigil_md_load` trigger, `vigil_md_load`, `vigil_md_full_load` | 62 | pass |
 | `test_bias_slices.py` | Bias slice analysis of PROD (read-only SQL, statistics, outputs) | 37 | pass |
@@ -43,7 +43,8 @@ The warehouse conversion tests need `ijson`. It is installed in `~/.venvs/vigil-
 | `dags/test_vigil_helpers.py` | Shared DAG helpers: live logs, kill on stop, alert names failed tasks | 23 | pass |
 | `test_build_maude_events.py` | MAUDE event tables: staging, problems, text (SQL, cost guard, filter) | 31 | pass |
 | `test_build_summaries.py` | Daily summary tables: SQL, partitioning, build order, rebuild only what changed, cost guard, model links in `entity_reports` (`link_method`, `udi` wins) and `entity_counts` (`model_reports`) only with `--model-links` and when the link table exists, possible matches (a reported device under two or more site devices) in `entity_possible_reports` and `entity_counts.possible_reports`, never in a total, estimate goes on past an input in an older layout | 75 | pass |
-| `test_build_links.py` | Exact link tables and the `links` view: SQL, allowed datasets, checks, rebuild only what changed, cost guard, the view keeps the model links once their table exists | 25 | pass |
+| `test_build_links.py` | Exact link tables and the `links` view: SQL, allowed datasets, checks, rebuild only what changed, cost guard, the view keeps the model links once their table exists; PMA links (supplement first, then the original approval), skipped while their inputs are missing | 33 | pass |
+| `test_build_premarket.py` | Premarket side tables (`gudid_premarket`, `recall_premarket`): SQL columns and sources, one RAW partition, only its own table replaced, number cleaning on the FDA formats, checks (exit 3), empty partition leaves the table, cost guard | 21 | pass |
 | `test_load_model_links.py` | Model links: default dataset `vigil_md_dev`, allowed datasets, delete scope (incremental vs `--full`), rollback on duplicate pairs, checks (exit 3), the ELK records `matching_run_metrics` (with storage sizes) and `matching_chunk_scored`, the `model_version` table label after a clean load, one inferred link per reported device and site device (`QUALIFY ... PARTITION BY left_id, site device`; the old rule without `device_catalog`), `--reuse-load-table` (scope = the load table's reported devices, no upload, refuses `--links`/`--full`), `--count-possible` (read-only, priced first), the check's cap | 39 | pass |
 | `test_setup_kibana.py` | `elk/kibana/setup_kibana.py`: every Lens panel consistent, panels cover runs, chunks, UDI check, failures, containers and alerts; rules are ES queries to the alerts index; API call order (connector before rules, failed import stops) | 17 | pass |
 | `dags/test_retrain_trigger.py` | The retraining trigger: when to retrain (precision below 0.90, drift above 0.2, the same levels as the Kibana alerts; not in the warning band), the 7-day limit, the dispatch body (and that its inputs exist in the workflow; a test package); the GitHub calls (errors name the HTTP status, never the token; token in the header only); started / held back / not needed / no token fails the task, with the e-mail and the ELK record; `decide_retrain` and `check_drift` read their reports; no retry, and `check_drift` never holds up the load | 29 | not run here (needs the Airflow container) |
@@ -168,6 +169,7 @@ Runs only with `-m integration`, and needs `google-cloud-storage` and credential
 | `test_maude_files_not_empty` | 1 | At least 30 MAUDE zips, none empty |
 | `test_gudid_folder_exists` | 1 | GUDID folder has files |
 | `test_gudid_file_is_large` | 1 | GUDID zips total over 100 MB |
+| `test_pma_file_present_once_loaded` | 1 | After PMA's first full load: a non-empty PMA zip for the saved export date (passes, without a skip, before that) |
 | `test_manifest_state_exists` | 1 | `manifests/manifest_state.json` exists |
 | `test_manifest_has_all_export_dates` | 1 | The manifest records every export date |
 
@@ -219,6 +221,7 @@ The fakes model google-cloud-storage 3.14. A fake that did not hid a real bug (`
 | `test_missing_partition_state_raises`, `test_empty_pending_writes_nothing`, `test_pending_and_partition_state_paths` | State helpers |
 | `test_gudid_*` (6) | GUDID: converted pending entry, same snapshot not downloaded, `unchanged_content`, `unchanged_hash`, dry run, full mode does not convert |
 | `test_main_incremental_checks_all_state_before_any_download`, `test_main_incremental_new_partition_writes_pending`, `test_main_full_mode_never_reads_partition_state`, `test_main_keeps_every_manifest_state_key` (2) | `main()` orchestration; `manifest_state.json` keeps every key |
+| `test_pma_full_mode_first_load_saves_its_export_date`, `test_pma_incremental_new_file_is_pending`, `test_pma_incremental_without_partition_state_raises_before_download`, `test_pma_missing_from_the_openfda_manifest_raises`, `test_other_sources_never_touch_the_pma_state` | PMA: first full load saves `openfda_pma_export_date` and keeps the other keys; incremental pending entry; fails before any download without state or without `device/pma` in the openFDA manifest; other sources leave PMA alone |
 
 ## 13. `test_unzip_to_ndjson.py`: unzip step (FakeBucket, fake_gcp)
 
@@ -244,8 +247,10 @@ The fakes model google-cloud-storage 3.14. A fake that did not hid a real bug (`
 
 | Test | What it checks |
 |---|---|
-| `test_sixteen_tables` | 4 raw, 5 staging, 6 prod, 1 load_log (incl. the 3 MAUDE event tables) |
-| `test_cluster_and_partition_fields_are_columns` (16), `test_merge_keys_are_staging_and_prod_columns` (4) | Every cluster, partition and merge key field exists; staging/prod cluster on the merge key |
+| `test_nineteen_tables` | 5 raw, 6 staging, 7 prod, 1 load_log (incl. the 3 MAUDE event tables and the PMA tables) |
+| `test_no_suffix_gives_the_real_dataset_names`, `test_suffix_renames_every_warehouse_dataset`, `test_bad_suffix_is_refused` (5) | `VIGIL_DATASET_SUFFIX`: unset or empty = the real datasets; `_pmadev` renames all four; malformed values are refused |
+| `test_pma_merge_key_and_partition` | PMA key `source_record_id`, PROD partitioned by decision date |
+| `test_cluster_and_partition_fields_are_columns` (19), `test_merge_keys_are_staging_and_prod_columns` (5) | Every cluster, partition and merge key field exists; staging/prod cluster on the merge key |
 | `test_raw_and_staging_require_a_partition_filter`, `test_prod_partitioning`, `test_gudid_merge_key_is_public_device_record_key` | Partitioning rules; GUDID key |
 | `test_protected_tables_are_refused` (2) | `vigil_md_processed.*` and `*_sample` are refused |
 | `test_create_tables_print_only_makes_no_gcp_call` | `create_tables.py --print-only` |
@@ -255,8 +260,9 @@ The fakes model google-cloud-storage 3.14. A fake that did not hid a real bug (`
 
 | Test | What it checks |
 |---|---|
-| `test_source_sql_is_valid`, `test_insert_columns_match_schemas`, `test_reads_one_raw_partition_and_writes_one_staging_partition`, `test_dedup_and_null_key_filter`, `test_statement_order`, `test_record_hash_covers_business_columns_only` (4 each) | Per source: columns = `schemas.py`, one partition in and out, dedup on the merge key, null keys dropped, order, hash on business columns only |
+| `test_source_sql_is_valid`, `test_insert_columns_match_schemas`, `test_reads_one_raw_partition_and_writes_one_staging_partition`, `test_dedup_and_null_key_filter`, `test_statement_order`, `test_record_hash_covers_business_columns_only` (5 each) | Per source: columns = `schemas.py`, one partition in and out, dedup on the merge key, null keys dropped, order, hash on business columns only |
 | `test_maude_keeps_reports_without_devices` | Empty `device[]` keeps one row |
+| `test_pma_key_is_pma_number_plus_supplement` | PMA key = `pma_number` + `supplement_number`; FDA's `1900-01-01` dates become NULL |
 | `test_validator_rejects_bad_sql` (3) | Missing partition filter, missing column, missing raw-table token |
 | `test_empty_raw_partition_runs_no_script`, `test_staging_script_runs_after_the_count` | `main()`: empty day → no script; counts in the summary |
 
@@ -280,7 +286,7 @@ Skipped when Airflow isn't installed. No `dag.test()`: the tasks call real scrip
 | `test_all_warehouse_dags_parse` | The 3 DAGs load with no import errors |
 | `test_acquisition_schedule_is_unchanged`, `test_acquisition_branch_targets`, `test_acquisition_trigger_rules`, `test_acquisition_has_no_warehouse_tasks`, `test_fetch_one_source_uses_incremental_mode` | Acquisition DAG: schedule, branch targets (`trigger_load`), trigger rules, no loading tasks left, incremental fetch |
 | `test_trigger_load_starts_the_loading_dag_once` | `trigger_load` starts `vigil_md_load` with `conf={"ingest_date": "{{ ds }}"}`, a fixed run id and `skip_when_already_exists`, so a retried acquisition does not load twice |
-| `test_branch_*` (5) | `check_manifest`: changed sources only, new GUDID snapshot, pending files only (→ `trigger_load`), no update; a feed without a dated GUDID release raises (issue #6) |
+| `test_branch_*` (8) | `check_manifest`: changed sources only, new GUDID snapshot, pending files only (→ `trigger_load`), no update; a feed without a dated GUDID release raises (issue #6); PMA is skipped until its first full load, then fetched when its export date changes; no PMA entry in the openFDA manifest is fine |
 | `test_an_unreachable_gudid_feed_*` (4) | `check_manifest`: NLM's feed times out or answers HTTP 504 → GUDID counts as unchanged, the openFDA changes are still fetched (issue #19) |
 | `test_log_summary_counts_only_the_newest_export` | `log_summary` counts the newest export folder per source, not older versions (issue #9) |
 | `test_load_dag_is_triggered_only`, `test_load_dag_chain` (4) | Loading DAG: no schedule, `max_active_runs=1`, 4 chains in pool `vigil_warehouse`, each chain → alert |
@@ -349,7 +355,9 @@ The SQL is checked as text; `run()` uses a `FakeClient` that returns canned rows
 | `test_device_id_matches_the_chatbot_search_index`, `test_brand_key_uses_the_search_index_normalization` | Same device id and name normalization as the chatbot's search index |
 | `test_only_reported_devices_under_one_site_device_are_confident_model_links`, `test_possible_matches_are_reported_devices_under_two_or_more_site_devices`, `test_a_possible_match_already_confident_on_that_device_is_left_out`, `test_without_model_links_the_possible_table_is_empty_with_the_same_columns`, `test_counts_keep_possible_matches_out_of_the_headline` | Confident model links vs possible matches: one site device → `entity_reports`; two or more → `entity_possible_reports` with the other devices, not when the report is already confident on that device; counts and catalog totals leave them out |
 | `test_reports_count_once_per_entity`, `test_device_reports_come_from_exact_udi_links`, `test_problem_terms_are_parameters_and_ranked`, `test_device_recalls_need_a_shared_product_code_and_the_name_in_the_text`, `test_catalog_totals_come_from_entity_counts` | Counting and matching rules |
-| `test_only_tables_whose_inputs_changed_are_rebuilt` (6), `test_missing_summary_tables_and_their_dependents_are_built` | Recall-only day → `entity_recalls`; MAUDE day → 5 tables; new GUDID → all |
+| `test_only_tables_whose_inputs_changed_are_rebuilt` (8), `test_missing_summary_tables_and_their_dependents_are_built` | Recall-only day → `entity_recalls`; MAUDE day → 5 tables; new GUDID → all; PMA or `gudid_premarket` change → `entity_premarket` |
+| `test_premarket_device_rows_come_from_the_gudid_records_of_the_device`, `test_premarket_pma_rows_take_the_original_approval_and_count_supplements` | `entity_premarket`: device rows from the device's UDIs in `gudid_premarket`, one per device and number; PMA rows with the original approval (first supplement when there is none) and the supplement count; only PMA numbers joined to `pma` |
+| `test_premarket_is_skipped_until_its_inputs_exist`, `test_premarket_is_skipped_by_if_changed_and_estimate_too`, `test_premarket_is_built_once_its_inputs_exist` | Without `pma` / `gudid_premarket` (before the rollout, `vigil_md_dev`) the other tables build and `entity_premarket` is skipped with a note, also with `--if-changed` and `--estimate-only`; built once both exist |
 | `test_build_reads_model_links_only_when_their_table_exists`, `test_without_the_flag_model_links_are_ignored_even_when_their_table_exists`, `test_without_the_flag_a_new_load_of_model_links_rebuilds_nothing`, `test_print_only_shows_the_model_link_part_only_with_the_flag` | The switch: without `--model-links` the link table is neither read nor a reason to rebuild, so prod device counts stay UDI-only until the chatbot that labels model links is deployed |
 | `test_estimate_marks_a_table_whose_input_has_an_old_layout_and_goes_on`, `test_a_dry_run_error_still_stops_a_real_build`, `test_a_dry_run_error_without_an_input_rebuilt_first_still_stops_the_estimate` | `--estimate-only` prints `n/a` for a table whose input summary table is still in an older layout (entity_counts before entity_reports has `link_method`) and prices the rest; a real build and any other dry-run error still stop |
 | `test_build_creates_every_table_in_order`, `test_if_changed_*` (3), `test_stops_before_passing_the_budget`, `test_duplicate_device_ids_stop_the_build`, `test_estimate_only_creates_nothing`, `test_print_only_makes_no_gcp_call` | `main()`: order, skips, budget stop (exit 2), duplicate-id stop (exit 3), no writes in estimate and print modes |
@@ -365,6 +373,8 @@ Plus 5 DAG tests in `dags/test_warehouse_dags.py`: `build_summaries` runs after 
 | `test_create_writes_only_its_link_table_in_the_dataset`, `test_unknown_or_protected_targets_are_refused` | Only a link table is written, never DELETE/INSERT/MERGE; RAW, staging and ops are refused |
 | `test_view_shows_every_link_table_with_the_same_columns`, `test_check_counts_both_sides_and_duplicates`, `test_check_problems` (4) | The view unions every link table; the check counts links, duplicates and unlinked records on both sides |
 | `test_only_link_tables_older_than_a_source_are_rebuilt` (4) | `--if-changed`: rebuilt when enforcement or recall is newer, or the table is missing |
+| `test_link_tables_with_a_missing_input_are_skipped`, `test_pma_links_wait_for_their_inputs_and_stay_out_of_the_view`, `test_all_link_tables_are_built_once_their_inputs_exist` | PMA links before and after their inputs exist: skipped with a warning and left out of the view, then built |
+| `test_pma_links_prefer_the_cited_supplement_then_the_original` (2), `test_pma_link_check_counts_only_pma_numbers_on_the_left` | PMA link SQL and its check |
 | `test_build_creates_the_table_then_the_view`, `test_if_changed_*` (2), `test_stops_before_passing_the_budget`, `test_every_job_has_a_billing_cap`, `test_a_failed_check_stops_before_the_view`, `test_estimate_only_creates_nothing`, `test_print_only_makes_no_gcp_call` | `main()`: order, skips, budget stop (exit 2), check stop before the view (exit 3), no writes in estimate and print modes |
 
 Plus 4 DAG tests in `dags/test_warehouse_dags.py`: `build_links` runs after every chain with trigger rule `all_done` in the warehouse pool, feeds the alert, and uses `--if-changed` daily but not in the full load.

@@ -20,7 +20,7 @@ def make_cfg():
 
 
 def make_profile(cfg, rows=40299, **overrides):
-    p = {"rows_total": rows, "future_dates": 0, "before_1970": 0}
+    p = {"rows_total": rows, "future_dates": 0, "before_min_date": 0}
     for col in cfg["null_baseline_pct"]:
         p[f"miss__{col}"] = 0
         if col != cfg["date_column"]:
@@ -132,6 +132,14 @@ def test_volume_drop_limits():
     assert one(cs.evaluate_volume(make_cfg(), 39000, prev), "volume").status == cs.PASS   # -2.5%
     assert one(cs.evaluate_volume(make_cfg(), 30000, prev), "volume").status == cs.WARN   # -25%
     assert one(cs.evaluate_volume(make_cfg(), 15000, prev), "volume").status == cs.FAIL   # -62%
+
+
+def test_pma_volume_limits_are_tight_for_a_full_file():
+    cfg = copy.deepcopy(check_config.CHECKS["pma"])
+    prev = {"rows_total": 57624, "ingest_date": "2026-12-13"}
+    assert one(cs.evaluate_volume(cfg, 57000, prev), "volume").status == cs.PASS   # -1.1%
+    assert one(cs.evaluate_volume(cfg, 56000, prev), "volume").status == cs.WARN   # -2.8%
+    assert one(cs.evaluate_volume(cfg, 54000, prev), "volume").status == cs.FAIL   # -6.3%
 
 
 def test_volume_growth_is_not_flagged():
@@ -453,3 +461,19 @@ def test_summary_and_format():
     results = [cs.Result("a", cs.PASS, "1", "2"), cs.Result("b", cs.FAIL, "3", "4", "why")]
     assert cs.summary(results) == "1 pass, 0 warn, 1 fail"
     assert "FAIL" in cs.format_results(results) and "[why]" in cs.format_results(results)
+
+def test_date_floor_is_1970_unless_the_source_sets_min_date():
+    """PMA approvals go back to 1960, so PMA counts dates as bad only before 1950."""
+    assert "< DATE '1970-01-01') AS before_min_date" in cs.render_profile_sql(STG, make_cfg())
+    cfg = make_cfg()
+    cfg["min_date"] = "1950-01-01"
+    assert "< DATE '1950-01-01') AS before_min_date" in cs.render_profile_sql(STG, cfg)
+    assert check_config.CHECKS["pma"]["min_date"] == "1950-01-01"
+    assert all("min_date" not in c for s, c in check_config.CHECKS.items() if s != "pma")
+
+
+def test_bad_min_date_is_refused():
+    cfg = make_cfg()
+    cfg["min_date"] = "1950"
+    with pytest.raises(ValueError, match="min_date"):
+        cs.render_profile_sql(STG, cfg)

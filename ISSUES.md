@@ -6,7 +6,7 @@ READMEs describe what is built and how it works; anything still open is listed h
 - Data pipeline issue history (numbered, with fixes): [`Data-Pipeline/docs/issue.md`](Data-Pipeline/docs/issue.md)
 - Data pipeline changes: [`Data-Pipeline/CHANGELOG.md`](Data-Pipeline/CHANGELOG.md)
 
-Last reviewed: 2026-12-05.
+Last reviewed: 2026-12-13.
 
 ---
 
@@ -37,6 +37,7 @@ Last reviewed: 2026-12-05.
 | Device search decides which entries a comparison uses | "AirSense 10" matches third-party filters; "Omnipod 5 vs t:slim X2" resolves to product code QFG | Better splitting of names that contain numbers |
 | Answers that query BigQuery for two devices are slow on Cloud Run | 8 to 21 s measured on 2 Dec (comparisons, some device answers) | Check `latency_ms` in the router events; cache or combine the queries |
 | Whole-answer evaluation (`answer/evaluate.py`) not re-run with router B | The 87.5% end-to-end figure is from the earlier router | Re-run it |
+| Router drift alert (GitHub issue, Dec 2026): question words PSI 2.10, refusal share 0.34 → 0.13 | The drift baseline is the hand-written test set (36% advice questions), not real traffic, so normal short questions look like drift | Real-traffic baseline built on 2026-12-13 (274 events, 28 days, approved model 15): replace `monitoring/baseline.json` on `main`, then close the issue. Rebuild again after the next router goes live (200 of its events) |
 | The router is not retrained automatically (by design) | Router drift opens a GitHub issue for review instead | None planned: real questions need a human review before they become training data |
 
 ### Website, accounts and deployment

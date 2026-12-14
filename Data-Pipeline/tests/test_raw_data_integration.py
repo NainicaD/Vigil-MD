@@ -137,6 +137,23 @@ def test_gudid_file_is_large(gcs_client, manifest_state):
         f"GUDID file too small: {total_size / 1e6:.1f} MB"
 
 
+# ── PMA ───────────────────────────────────────────────────────────────────────
+
+def test_pma_file_present_once_loaded(gcs_client, manifest_state):
+    """Checked only after PMA's first full load saved its export date. Before that the daily
+    run does not fetch PMA (vigil_md_acquisition.check_manifest), so there is nothing to check.
+    Not a skip: the acquisition DAG counts a skipped check as a failure."""
+    export_date = manifest_state.get("openfda_pma_export_date")
+    if not export_date:
+        return
+    blobs = list(gcs_client.list_blobs(BUCKET, prefix=f"raw/pma/{export_date}/pma/"))
+    zips = [b for b in blobs if b.name.endswith(".zip")]
+    assert zips, f"No PMA zip under raw/pma/{export_date}/pma/"
+    # the full export is about 21 MB (2026-12); a cut-off download is much smaller
+    total_size = sum(b.size for b in zips)
+    assert total_size > 10 * 1024 * 1024, f"PMA file too small: {total_size / 1e6:.1f} MB"
+
+
 # ── Manifest state ────────────────────────────────────────────────────────────
 
 def test_manifest_state_exists(gcs_client):

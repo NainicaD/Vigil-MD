@@ -20,8 +20,9 @@ Inspired by Kramer et al. (2012), *Security and Privacy Qualities of Medical Dev
 | Device Recall | https://open.fda.gov/apis/device/recall/ | Recall details and corrective actions | Weekly |
 | MAUDE | https://open.fda.gov/apis/device/event/ | Adverse event and malfunction reports | Quarterly files |
 | GUDID | https://accessgudid.nlm.nih.gov/download | Canonical device identifiers | Monthly |
+| PMA | https://open.fda.gov/apis/device/pma/ | Premarket approvals (class III devices) and their supplements | Weekly |
 
-Scope: all device types; MAUDE 2016–2026. Enforcement, recall and GUDID are loaded in full. The only reliable common key is the UDI device identifier (UDI-DI): every GUDID record has one, and only part of MAUDE does.
+Scope: all device types; MAUDE 2016–2026. Enforcement, recall, GUDID and PMA are loaded in full. The only reliable common key is the UDI device identifier (UDI-DI): every GUDID record has one, and only part of MAUDE does.
 
 ---
 
@@ -241,6 +242,7 @@ Defined in one place: [`scripts/warehouse/schemas.py`](scripts/warehouse/schemas
 | recall | `source_record_id` (= `product_res_number`) | |
 | maude | `source_record_id` (= `mdr_report_key`) + `device_seq` | One row per device in `device[]`. A report with no devices keeps one row (`device_seq` 0). |
 | gudid | `source_record_id` (= `publicDeviceRecordKey`) | `udi_di` = the Primary `deviceId`. |
+| pma | `source_record_id` (= `pma_number` + `supplement_number`, e.g. `P040036S032`; `P040036` for the original approval) | Unique in the 2026-12-07 export (57,624 records). |
 
 Rows with a NULL merge key are not staged (a warning with the count is logged). RAW keeps them.
 
@@ -256,6 +258,9 @@ PROD `maude.udi_di` is the **last UDI-DI FDA published**: when a later export bl
 | recall | `source`, `source_record_id`, `link_key`, `res_event_number`, `manufacturer_name_raw`, `manufacturer_name_norm`, `device_name_raw`, `product_code`, `reason_text`, `scope_text`, `record_date`, `recall_status`, `root_cause`, `action` |
 | maude | `source`, `source_record_id`, `device_seq`, `manufacturer_name_raw`, `manufacturer_name_norm`, `device_name_raw`, `model_number_raw`, `catalog_number`, `lot_number`, `udi_di`, `product_code`, `record_date`, `event_type`, `adverse_event_flag`, `report_number`; PROD only: `udi_di_removed_at` |
 | gudid | `source`, `source_record_id`, `udi_di`, `manufacturer_name_raw`, `manufacturer_name_norm`, `device_name_raw`, `model_number_raw`, `catalog_number`, `product_codes` (ARRAY), `device_record_status`, `publish_date`, `distribution_status` |
+| pma | `source`, `source_record_id`, `pma_number`, `supplement_number`, `manufacturer_name_raw` (applicant), `manufacturer_name_norm`, `device_name_raw` (trade name), `generic_name`, `product_code`, `advisory_committee`, `device_class`, `supplement_type`, `supplement_reason`, `decision_code`, `record_date` (decision date), `date_received`, `expedited_review_flag`, `docket_number`, `ao_statement`. FDA's `1900-01-01` ("date unknown") becomes NULL. |
+
+**Development datasets.** `VIGIL_DATASET_SUFFIX=_pmadev` (any `_[a-z0-9_]` ending) makes every warehouse script use `vigil_md_raw_pmadev`, `vigil_md_staging_pmadev`, `vigil_md_prod_pmadev` and `vigil_md_ops_pmadev` instead of the real datasets. Unset (the default), nothing changes. Use it with a separate bucket (`--bucket`) so GCS state and pending manifests stay apart too.
 
 ### MAUDE event tables (problems and narrative text)
 
@@ -316,13 +321,14 @@ MAUDE rows with one of its UDIs, i.e. exact UDI links only), a **product_code**,
 | `entity_problems` | entity × problem term | top 25 device and patient terms by reports (no-information terms left out), plus one `no_harm` row; term lists in [`summary_config.py`](scripts/warehouse/summary_config.py) |
 | `entity_recalls` | entity × recall | class, date, status, product, firm, reason, root cause, action, `first_loaded_at`; `matched_by` = product code, manufacturer, or (device) the device's name in the recall text of one of its product codes |
 | `entity_catalog` | entity | title, company, product codes, top brand names, total reports, deaths, injuries, malfunctions (what a search index needs) |
+| `entity_premarket` | entity × premarket submission | `kind` (pma, 510k, hde, de_novo, other) and `submission_number`: a device's numbers from its GUDID records (`gudid_premarket`, `matched_by` = `udi`, with the supplements they cite and how many of its UDIs cite each); the PMAs of a product code or an applicant name (`pma`, `matched_by` = `product_code` / `manufacturer`). PMA rows carry the original approval's device name, applicant, decision and date, the supplement count and the latest supplement date; `in_fda_data` false = the number is not in openFDA's PMA data. Skipped, with a warning, until `pma` and `gudid_premarket` exist |
 
 - **Daily:** the `build_summaries` task of `vigil_md_load` runs after every source's chain (also
   when one failed) with `--if-changed`: it rebuilds only the tables whose inputs changed since
   they were built (table metadata, free). Recall-only days rebuild `entity_recalls` (about
   0.6 GB); MAUDE days about 11 GB (about 1.25 GB more with model links, for the possible matches);
-  a new GUDID release all seven (about 12 GB). The full load
-  always rebuilds all.
+  a new GUDID release all eight (about 12 GB); a PMA or premarket change only `entity_premarket`
+  (about 0.16 GB). The full load always rebuilds all.
 - **Cost guard:** each statement is dry-run just before it runs; the build stops before passing
   `--max-gb` (30); every job has `maximum_bytes_billed`. A duplicate `device_id` stops it (exit 3).
 - **Checked on `vigil_md_dev`** (2026-11-07, 0.24 GB): counts, top device and patient problems,
@@ -338,6 +344,19 @@ python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --data
 python scripts/warehouse/build_summaries.py --project vigil-md-1792696816 --recreate --yes-recreate
 ```
 
+### Premarket submission numbers (`gudid_premarket`, `recall_premarket`)
+
+Built by [`scripts/warehouse/build_premarket.py`](scripts/warehouse/build_premarket.py), one step
+(`premarket_gudid`, `premarket_recall`) after the merge of each chain in both warehouse DAGs. One
+row per GUDID device or recall and each premarket number it cites (GUDID
+`premarketSubmissions`; recall `pma_numbers` and `k_numbers`): `submission_raw` as FDA wrote it,
+`submission_number` (e.g. `P123456`), `supplement_number` (e.g. `S009`) and `kind` (`pma`, `510k`,
+`hde`, `de_novo`, `other`). Each table is replaced in full from the RAW partition of the day's load
+(a GUDID or recall load holds the whole FDA file); a day without a new file leaves it unchanged.
+The `gudid` and `recall` tables are not changed. Cost: one scan of the day's RAW payload, about
+6.3 GB per GUDID release and 0.9 GB per recall file (dry runs, 2026-12-13). A check fails the step
+(exit 3) when more than 5% of the values are of kind `other`.
+
 ### Exact links
 
 Which records in two sources describe the same thing, by a shared identifier (no ML). Built by
@@ -348,6 +367,8 @@ list: `schemas.LINK_COLUMNS`. This is the warehouse version of the DVC sample st
 | Table or view | One row per | How |
 |---|---|---|
 | `link_enforcement_recall` | enforcement action × recall product | enforcement `recall_number` = recall `product_res_number` (the `link_key` of both). `event_id` and `res_event_number` are compared as a second check (`same_event`) |
+| `link_gudid_pma` | GUDID device × PMA decision it cites | `gudid_premarket` (kind `pma`): `right_id` = the cited supplement's `pma` record (`match_kind` `supplement`), else the original approval (`original`); numbers matching neither get no link |
+| `link_recall_pma` | recall × PMA decision it cites | the same, from `recall_premarket` |
 | `link_maude_gudid_model` | MAUDE row × GUDID device the matching model calls MATCH | [`scripts/warehouse/load_model_links.py`](scripts/warehouse/load_model_links.py), run by the `vigil_md_matching` DAG: `method = 'model'`, `score`, `match_kind`; `link_key`, `event_id` and `same_event` are null |
 | `links` (view) | link | every link table, in one shape: `link_type`, `left_source`/`left_id`, `right_source`/`right_id`, `link_key`, `event_id`, `same_event`, `method` (`exact_id` or `model`), `score` and `match_kind` (null for exact links), `built_at` |
 

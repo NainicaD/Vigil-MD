@@ -14,6 +14,7 @@ import pytest
 from query_router import compare
 from query_router import embed
 from query_router import generate as gen
+from query_router.labels import LABELS
 from query_router.predict import QueryRouter, _steps
 from query_router.train import build_pipeline
 
@@ -77,10 +78,8 @@ def test_the_pickled_step_holds_settings_not_weights(fake):
 def test_embedding_pipelines_fit_and_predict(fake, data, kind):
     rows = data["train"]
     pipe = build_pipeline(C=4.0, model=kind).fit(
-        [r["text"] for r in rows], np.array([[int(l in r["labels"]) for l in
-                                              ("counts", "problems", "recalls", "narratives",
-                                               "identity", "out_of_scope")] for r in rows]))
-    assert pipe.predict_proba(["Was the DreamStation recalled?"]).shape == (1, 6)
+        [r["text"] for r in rows], np.array([[int(l in r["labels"]) for l in LABELS] for r in rows]))
+    assert pipe.predict_proba(["Was the DreamStation recalled?"]).shape == (1, len(LABELS))
 
 
 def test_a_saved_candidate_loads_its_own_encoder(fake, data, tmp_path, monkeypatch):

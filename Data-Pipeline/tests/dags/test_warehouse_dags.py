@@ -18,14 +18,18 @@ from tests.conftest import FakeBucket
 
 ROOT = Path(__file__).resolve().parents[2]
 DAGS = ROOT / "dags"
-SOURCES = ["enforcement", "recall", "maude", "gudid"]
+SOURCES = ["enforcement", "recall", "maude", "gudid", "pma"]
 STEPS = ["unzip", "load_raw", "staging", "merge"]
 LOAD_DAG_STEPS = ["unzip", "load_raw", "staging", "validate", "check", "merge"]
 EVENT_STEPS = ["events_staging", "events_problems", "events_text"]     # MAUDE only, after merge
 
 
+PREMARKET_SOURCES = ("gudid", "recall")                                # premarket step, after merge
+
+
 def chain_steps(source):
-    return LOAD_DAG_STEPS + (EVENT_STEPS if source == "maude" else [])
+    return (LOAD_DAG_STEPS + (EVENT_STEPS if source == "maude" else [])
+            + (["premarket"] if source in PREMARKET_SOURCES else []))
 
 
 @pytest.fixture(scope="module")
@@ -128,8 +132,14 @@ def branch(acq, fake_gcp, monkeypatch):
     client = fake_gcp.storage.Client.return_value
     client.bucket.return_value = bucket
     client.list_blobs.side_effect = bucket.client.list_blobs
+    sent = []
+    monkeypatch.setattr(acq, "send_email", lambda subject, html: sent.append(html) or True)
 
-    def run(dates, snapshot, pending=False, link=None, rss=None):
+    def run(dates, snapshot, pending=False, link=None, rss=None, state=None, pma_loaded=False):
+        if state is not None:
+            bucket.store["manifests/manifest_state.json"] = json.dumps(state).encode()
+        if pma_loaded:
+            bucket.store["manifests/partitions/pma.json"] = b"{}"
         if pending:
             bucket.store["manifests/pending/maude/20261024T060000Z.json"] = b"[]"
         link = link or f"https://accessgudid.nlm.nih.gov/x/gudid_full_release_{snapshot}.zip"
@@ -147,6 +157,7 @@ def branch(acq, fake_gcp, monkeypatch):
                 content=f"<rss><channel><item><link>{link}</link></item></channel></rss>".encode())
         monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(get=get))
         return acq.check_manifest()
+    run.sent = sent
     return run
 
 
@@ -165,6 +176,38 @@ def test_branch_triggers_load_for_pending_files(branch):
 
 def test_branch_no_update(branch):
     assert branch(SAME, "20261001") == "no_update"
+
+
+def test_branch_skips_pma_before_its_first_full_load(branch, caplog):
+    """No openfda_pma_export_date yet: fetching PMA incrementally would fail (no partition state)."""
+    caplog.set_level("WARNING")
+    assert branch(dict(SAME, pma="P2"), "20261001") == "no_update"
+    assert "PMA is not loaded (no openfda_pma_export_date" in caplog.text
+    assert len(branch.sent) == 1                      # e-mailed every run until loaded
+
+
+def test_branch_skips_pma_whose_full_load_failed_after_the_fetch(branch, caplog):
+    """Export date saved, RAW load never committed (no partition state): skipped and e-mailed,
+    instead of failing days later in fetch_pma with "No partition state"."""
+    caplog.set_level("WARNING")
+    STATE_PMA = dict(STATE, openfda_pma_export_date="P1")
+    assert branch(dict(SAME, pma="P2"), "20261001", state=STATE_PMA) == "no_update"
+    assert "RAW load never finished" in caplog.text and len(branch.sent) == 1
+
+
+def test_branch_fetches_pma_once_loaded(branch, acq):
+    STATE_PMA = dict(STATE, openfda_pma_export_date="P1")
+    assert branch(dict(SAME, pma="P2"), "20261001", state=STATE_PMA, pma_loaded=True) == [
+        "fetch.fetch_pma", "trigger_load"]
+    assert branch(dict(SAME, pma="P1"), "20261001", state=STATE_PMA) == "no_update"
+    assert branch.sent == []
+
+
+def test_branch_works_when_openfda_lists_no_pma(branch, caplog):
+    caplog.set_level("WARNING")
+    assert branch(SAME, "20261001", state=dict(STATE, openfda_pma_export_date="P1"),
+                  pma_loaded=True) == "no_update"
+    assert "lists no device.pma" in caplog.text
 
 
 def test_branch_raises_without_a_dated_gudid_release(branch):
@@ -194,6 +237,7 @@ def test_log_summary_counts_only_the_newest_export(acq, fake_gcp, caplog):
     assert lines["maude_event"][1:3] == ["2026-11-03", "2"]
     assert lines["gudid"][1:3] == ["20261102", "1"]
     assert lines["enforcement"][1:3] == ["-", "0"]
+    assert lines["pma"][1:3] == ["-", "0"]
     assert lines["TOTAL"][1] == "3"
 
 
@@ -371,11 +415,12 @@ def test_full_load_check_args(full):
 
 
 # ── Pools and priorities ──────────────────────────────────────────────────────
-PRIORITY = {"enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
+PRIORITY = {"pma": 5, "enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
 EXPECTED_POOL = {"unzip": "vigil_upload", "validate": "default_pool", "check": "default_pool",
                  "load_raw": "vigil_warehouse", "staging": "vigil_warehouse",
                  "merge": "vigil_warehouse", "events_staging": "vigil_warehouse",
-                 "events_problems": "vigil_warehouse", "events_text": "vigil_warehouse"}
+                 "events_problems": "vigil_warehouse", "events_text": "vigil_warehouse",
+                 "premarket": "vigil_warehouse"}
 
 
 def _rule_name(task):
@@ -411,8 +456,10 @@ def test_effective_priorities_finish_small_sources_first(dagbag, dag_id):
                 ancestors.add(a.task_id)
                 todo.extend(a.upstream_list)
         return task.priority_weight + sum(dag.get_task(a).priority_weight for a in ancestors)
-    # uploads in source order
-    assert w("unzip_enforcement") > w("unzip_recall") > w("unzip_gudid") > w("unzip_maude")
+    # uploads in source order (PMA first: one small file)
+    assert (w("unzip_pma") > w("unzip_enforcement") > w("unzip_recall") > w("unzip_gudid")
+            > w("unzip_maude"))
+    assert w("merge_pma") > w("load_raw_enforcement")
     # a started source's next step beats the next source's earlier steps
     assert w("load_raw_enforcement") > w("unzip_recall") > w("unzip_gudid")
     assert w("merge_enforcement") > w("load_raw_recall")
@@ -456,8 +503,9 @@ def test_summary_args(load, full):
                                  "--model-links"]
     assert "--if-changed" not in summary_args("p", if_changed=False)
     r = run_print_only(summary_args("vigil-md-1792696816"))
-    assert r.returncode == 0 and r.stdout.count("CREATE OR REPLACE TABLE") == 7, r.stderr[-300:]
+    assert r.returncode == 0 and r.stdout.count("CREATE OR REPLACE TABLE") == 8, r.stderr[-300:]
     assert "vigil_md_prod.link_maude_gudid_model" in r.stdout
+    assert "vigil_md_prod.entity_premarket" in r.stdout          # the PMA branch's 8th table
 
 
 def test_model_links_in_summaries_only_for_switched_on_datasets(load, full):
@@ -544,3 +592,20 @@ def test_an_unreachable_gudid_feed_does_not_block_openfda(branch, rss, caplog):
 @pytest.mark.parametrize("rss", ["timeout", "504"])
 def test_an_unreachable_gudid_feed_alone_is_no_update(branch, rss):
     assert branch(SAME, "20261201", rss=rss) == "no_update"
+
+
+@pytest.mark.parametrize("dag_id", ["vigil_md_load", "vigil_md_full_load"])
+def test_premarket_step_ends_the_gudid_and_recall_chains(dagbag, dag_id):
+    t = tasks(dagbag.get_dag(dag_id))
+    for source in SOURCES:
+        has = f"load.premarket_{source}" in t
+        assert has == (source in PREMARKET_SOURCES), source
+        if has:
+            assert t[f"load.premarket_{source}"].upstream_task_ids == {f"load.merge_{source}"}
+
+
+def test_premarket_args(load, full):
+    want = ["scripts/warehouse/build_premarket.py", "--project", load.PROJECT,
+            "--source", "recall", "--ingest-date", "2026-12-13"]
+    assert load.warehouse_args("premarket", "recall", "2026-12-13") == want
+    assert full.full_load_args("premarket", "recall", "2026-12-13") == want

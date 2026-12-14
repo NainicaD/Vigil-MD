@@ -5,6 +5,7 @@ Sources:
   - openFDA device/recall       (all records, bulk download)
   - openFDA device/event MAUDE  (quarterly, 2016-2026, includes narratives)
   - GUDID full release          (latest monthly release)
+  - openFDA device/pma          (premarket approvals and supplements, bulk download)
 
 All files stream directly to GCS — nothing saved to local disk.
 A manifest state file tracks what has been pulled so re-runs skip
@@ -456,7 +457,7 @@ def main() -> None:
     parser.add_argument("--bucket",     required=True,
                     help="GCS bucket name, e.g. vigil-md-raw-nd")
     parser.add_argument("--source",     required=False, default="all",
-                    choices=["all", "enforcement", "recall", "maude", "gudid"],
+                    choices=["all", "enforcement", "recall", "maude", "gudid", "pma"],
                     help="Which source to fetch. Default: all")
     parser.add_argument("--start-year", type=int, default=2016)
     parser.add_argument("--end-year",   type=int, default=2026)
@@ -482,7 +483,7 @@ def main() -> None:
     # Incremental mode: load partition state for every selected source
     # before any download, so a missing state fails fast.
     selected = ([args.source] if args.source != "all"
-                else ["enforcement", "recall", "maude", "gudid"])
+                else ["enforcement", "recall", "maude", "gudid", "pma"])
     part_states: dict[str, dict] = {}
     pending: dict[str, list] = {s: [] for s in selected}
     if args.mode == "incremental":
@@ -548,6 +549,21 @@ def main() -> None:
                                   **incr_kwargs("gudid"))
         all_entries.append(gudid_entry)
 
+    # ── 5a. PMA ───────────────────────────────────────────────────────────────
+    # One small file, the same path as enforcement (raw/pma/{export_date}/pma/...).
+    pma_info = device.get("pma")      # only read when PMA is selected
+    if args.source in ("all", "pma"):
+        if pma_info is None:
+            raise RuntimeError("openFDA download.json has no device/pma entry")
+        log.info("── PMA ──")
+        pma_entries = fetch_openfda_endpoint(
+            session, bucket, "pma",
+            pma_info["partitions"], pma_info["export_date"],
+            args.start_year, args.end_year, state, args.dry_run,
+            source="pma", **incr_kwargs("pma"),
+        )
+        all_entries.extend(pma_entries)
+
     # ── 5b. Pending manifests + partition state (incremental only) ────────────
     # Written before manifest_state.json: if this run stops here, the next
     # check_manifest still sees the export_date change and fetches again.
@@ -583,6 +599,8 @@ def main() -> None:
         new_state["openfda_event_export_date"] = evt_info["export_date"]
     if args.source in ("all", "gudid") and gudid_entry:
         new_state["gudid_snapshot"] = gudid_entry["snapshot"]
+    if args.source in ("all", "pma"):
+        new_state["openfda_pma_export_date"] = pma_info["export_date"]
     new_state["last_pull"] = run_time
     new_state["start_year"] = args.start_year
     new_state["end_year"] = args.end_year   

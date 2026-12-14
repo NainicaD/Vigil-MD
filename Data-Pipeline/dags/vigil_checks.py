@@ -59,7 +59,8 @@ READ_ONLY_POOL = "default_pool"
 # upstream rule a task's effective priority is its own weight plus all its
 # ancestors', so a source's next step outranks the next source's earlier steps
 # and each source's chain finishes before the next one's.
-SOURCE_PRIORITY = {"enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
+# PMA is first: one file of about 21 MB, so it is done in seconds.
+SOURCE_PRIORITY = {"pma": 5, "enforcement": 4, "recall": 3, "gudid": 2, "maude": 1}
 WEIGHT_RULE = "upstream"
 
 
@@ -80,10 +81,25 @@ EVENT_STEPS = ["events_staging", "events_problems", "events_text"]
 EVENT_SOURCE = "maude"
 EVENTS_SCRIPT = "scripts/warehouse/build_maude_events.py"
 
+# ── Premarket side tables (PMA / 510(k) numbers cited by GUDID devices and recalls) ──────────
+# One step at the end of the GUDID and the recall chain, in both warehouse DAGs, after the
+# merge: build_premarket.py rebuilds gudid_premarket / recall_premarket from the day's RAW
+# partition (nothing to do on a day without a new file). build_links links them to pma.
+PREMARKET_STEP = "premarket"
+PREMARKET_SOURCES = ("gudid", "recall")
+PREMARKET_SCRIPT = "scripts/warehouse/build_premarket.py"
+
+
+def premarket_args(source: str, project: str, ingest_date: str) -> list[str]:
+    """CLI args for one premarket step. Pure function."""
+    return [PREMARKET_SCRIPT, "--project", project, "--source", source,
+            "--ingest-date", ingest_date]
+
 
 def steps_for(source: str, steps: list[str]) -> list[str]:
     """The warehouse steps of one source's chain. Pure function."""
-    return steps + (EVENT_STEPS if source == EVENT_SOURCE else [])
+    return (steps + (EVENT_STEPS if source == EVENT_SOURCE else [])
+            + ([PREMARKET_STEP] if source in PREMARKET_SOURCES else []))
 
 
 SUMMARY_TASK = "build_summaries"

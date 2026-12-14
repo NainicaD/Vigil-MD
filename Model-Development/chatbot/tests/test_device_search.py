@@ -9,7 +9,8 @@ import pytest
 
 from device_search.build_index import alias_words, entity_rows, write_index
 from device_search.normalize import norm, phrase_score, trigrams, word_similarity
-from device_search.search import DeviceIndex, device_words, score_entry
+from device_search import search
+from device_search.search import DeviceIndex, _named_runs, device_words, score_entry
 
 ALIASES = {"philips": ["respironics"], "abbott": ["st jude", "thoratec"]}
 
@@ -323,7 +324,10 @@ def test_a_chatty_clause_matched_only_after_dropping_words_does_not_take_over(in
 
 def test_two_clauses_naming_different_devices_leave_it_to_the_whole_text(index):
     q = "I asked about the DreamStation. What about the Impella?"
-    assert index.resolve(q) == index._resolve_words(q)
+    assert index._resolve_words(q).status == "none"
+    # no clause wins; the names as written are offered as a choice (since 2026-12-14)
+    r = index.resolve(q)
+    assert r.status == "ambiguous" and {m.title for m in r.matches} == {"DreamStation", "Impella"}
 
 
 def test_a_model_number_is_never_dropped(index):
@@ -488,3 +492,119 @@ def test_titles_names_devices_for_possible_matches_and_skips_unknown_ids(index):
     # a manufacturer with the same id text is not a device
     c = COMPANIES[0]
     assert c["company_norm"] not in index.titles([c["company_norm"]])
+
+
+# ── premarket wording (2026-12-13): "FDA" / "PMA" are product codes too ─────────
+
+def test_common_capitals_are_not_read_as_product_codes(index, monkeypatch):
+    looked_up, get = [], index.get
+    monkeypatch.setattr(index, "get", lambda key: looked_up.append(key) or get(key))
+    r = index.resolve("Is the DreamStation FDA approved?")
+    assert "product_code|FDA" not in looked_up
+    assert r.status == "resolved" and r.matches[0].title == "DreamStation"
+    looked_up.clear()
+    index.resolve("what devices have product code FDA?")          # asked for by name: still a code
+    assert "product_code|FDA" in looked_up
+
+
+def test_premarket_words_are_not_device_words():
+    assert device_words("Is the Navitor heart valve FDA approved?") == ["navitor", "heart", "valve"]
+    assert device_words("Who was the applicant on the original PMA for the Micra?") == ["original", "micra"]
+    assert device_words("was the dexcom g7 cleared through 510k?") == ["dexcom", "g7", "through"]
+
+
+# ── names as written (retry for long questions) ───────────────────────────────
+
+@pytest.mark.parametrize("question, runs", [
+    # sentence-first word skipped, run ends at a lowercase word, FDA is not a name
+    ("Has the Medtronic Guardian 4 glucose sensor been FDA cleared yet?", [["medtronic", "guardian", "4"]]),
+    # a run ends at punctuation; "Red" starts a sentence
+    ("Would you go with the AirSense 11? Red flag or not.", [["airsense", "11"]]),
+    # submission numbers are not names
+    ("Was the Exactech Optetrak knee 510(k) cleared under K241837, and when?", [["exactech", "optetrak"]]),
+    # "I'm", days, years and a number alone are not names
+    ("I'm supposed to get one Thursday in 2025, top 5 please", []),
+    # a name-shaped first word counts; hyphenated parts and numbers stay
+    ("EMBLEM or not?", [["emblem"]]),
+    ("Is the Boston Scientific EMBLEM S-ICD safer than the Plum 360?",
+     [["boston", "scientific", "emblem", "s", "icd"], ["plum", "360"]]),
+])
+def test_named_runs(question, runs):
+    assert _named_runs(question) == runs
+
+
+def test_days_months_and_just_are_not_device_words():
+    assert device_words("approved or just cleared on Thursday in March?") == []
+
+
+def test_a_long_question_is_retried_with_the_name_as_written(index):
+    q = ("Could you kindly provide a summary of the adverse event history for the HeartMate 3 "
+         "implanted last spring at our clinic?")
+    assert index._resolve_words(q).status == "none"          # the chatty words find nothing
+    r = index.resolve(q)
+    assert r.status == "resolved" and [m.title for m in r.matches] == ["HeartMate 3"]
+
+
+def test_a_name_that_finds_nothing_keeps_the_first_result(index):
+    # HeartMate 3 is found, but "Zorblatt X9" is a rare name with no match: no partial answer
+    q = ("Could you kindly provide a summary of the history for the HeartMate 3 and the "
+         "Zorblatt X9 at our clinic?")
+    assert index._resolve_named_runs(q) is None
+    assert index.resolve(q).status == "none"
+
+
+def test_a_typo_tolerant_match_needs_every_word_of_the_name(index):
+    # "Impela" finds Impella by similarity, but the retry takes exact words only ("Write" -> wego)
+    q = "Could you kindly provide a summary of the adverse event history for the Impela at our clinic?"
+    assert index._resolve_named_runs(q) is None
+
+
+def test_a_common_word_alone_in_a_longer_name_is_not_searched(index, monkeypatch):
+    q = ("Could you kindly provide a summary of the adverse event history for the Supersonic "
+         "Impella at our clinic?")
+    assert [m.title for m in index._resolve_named_runs(q).matches] == ["Impella"]
+    monkeypatch.setattr(DeviceIndex, "RARE_ENTRIES", 0)       # every word common ("Inogen One" -> "One")
+    assert index._resolve_named_runs(q) is None
+
+
+def test_the_retry_stops_after_a_fixed_number_of_searches(index, monkeypatch):
+    q = ("Could you kindly provide a summary of the adverse event history for the HeartMate 3 "
+         "implanted last spring at our clinic?")
+    calls, exact = [], index._resolve_exact
+    monkeypatch.setattr(index, "_resolve_exact", lambda p: calls.append(p) or exact(p))
+    monkeypatch.setattr(DeviceIndex, "NAMED_RUN_TRIES", 0)
+    assert index._resolve_named_runs(q) is None and calls == []
+
+
+def test_a_comparison_is_not_retried(index, monkeypatch):
+    monkeypatch.setattr(index, "_resolve_named_runs", lambda q: pytest.fail("retried"))
+    index.resolve("Compare the Zorblatt X9 versus the Quixel Q2")
+
+
+# ── typos and all-lowercase questions (PMA review 3.2, 2026-12-14) ───────────
+
+@pytest.mark.parametrize("word,stop", [
+    ("aproved", True), ("recals", True), ("malfuntions", True), ("manufacurer", True),
+    ("approved", True),
+    # real device words stay, also prefixes of a stopword ("clear" / "cleared")
+    ("impella", False), ("implant", False), ("supply", False), ("reporter", False),
+    ("clear", False), ("summit", False), ("reveal", False),
+])
+def test_a_typo_of_a_long_stopword_is_a_stopword(word, stop):
+    assert search.is_stopword(word) is stop
+
+
+@pytest.mark.parametrize("question,title", [
+    ("is the impella fda aproved", "Impella"),                 # was 'couldn't find impella aproved'
+    ("is the impella heart pumpp fda approved", "Impella"),    # extra word matching no title
+    ("is the omnipod insulin pmp fda approved", "Omnipod DASH PDM"),
+    ("heartmate 3 recals", "HeartMate 3"),
+])
+def test_lowercase_questions_with_a_typo_find_the_device(index, question, title):
+    r = index.resolve(question)
+    assert r.status == "resolved" and r.matches[0].title == title
+
+
+def test_lowercase_plain_words_are_not_taken_for_a_name(index):
+    """'insulin' is rare in this small index, but no device name starts with it."""
+    assert index.resolve("insulin pump problems").status == "ambiguous"

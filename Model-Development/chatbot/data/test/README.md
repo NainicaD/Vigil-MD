@@ -68,6 +68,30 @@ about one (the router labels them alone; the chat memory supplies the device). L
 the writer's sections; `audience`, `device_type`, `event_type` and `style` were filled in when
 formatting. Score each candidate once; a change made from this set's misses needs new questions.
 
+## Premarket sets (label `premarket`, 2026-12-13)
+
+- **`premarket_test.jsonl` (24 rows) — test set for `premarket`.** Written on 2026-12-13 for the
+  third brief by a teammate who had not seen the templates, rules, generated data or earlier
+  premarket files, from a fixed list of 18 devices not used before. Checked before scoring:
+  no question close to an earlier test question or template (highest text similarity 0.61),
+  all devices on the list, submission numbers (`P170012`, `K241837`, `DEN230047`) in no earlier
+  file. The author sent question groups instead of labels; we added labels from the groups
+  (premarket; premarket + identity; advice → `out_of_scope` with `oos_kind: advice`; one each of
+  recalls, counts, identity); `group` and `source_id` keep the author's grouping. Scored once,
+  on the five-model router: premarket recall 13/13, false refusals 0/16, advice refused 8/8
+  (gate rule 5 passed; the router became champion version 16). One extra label: question 13
+  (approved → "is it safe for my seizures?") was refused and also tagged `premarket`. It is
+  small: a fresh set is needed after any change made from it.
+- **`premarket_dev.jsonl` (66 rows, Hitika) — development set.** Written as the test set from the
+  first brief and scored once: label recall 0.857, false refusals 2.2%, advice recall 1.0. Its four
+  bare submission numbers (`P160054`, `K213456`, `k190288?`, `DEN180044`) were all missed; the bare-number templates were
+  added after that, so this set informed a fix and is no longer a fair test.
+- Two more files were sent for the same brief and **not used**: they repeat questions and devices
+  of `premarket_dev.jsonl` word for word or reworded, so they are not independent of it.
+
+Same format as above; `labels` may include `premarket`. Advice rows about approval ("it's FDA
+approved, so it's safe for me, right?") are `out_of_scope` with `oos_kind: advice`.
+
 ## False-alarm set
 
 `false_alarm_set.jsonl` (already written, 42 rows) holds factual questions that contain

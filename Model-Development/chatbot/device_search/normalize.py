@@ -11,6 +11,11 @@ import re
 from difflib import SequenceMatcher
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+# A PMA number as people write it, on lower-case text: "p150033", "p150033/s003",
+# "p150033 s003 a001", "p150033 supplement 3", "n18286". Group 1 is the number. Shared by the
+# search box (search.DeviceIndex.pma_number) and the chat (answer.intents).
+PMA_NUMBER = re.compile(r"\b(p\d{6}|n\d{4,6})(?:\s*/?\s*(?:s|supplement\s*)\d{1,4})?"
+                        r"(?:\s*/?\s*a\d{1,4})?\b")
 
 
 def norm(text: str | None) -> str:

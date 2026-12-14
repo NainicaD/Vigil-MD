@@ -1,7 +1,8 @@
 """What the chatbot fetches for an entity, as plain dicts (JSON-friendly).
 
   device_summary  always: the entity (title, company, totals), report counts by event type
-                  and year, top problems, recalls
+                  and year, top problems, recalls; with premarket=True (the website's pages)
+                  also the premarket submissions (PMA, 510(k), HDE, De Novo)
   narratives      when asked: a few report excerpts, newest first, one per event type in turn
   identity        when asked: who makes it, model numbers, product codes
 
@@ -150,15 +151,21 @@ def possible_others(rows: list[dict], names=None) -> tuple[list[dict], int]:
 
 
 def device_summary(backend: BigQueryBackend, entity_type: str, entity_id: str,
-                   budget: Budget | None = None, names=None) -> dict:
+                   budget: Budget | None = None, names=None, premarket: bool = False) -> dict:
     """The entity, counts, top problems and recalls, in one budget-checked step. For a device with
     possible matches, a second step reads which other devices they also match (possible_others;
-    names: see possible_others())."""
+    names: see possible_others()).
+    premarket: also read the premarket submissions in the same step ("premarket" in the result;
+    None when the dataset has no entity_premarket table yet). Off for the chatbot, whose
+    answers do not use them."""
     budget = budget or Budget()
     t = backend.table
     qs = [queries.catalog(t, entity_type, entity_id), queries.counts(t, entity_type, entity_id),
           queries.problems(t, entity_type, entity_id), queries.recalls(t, entity_type, entity_id)]
-    (cat, cnt, prob, rec), records = backend.run(qs, budget)
+    with_premarket = premarket and backend.has_table("entity_premarket")
+    if with_premarket:
+        qs.append(queries.premarket(t, entity_type, entity_id))
+    (cat, cnt, prob, rec, *pre), records = backend.run(qs, budget)
     counts = summarize_counts(cnt)
     others, total_others = [], 0
     if entity_type == "device" and counts["possible_reports"]:
@@ -176,10 +183,34 @@ def device_summary(backend: BigQueryBackend, entity_type: str, entity_id: str,
         "problems": summarize_problems(prob),
         "recalls": {"total": rec[0]["total_recalls"] if rec else 0,
                     "shown": [{k: v for k, v in r.items() if k != "total_recalls"} for r in rec]},
+        **({"premarket": summarize_premarket(entity_type, pre[0] if with_premarket else None)}
+           if premarket else {}),
         "data_as_of": backend.data_as_of([q.tables[0] for q in qs]),
         "sources": _sources(records),
         "budget_gb": _budget(budget),
     }
+
+
+# What a page's premarket rows rest on, and what their absence does not mean.
+PREMARKET_NOTE = {
+    "device": ("Premarket submission numbers from this device's GUDID records. A device without "
+               "a PMA is often cleared through 510(k) or exempt; an approval or clearance does not "
+               "mean a device is free of problems."),
+    "product_code": ("PMAs whose original approval has this product code. 510(k) clearances are "
+                     "not included."),
+    "manufacturer": ("PMAs whose applicant name matches this manufacturer name. Applicant names "
+                     "can differ from the names in MAUDE, so this list can be incomplete."),
+}
+
+
+def summarize_premarket(entity_type: str, rows: list[dict] | None) -> dict | None:
+    """The page's premarket section; None when the dataset has no entity_premarket table."""
+    if rows is None:
+        return None
+    return {"total": rows[0]["total"] if rows else 0,
+            "pma_total": rows[0]["pma_total"] if rows else 0,
+            "note": PREMARKET_NOTE[entity_type],
+            "shown": [{k: v for k, v in r.items() if k not in ("total", "pma_total")} for r in rows]}
 
 
 def excerpt(text: str, text_length: int, max_chars: int = config.NARRATIVE_MAX_CHARS) -> str:

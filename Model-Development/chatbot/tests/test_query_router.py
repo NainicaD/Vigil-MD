@@ -2,6 +2,7 @@
 
 Training tests use a small generated set so the whole file runs in seconds on a CPU.
 """
+import re
 import json
 import random
 from pathlib import Path
@@ -654,3 +655,17 @@ def test_comparisons_are_not_only_advice():
     two = {label: [t for _, t in TEMPLATES[label] if "{device2}" in t or "{company2}" in t] for label in TEMPLATES}
     for label in ("counts", "problems", "recalls", "narratives", "identity"):
         assert two[label], label
+
+
+def test_submission_number_slots_only_draw_for_templates_that_use_them():
+    import random
+    from query_router import generate as g
+    slots = g.load_slots()
+    plain = "how many {event} reports does {device} have"
+    rng, ref = random.Random(5), random.Random(5)
+    g.fill(plain, slots, rng)
+    ref.sample(slots["device"], 2), ref.sample(slots["company"], 2)
+    [ref.choice(slots[k]) for k in ("generic", "code", "event", "year")], g.random_udi(ref)
+    assert rng.random() == ref.random()        # no extra draws for a template without numbers
+    text = g.fill("{k510} and {pma} and {den} and {hde}", slots, random.Random(1))
+    assert re.fullmatch(r"k\d{6} and p\d{6}(/s\d{3})? and den\d{6} and h\d{6}", text.lower())

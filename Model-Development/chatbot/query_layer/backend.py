@@ -82,6 +82,7 @@ class BigQueryBackend:
         self._clock = clock
         self._as_of: dict[str, tuple[float, str | None]] = {}
         self._as_of_lock = threading.Lock()
+        self._exists: dict[str, tuple[float, bool]] = {}
         self.cache_size = cache_size
         self._cache: collections.OrderedDict = collections.OrderedDict()   # key -> (version, rows, rec)
         self._cache_lock = threading.Lock()
@@ -194,6 +195,26 @@ class BigQueryBackend:
         done = _parallel(one, list(zip(queries, estimates)))
         budget.spent_gb += sum(rec.billed_bytes for _, rec in done) / 1e9
         return [rows for rows, _ in done], [rec for _, rec in done]
+
+    def has_table(self, name: str) -> bool:
+        """Whether the dataset has this table (table metadata, no query cost), remembered for
+        DATA_AS_OF_TTL_SECONDS. For a table that only some datasets have yet (entity_premarket
+        before the PMA rollout, or on vigil_md_dev): its page section is left out instead of
+        the whole page failing."""
+        from google.api_core.exceptions import NotFound
+        now = self._clock()
+        with self._as_of_lock:
+            known = self._exists.get(name)
+            if known is not None and now - known[0] < DATA_AS_OF_TTL_SECONDS:
+                return known[1]
+        try:
+            self.client.get_table(f"{self.project}.{self.dataset}.{name}")
+            found = True
+        except NotFound:
+            found = False
+        with self._as_of_lock:
+            self._exists[name] = (now, found)
+        return found
 
     def data_as_of(self, tables: list[str]) -> dict[str, str]:
         """When each table was last modified (table metadata, no query cost). Remembered for

@@ -25,8 +25,13 @@ CREATE OR REPLACE TABLE ... AS SELECT, in this order:
                    whose product text contains the device's name; first_loaded_at as above
   entity_catalog   entity: title, company, product codes, top brand names, totals (what the
                    search index needs)
+  entity_premarket entity × premarket submission: a device's PMA / 510(k) / HDE / De Novo
+                   numbers from its GUDID records (gudid_premarket), the PMAs of a product code
+                   or of an applicant name (pma); PMA rows with the original approval's details.
+                   Skipped, with a warning, until pma and gudid_premarket exist
 
-Reads vigil_md_prod (gudid, maude, maude_problems, recall, enforcement), writes only the
+Reads vigil_md_prod (gudid, maude, maude_problems, recall, enforcement, pma, gudid_premarket),
+writes only the
 summary tables in the same dataset. --dataset vigil_md_dev builds them on the dev extract.
 
 Cost guard: each statement is dry-run just before it runs (later tables read earlier ones,
@@ -85,6 +90,7 @@ NEEDS = {
     "entity_problems": ["entity_reports"],
     "entity_recalls": ["device_catalog"],
     "entity_catalog": ["device_catalog", "entity_counts"],
+    "entity_premarket": ["device_catalog"],
 }
 SOURCES = {
     "device_catalog": ["gudid"],
@@ -94,7 +100,11 @@ SOURCES = {
     "entity_problems": ["maude_problems"],
     "entity_recalls": ["recall", "enforcement"],
     "entity_catalog": ["maude"],
+    "entity_premarket": ["pma", "gudid_premarket"],
 }
+# Inputs that may not exist yet (a new source before its first load, or vigil_md_dev): the table
+# is skipped with a warning instead of failing the whole build.
+OPTIONAL_INPUTS = {"entity_premarket": ["pma", "gudid_premarket"]}
 _NORM = r"r'[^a-z0-9]+'"     # the same normalization as the chatbot's device search
 
 
@@ -387,6 +397,54 @@ SELECT 'product_code', c.product_code, CONCAT('Product code ', c.product_code),
 FROM code_names AS c
 LEFT JOIN totals AS t ON t.entity_type = 'product_code' AND t.entity_id = c.product_code""", {
             "top_names": ("INT64", cfg.TOP_NAMES)}
+    if name == "entity_premarket":
+        return f"""\
+WITH approvals AS (
+  -- one row per PMA number: the original approval (supplement_number NULL; the first
+  -- supplement when openFDA has no original) and its supplements
+  SELECT pma_number,
+         ARRAY_AGG(STRUCT(device_name_raw AS device_name, generic_name,
+                          manufacturer_name_raw AS applicant, manufacturer_name_norm,
+                          product_code, advisory_committee, decision_code,
+                          record_date AS decision_date)
+                   ORDER BY IFNULL(supplement_number, ''), record_date LIMIT 1)[OFFSET(0)] AS orig,
+         COUNTIF(supplement_number IS NOT NULL) AS supplements,
+         MAX(IF(supplement_number IS NOT NULL, record_date, NULL)) AS latest_supplement_date
+  FROM {t('pma')}
+  WHERE pma_number IS NOT NULL
+  GROUP BY pma_number
+),
+device_refs AS (
+  SELECT DISTINCT d.device_id, p.kind, p.submission_number, p.supplement_number, p.udi_di
+  FROM {t('device_catalog')} AS d, UNNEST(d.udi_dis) AS u
+  JOIN {t('gudid_premarket')} AS p ON p.udi_di = u
+  WHERE p.submission_number IS NOT NULL
+),
+refs AS (
+  SELECT 'device' AS entity_type, device_id AS entity_id, 'udi' AS matched_by, kind,
+         submission_number,
+         ARRAY_AGG(DISTINCT supplement_number IGNORE NULLS ORDER BY supplement_number)
+           AS cited_supplements,
+         COUNT(DISTINCT udi_di) AS udis
+  FROM device_refs
+  GROUP BY device_id, kind, submission_number
+  UNION ALL
+  SELECT 'product_code', orig.product_code, 'product_code', 'pma', pma_number,
+         CAST([] AS ARRAY<STRING>), CAST(NULL AS INT64)
+  FROM approvals WHERE orig.product_code IS NOT NULL
+  UNION ALL
+  SELECT 'manufacturer', orig.manufacturer_name_norm, 'manufacturer', 'pma', pma_number,
+         CAST([] AS ARRAY<STRING>), CAST(NULL AS INT64)
+  FROM approvals WHERE orig.manufacturer_name_norm IS NOT NULL
+)
+SELECT r.entity_type, r.entity_id, r.matched_by, r.kind, r.submission_number,
+       r.cited_supplements, r.udis,
+       IF(r.kind = 'pma', a.pma_number IS NOT NULL, NULL) AS in_fda_data,
+       a.orig.device_name, a.orig.generic_name, a.orig.applicant, a.orig.product_code,
+       a.orig.advisory_committee, a.orig.decision_code, a.orig.decision_date,
+       a.supplements, a.latest_supplement_date
+FROM refs AS r
+LEFT JOIN approvals AS a ON r.kind = 'pma' AND a.pma_number = r.submission_number""", {}
     raise ValueError(f"unknown summary table {name!r}")
 
 
@@ -398,6 +456,7 @@ CLUSTER = {
     "entity_problems": "entity_type, entity_id",
     "entity_recalls": "entity_type, entity_id",
     "entity_catalog": "entity_type, entity_id",
+    "entity_premarket": "entity_type, entity_id",
 }
 
 
@@ -521,6 +580,12 @@ def main(argv=None) -> int:
 
     spent, built = 0.0, set()
     for n in todo:
+        absent = [s for s in OPTIONAL_INPUTS.get(n, []) if sources.get(s) is None]
+        if absent:
+            log.warning("%s skipped: %s not in %s yet (built once they exist)",
+                        n, ", ".join(absent), a.dataset)
+            print(f"  {n:16}   skipped  ({', '.join(absent)} not loaded yet)")
+            continue
         sql, params = create_sql(n, a.project, a.dataset, model_links)
         ready = all(existing.get(d) is not None or d in built for d in NEEDS[n])
         if not ready:

@@ -33,8 +33,13 @@ def test_event_fields():
     assert e["unknown_word_share"] == 0.25 and e["unclear"] is False
     assert e["entity_types_found"] == ["device"] and e["n_entities"] == 1   # found only
     assert e["budget_gb_spent"] == 0.0123 and e["latency_ms"] == 12.3
+    assert e["model_version"] == "v" and e["approved_model_version"] is None
     assert e["question_chars"] == 37 and e["question_words"] == 7
     json.dumps(e)                                     # JSON-serialisable
+
+
+def test_event_names_the_approved_model():
+    assert build(answer_out(), approved_model_version="15")["approved_model_version"] == "15"
 
 
 def test_event_has_no_text_ids_or_search_phrase():

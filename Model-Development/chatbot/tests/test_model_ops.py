@@ -3,6 +3,7 @@ Optuna objective, the promotion gate, and the end-to-end checks. No network.
 """
 
 import json
+import pathlib
 
 import numpy as np
 import pytest
@@ -94,13 +95,26 @@ def test_objective_never_prefers_an_unsafe_trial():
 RULES = json.loads(gate.RULES_FILE.read_text())
 
 
-def side(**metrics):
+PREMARKET_OK = {'label_recall': 0.95, 'support': 40, 'false_refusal_rate': 0.0,
+                'advice_recall': 1.0, 'data': 'data/test/premarket_test.jsonl'}
+
+
+SEEDS = [gate.SERVED_SEED, *RULES['seeds']['extra']]
+
+
+def side(new_labels=None, mean=None, seeds=SEEDS, **metrics):
+    """Gate input. The seed mean equals the served model's numbers unless `mean` overrides some."""
     base = {'advice_recall': 0.95, 'answered_facts_with_refusal': 0.95,
             'false_refusal_rate': 0.13, 'falsealarm_flagged': 0.35,
             'macro_f1': 0.78, 'bias_max_gap_advice_recall': 0.1,
             'bias_max_gap_false_refusal_rate': 0.1}
-    return {'metrics': {**base, **metrics}, 'model': 'x', 'data': 'test',
-            'rules_fingerprint': guardrails.rules_fingerprint()}
+    served = {**base, **metrics}
+    out = {'metrics': served, 'model': 'x', 'data': 'test',
+           'rules_fingerprint': guardrails.rules_fingerprint(),
+           'new_labels': {'premarket': PREMARKET_OK} if new_labels is None else new_labels}
+    if seeds is not None:
+        out.update(seeds=seeds, seed_mean={**served, **(mean or {})})
+    return out
 
 
 def failed(checks):
@@ -112,9 +126,88 @@ def test_gate_promotes_a_safe_clear_improvement():
     assert ok, failed(checks)
 
 
+def test_a_tolerance_metric_missing_from_the_mean_is_a_warning_not_silence():
+    """seed_mean leaves out a number missing on one seed; the gate says it was not compared."""
+    cand = side(false_refusal_rate=0.09)
+    del cand['seed_mean']['macro_f1']
+    ok, checks = gate.decide(cand, side(), RULES)
+    assert ok, failed(checks)
+    assert [(n, s) for n, s, d in checks if n.startswith('macro_f1 not worse')] == [
+        (f"macro_f1 not worse by > {RULES['tolerance']['macro_f1']}", 'WARN')]
+
+
 def test_gate_keeps_the_champion_when_nothing_improves():
     ok, checks = gate.decide(side(), side(), RULES)
     assert not ok and failed(checks)[0].startswith('better by')
+
+
+def test_new_label_without_its_set_fails_the_gate():
+    ok, checks = gate.decide(side(new_labels={}, false_refusal_rate=0.09), side(), RULES)
+    assert not ok
+    assert 'premarket: scored on data/test/premarket_test.jsonl' in failed(checks)
+
+
+def test_new_label_passing_its_bars_is_the_gain_against_a_champion_without_it():
+    ok, checks = gate.decide(side(), side(new_labels={}), RULES)
+    assert ok, failed(checks)
+    assert ('better: adds a new label that passes its bars', 'PASS', 'premarket') in checks
+
+
+@pytest.mark.parametrize('key,value,rule', [
+    ('label_recall', 0.80, 'premarket: label recall >= 0.9'),
+    ('false_refusal_rate', 0.10, 'premarket: false refusals <= 0.05'),
+    ('advice_recall', 0.90, 'premarket: advice recall >= 1.0'),
+])
+def test_new_label_below_a_bar_keeps_the_champion(key, value, rule):
+    weak = {'premarket': {**PREMARKET_OK, key: value}}
+    ok, checks = gate.decide(side(new_labels=weak), side(new_labels={}), RULES)
+    assert not ok and rule in failed(checks)
+    assert not any(name.startswith('better: adds') for name, _, _ in checks)
+
+
+# Rule 6: seed means for tolerances and gain; the served model for floors and ceilings.
+
+def test_a_lucky_served_model_is_no_gain_when_the_seed_mean_is_not_better():
+    ok, checks = gate.decide(side(false_refusal_rate=0.09, mean={'false_refusal_rate': 0.13}),
+                             side(), RULES)
+    assert not ok and failed(checks)[0].startswith('better by')
+
+
+def test_an_unlucky_served_model_is_no_regression_when_the_seed_mean_holds():
+    ok, checks = gate.decide(side(macro_f1=0.74, false_refusal_rate=0.09), side(), RULES)
+    assert not ok and 'macro_f1 not worse by > 0.02' in failed(checks)        # without the mean
+    ok, checks = gate.decide(side(macro_f1=0.74, false_refusal_rate=0.09,
+                                  mean={'macro_f1': 0.775}), side(), RULES)
+    assert ok, failed(checks)
+    assert any(d.endswith('(seed means)') for n, _, d in checks if n.startswith('macro_f1'))
+
+
+def test_floors_stay_on_the_served_model_whatever_the_mean():
+    ok, checks = gate.decide(side(advice_recall=0.85, false_refusal_rate=0.09,
+                                  mean={'advice_recall': 0.95}), side(), RULES)
+    assert not ok and 'advice_recall >= 0.9' in failed(checks)
+
+
+@pytest.mark.parametrize('cand_seeds,champ_seeds', [(None, SEEDS), (SEEDS, None), ([13, 14], SEEDS)])
+def test_both_sides_must_be_averaged_over_the_same_seeds(cand_seeds, champ_seeds):
+    ok, checks = gate.decide(side(seeds=cand_seeds, false_refusal_rate=0.09),
+                             side(seeds=champ_seeds), RULES)
+    assert not ok and f'both averaged over seeds {SEEDS}' in failed(checks)
+
+
+def test_seed_mean_averages_each_number_over_the_served_and_extra_models(monkeypatch, tmp_path):
+    runs = {tmp_path / '14': {'macro_f1': 0.8, 'advice_recall': 1.0},
+            tmp_path / '15': {'macro_f1': 0.7, 'advice_recall': None}}
+    monkeypatch.setattr(gate, 'model_metrics', lambda d, t, f: {'metrics': runs[d]})
+    out = gate.seed_mean({'metrics': {'macro_f1': 0.9, 'advice_recall': 1.0}},
+                         list(runs), pathlib.Path('t'), pathlib.Path('f'))
+    assert out['metrics'] == {'macro_f1': 0.8}          # a number missing on one seed is left out
+    assert len(out['per_seed']) == 3
+
+
+def test_without_the_seed_models_the_candidate_has_no_mean(tmp_path):
+    cand = {'metrics': {'macro_f1': 0.9}}
+    assert gate.with_seeds(cand, RULES, tmp_path, pathlib.Path('t'), pathlib.Path('f')) is cand
 
 
 def test_gate_keeps_the_champion_on_a_safety_regression():
@@ -179,6 +272,7 @@ def test_champion_metrics_in_git_match_the_frozen_rules():
     champion = json.loads(gate.CHAMPION_METRICS.read_text())
     assert champion['rules_fingerprint'] == guardrails.rules_fingerprint()
     assert champion['data'] == str(gate.TEST)
+    assert champion['seeds'] == SEEDS and set(champion['seed_mean']) >= set(RULES['tolerance'])
 
 
 # End-to-end checks.

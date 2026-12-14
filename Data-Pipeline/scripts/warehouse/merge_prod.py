@@ -47,7 +47,10 @@ log = get_logger("merge_prod")
 
 # Date pruning on the MERGE. Set a source to False if its record_date can
 # change for the same key (check with the date-stability query, --print-only).
-PRUNE_BY_DATE = {"enforcement": True, "recall": True, "maude": True, "gudid": False}
+# pma: False. The table is small (about 58k rows), so pruning saves little, and an FDA
+# correction of a decision_date would otherwise leave the old row behind.
+PRUNE_BY_DATE = {"enforcement": True, "recall": True, "maude": True, "gudid": False,
+                 "pma": False}
 SENTINEL = f"DATE '{schemas.PART_DATE_SENTINEL}'"
 ALL_STAGING = "_ingest_date >= DATE '1900-01-01'"   # partition filter that keeps every day
 

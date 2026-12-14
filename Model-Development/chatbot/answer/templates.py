@@ -59,6 +59,58 @@ RECALL_MATCH = {
     'product_code': ' for this product code',
     'manufacturer': ' by this manufacturer',
 }
+# Premarket submissions (the 'premarket' label; query_layer summary.summarize_premarket). The
+# note is always added: an approval is not a safety rating, and no PMA does not mean unapproved.
+PREMARKET = '**Premarket approval and clearance:** {n} {what}{matched}:'
+PREMARKET_WHAT_ONE = {'device': 'premarket submission', 'product_code': 'PMA', 'manufacturer': 'PMA'}
+PREMARKET_WHAT_MANY = {'device': 'premarket submissions', 'product_code': 'PMAs', 'manufacturer': 'PMAs'}
+PREMARKET_MATCH = {
+    'device': " in this device's GUDID records",
+    'product_code': ' with this product code (510(k) clearances are not included)',
+    'manufacturer': ' whose applicant name matches this manufacturer',
+}
+PREMARKET_PMA_ITEM = '- PMA {number}{name}: {decision}{date}, {supplements}{cited}.'
+PREMARKET_PMA_UNKNOWN = '- PMA {number}: not in the FDA PMA data this service holds.'
+PREMARKET_OTHER_ITEM = '- {kind} {number}.'
+PREMARKET_MORE = '- …and {n} more.'
+PREMARKET_NONE = {
+    'device': ("**Premarket approval and clearance:** this device's GUDID records name no "
+               'premarket submission.'),
+    'product_code': '**Premarket approval and clearance:** no PMA has this product code.',
+    'manufacturer': ('**Premarket approval and clearance:** no PMA applicant name matches '
+                     'this manufacturer.'),
+}
+PREMARKET_UNAVAILABLE = ('**Premarket approval and clearance:** not available in this data '
+                         'yet.')
+PREMARKET_NOTE = ('An FDA approval or clearance does not mean a device is free of problems: '
+                  'see the reports and recalls. A device without a PMA is often cleared through '
+                  '510(k) or exempt. Details are in the FDA databases (PMA and 510(k)).')
+# A PMA number in the question (answer/intents.py PMA_LOOKUP), answered from the search index.
+PMA_RECORD = ('**PMA {number}{name}:** {decision}{date}{applicant}. {supplements}.{devices}')
+PMA_RECORD_DEVICES = ' On this site, {n} {devices} cite it in their GUDID records: {names}.'
+PMA_RECORD_NO_DEVICES = ' No device on this site cites it in its GUDID records.'
+# A 510(k), De Novo or HDE number: this service holds no records for these (PMA data only).
+OTHER_NUMBER = ("**{kind} {number}:** this is {article} {kind} number ({meaning}). This "
+                "service holds FDA's PMA records, not {kind} records, so it cannot show this one "
+                "here. FDA's {kind} database has it: {url}")
+_FDA_DB = 'https://www.accessdata.fda.gov/scripts/cdrh/cfdocs/'
+OTHER_NUMBER_NAME = {'K': '510(k)', 'DEN': 'De Novo', 'H': 'HDE'}
+OTHER_NUMBER_ARTICLE = {'K': 'a', 'DEN': 'a', 'H': 'an'}
+OTHER_NUMBER_MEANING = {'K': 'premarket notification, a clearance',
+                        'DEN': 'a De Novo classification request',
+                        'H': 'a humanitarian device exemption'}
+OTHER_NUMBER_URL = {'K': _FDA_DB + 'cfpmn/pmn.cfm?ID={number}',
+                    'DEN': _FDA_DB + 'cfpmn/denovo.cfm?ID={number}',
+                    'H': _FDA_DB + 'cfhde/hde.cfm?id={number}'}
+PMA_NOT_FOUND = ('**PMA {number}:** this number is not in the FDA PMA data this service holds. '
+                 'Check the number, or look it up in the FDA PMA database.')
+PREMARKET_KIND = {'510k': '510(k)', 'hde': 'HDE', 'de_novo': 'De Novo', 'other': 'Other number'}
+# Only the decision codes FDA documents (openFDA devicepma.yaml); others are shown as written.
+PREMARKET_DECISION = {'APPR': 'approved', 'WTDR': 'withdrawn', 'DENY': 'denied',
+                      'LE30': '30-day notice accepted', 'GT30': 'no decision in 30 days',
+                      'APRL': 'reclassified after approval', 'APWD': 'withdrawn after approval',
+                      'APCV': 'converted after approval'}
+
 NARRATIVES = ('**What the reports describe** ({n}, taking the event types in '
               'turn, newest first within each):')
 NARRATIVE_ITEM = '- *{event}, received {date}* (report {key}): "{text}"'
@@ -112,6 +164,7 @@ SOURCE_NAMES = {
     'entity_possible_reports': 'FDA MAUDE reports',
     'maude_text': 'MAUDE report text',
     'device_catalog': 'FDA GUDID',
+    'entity_premarket': 'FDA PMA and GUDID premarket submissions',
 }
 
 # Before the summary shown when no part of the question was recognised but the device was.
@@ -142,6 +195,45 @@ SERVICE_DOWN = ("I can't reach the FDA data right now. Please try again in a "
 # Glossary answers (answer/intents.py GLOSSARY_TERMS keys). Definitions follow FDA's: recall
 # classes 21 CFR 7.3, MAUDE event types 21 CFR 803.3. No counts here: numbers would go stale.
 GLOSSARY = {
+    # Premarket terms follow FDA's pages on PMA, PMA supplements, 510(k), De Novo and HDE
+    # (checked 2026-12-13); the cited rules are the ones those pages cite.
+    'pma': (
+        '**PMA (premarket approval):** FDA\'s scientific and regulatory review for Class III '
+        'devices, the strictest of the three device classes. The company needs FDA\'s approval '
+        'before it may sell the device, and later changes are approved as PMA supplements '
+        '(21 CFR Part 814). An approval is not a rating: reports and recalls show what happened '
+        'after it.'
+    ),
+    'pma_supplement': (
+        '**PMA supplement:** a request to FDA to approve a change to a device that already has '
+        'an approved PMA, for example to its design, labeling or manufacturing. Some smaller '
+        'changes are reported to FDA in other ways (21 CFR 814.39).'
+    ),
+    '510k': (
+        '**510(k) (premarket notification):** the company shows FDA that the device is '
+        'substantially equivalent to a device already legally on the market (its predicate). '
+        'If FDA agrees, it clears the device for sale: FDA clears a 510(k), it does not approve '
+        'it (21 CFR 807, Subpart E).'
+    ),
+    'de_novo': (
+        '**De Novo:** a way to market a new kind of device that has no predicate, when general '
+        'controls, or general and special controls, are enough for it. FDA grants or declines '
+        'the request; a granted device is placed in Class I or Class II (21 CFR 860.220 to '
+        '860.260).'
+    ),
+    'hde': (
+        '**HDE (humanitarian device exemption):** for a humanitarian use device, meant for a '
+        'disease or condition that affects not more than 8,000 people in the United States a '
+        'year. It is exempt from the effectiveness requirements that apply to a PMA, and its '
+        'sale for profit is limited (FD&C Act section 520(m)).'
+    ),
+    'pma_vs_510k': (
+        '**PMA and 510(k):** two ways FDA allows a device on the market. A **PMA** is FDA\'s '
+        'approval after its own review of the device, used for Class III devices (21 CFR Part '
+        '814). A **510(k)** is a clearance: the company shows the device is substantially '
+        'equivalent to one already legally on the market (21 CFR 807, Subpart E). Neither is a '
+        'rating of the device: reports and recalls show what happened after it.'
+    ),
     'class_1': (
         "**Class I recall:** the most serious of FDA's three recall classes. FDA uses it when"
         ' there is a reasonable chance that using the device, or being exposed to it, will '
@@ -337,6 +429,7 @@ SUGGEST = {
     'recalls': 'Has {name} been recalled?',
     'narratives': 'Show example reports for {name}',
     'identity': 'Who makes {name}?',
+    'premarket': 'Was {name} FDA approved or cleared?',
     'compare': 'Compare {a} and {b}',
     'ranking_start': 'Which insulin pumps had the most death reports in {year}?',
     'recall_ranking_start': 'Which companies had the most Class I recalls in {year}?',
@@ -346,6 +439,9 @@ SUGGEST = {
 }
 # A glossary term asked about next (answer/intents.py GLOSSARY_TERMS keys).
 SUGGEST_TERMS = {
+    'pma': 'What is a PMA?', '510k': 'What is a 510(k)?', 'de_novo': 'What is De Novo?',
+    'hde': 'What is an HDE?', 'pma_supplement': 'What is a PMA supplement?',
+    'pma_vs_510k': 'What is the difference between a PMA and a 510(k)?',
     'class_1': 'What is a Class I recall?', 'class_2': 'What is a Class II recall?',
     'class_3': 'What is a Class III recall?',
     'recall_classes': 'What is the difference between a Class I and a Class II recall?',

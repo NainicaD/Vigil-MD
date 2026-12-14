@@ -90,7 +90,10 @@ def test_onnx_embeddings_match_torch(qs, torch_cpu):
 
 def test_the_router_decides_the_same_with_onnx_and_torch(qs, torch_cpu, monkeypatch):
     router = QueryRouter.load(MODEL_DIR)
-    [step] = [s for s in _steps(router.pipe) if isinstance(s, embed.SentenceEmbedder)]
+    # one encoder step per model; the members of an averaged router (ensemble.py) share one
+    steps = [s for s in _steps(router.pipe) if isinstance(s, embed.SentenceEmbedder)]
+    assert steps and len({s.model_name for s in steps}) == 1
+    step = steps[0]
     assert embed.uses_onnx(step.model_name)
     thresholds = np.array([router.thresholds[label] for label in LABELS])
 

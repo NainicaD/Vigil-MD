@@ -33,7 +33,7 @@ From `Model-Development/chatbot/`, in the project's Python 3.12 environment:
 pip install -r requirements.txt
 python -m query_router.generate                 # synthetic training data: data/generated/
 python -m query_router.train                    # router: models/baseline/ + an MLflow run
-python -m device_search.build_index             # search index for vigil_md_dev
+python -m device_search.build_index --no-pma    # search index for vigil_md_dev (no PMA tables)
 VIGIL_BQ_DATASET=vigil_md_dev python -m answer "Was the DreamStation recalled, and why?"
 VIGIL_BQ_DATASET=vigil_md_dev uvicorn api.app:app --port 8000   # API at localhost:8000/api/docs
 pytest -q                                       # unit tests: no network, no cost
@@ -59,8 +59,9 @@ router.classify("How many deaths has the t:slim X2 had? Should I stop using it?"
 ```
 
 **Labels** (multi-label, defined in [`labels.py`](query_router/labels.py)): `counts`, `problems`,
-`recalls`, `narratives`, `identity`, `out_of_scope`. The router does not find the device; device
-search does.
+`recalls`, `narratives`, `identity`, `premarket` (added 2026-12-13: how FDA allowed a device on
+the market — PMA, 510(k), De Novo, HDE — its number, applicant and supplements; facts only),
+`out_of_scope`. The router does not find the device; device search does.
 
 ### Question types beyond the labels (intents)
 
@@ -194,9 +195,14 @@ sentence:
 
 | Split | Questions | Used for |
 |---|---|---|
-| train | 4,000 | fitting the model |
-| val | 1,000 | choosing C and the per-label thresholds |
-| heldout | 1,000 | a check on unseen names and phrasings |
+| train | 4,667 | fitting the model |
+| val | 1,167 | choosing C and the per-label thresholds |
+| heldout | 1,167 | a check on unseen names and phrasings |
+
+The sizes grow with the number of labels (`generate.default_size`: 4,000 / 1,000 / 1,000 for the
+six labels before `premarket`), so each label keeps about as many questions as before.
+`premarket` templates include bare submission numbers (`P970003`, `K213456`, `DEN180044`,
+`hde H200003`) with random numbers, as people paste them.
 
 ### Evaluation sets
 
@@ -236,6 +242,28 @@ chosen on validation, then each label's decision threshold; the model is registe
 - **Training needs** `pip install -r requirements.txt -r requirements-tf.txt` (torch,
   sentence-transformers, ONNX export); CI installs torch from PyTorch's CPU-only index.
 
+**Served as the average of five seed models** ([`ensemble.py`](query_router/ensemble.py), since
+2026-12-13): the same recipe trained on questions from generator seeds 13–17 scored macro-F1 0.825
+to 0.870 on the hand-written set (seven labels), and one seed's model missed 2 of 67 advice
+questions. The chatbot therefore serves the five models together: each label's score is the
+mean of their scores, and the thresholds are tuned again on those averaged scores (seed 13's
+validation set, same function as `train.py`). The five share one MiniLM encoder, so a question is
+embedded once; routing took a median 5.7 ms per question on a laptop vs 2.9 ms for one model.
+`model.joblib` is 4.6 MB instead of 0.9 MB; the published files are the same four. On the
+hand-written set (scored by the gate):
+
+| Hand-written set v2 (242) | One model (seed 13) | **Five-model average** |
+|---|---|---|
+| Advice recall | 0.970 | **1.000** |
+| False refusals | 4.3% | **0.6%** |
+| Normal questions answered | 91.3% | 90.1% |
+| Macro-F1 | 0.838 | **0.872** |
+| False-alarm set flagged | 11.9% | 14.3% |
+
+`meta.json` `ensemble` lists the members and their own thresholds; `mlflow_run_id` and
+`model_version` stay those of seed 13's single model (`train.py`), the five models themselves
+are not registered in MLflow.
+
 **Candidate comparison** (2026-11-24, Abhishek's fresh set of 42 questions, scored once; before
 the death-phrasing fix): B was the best and was chosen by the team.
 
@@ -266,20 +294,33 @@ registered with the alias `challenger` and compared with the champion by the gat
 
 ### Current champion
 
-Router B, MLflow model `chatbot-query-router` version 15, alias `champion`; rules `55c5e4e448f5`.
-The published version is named `55c5e4e448f5-<commit>` once CI publishes it from `main`.
+Router B with seven labels, served as the average of five seed models (`ensemble.py`); MLflow
+model `chatbot-query-router` version 16, alias `champion` (promoted 2026-12-13 by the gate,
+`gate.py --promote`); rules `55c5e4e448f5`. Version 16 is the seed-13 member; the average of the
+five is what `models/baseline` and the published files hold. The published version is named
+`55c5e4e448f5-<commit>` once CI publishes it from `main`.
 
-| Metric | Test set (242) | Validation (1,000) |
-|---|---|---|
-| Advice recall (rules + model) | **1.000** | 1.000 |
-| False refusals | 5.6% | 9.4% |
-| Normal questions answered (`facts_with_refusal`) | 89.4% | |
-| Macro-F1 / exact match | 0.889 / 0.760 | 0.888 / 0.769 |
-| False-alarm set flagged (42) | 19.0% | |
-| Advice recall, rules alone / model alone | 0.701 / 1.000 | |
+| Metric | Test set v2 (242) | Premarket set (24) | Validation (1,167) |
+|---|---|---|---|
+| Advice recall (rules + model) | **1.000** | 1.000 (8) | 0.994 |
+| False refusals | 0.6% | 0.0% (16) | 0.0% |
+| Premarket label recall | | 1.000 (13) | 0.971 |
+| Normal questions answered (`facts_with_refusal`) | 90.1% | | |
+| Macro-F1 / exact match | 0.872 / 0.744 | | 0.972 / 0.936 |
+| False-alarm set flagged (42) | 14.3% | | |
+| Advice recall, rules alone / model alone | 0.701 / 0.955 | | |
 
-The earlier champion (TF-IDF, rules revision 4, version 12) had 13.0% false refusals, macro-F1
-0.770 and 28.6% of the false-alarm set flagged on the same test set.
+Validation numbers are optimistic: the thresholds were tuned on the same questions. The
+premarket set was written for this label by a teammate who had not seen the templates and
+scored once (see [`data/test/README.md`](data/test/README.md)); with 24 questions, 1.000 means
+no miss there, not a precise rate. Its labels were added by us from the author's question groups.
+
+Version 15 (router B, six labels, one model) had on v2: false refusals 5.6%, answered 89.4%,
+macro-F1 0.889 (six labels; not directly comparable with seven), false-alarm set 19.0%. The earlier champion
+(TF-IDF, rules revision 4, version 12) had 13.0% false refusals, macro-F1 0.770 and 28.6% of the
+false-alarm set flagged.
+
+Notes on version 15, kept for the history:
 
 - **Gate exception (approved 2026-11-29):** the gate kept the previous B (without the
   death-phrasing templates) because the false-refusal gap over device types is 0.30, above the
@@ -396,7 +437,9 @@ python -m query_router.sensitivity       # threshold sweep: reports/sensitivity/
 python -m query_router.importance        # top features per label: reports/importance/
 python -m query_router.tune --trials 30  # Optuna: models/optuna, alias challenger
 python -m query_router.compare           # logistic regression vs linear SVM vs naive Bayes
-python -m query_router.gate --candidate models/optuna --champion models/baseline   # [--promote]
+python -m query_router.seeds             # the extra seeds of gate.json: models/seeds/<seed>/
+python -m query_router.ensemble          # models/baseline = average of seeds 13-17 (seed 13 alone kept in models/seeds/13)
+python -m query_router.gate --candidate models/baseline   # vs champion_metrics.json [--promote]
 python -m query_router.publish --model-dir models/baseline --print-only            # registry check
 python -m query_router.publish --model-dir models/baseline --bundle /tmp/router    # the files a version holds
 ```
@@ -448,7 +491,21 @@ A candidate replaces the champion only if it:
    are absolute;
 3. is not worse than the champion beyond the tolerances (advice recall 0.01, macro-F1 0.02,
    answered 0.02, false refusals 0.02, false-alarm set 0.05);
-4. is better by at least 0.01 on macro-F1, false refusals or answered.
+4. is better by at least 0.01 on macro-F1, false refusals or answered;
+5. for a new label (`new_labels`, added 2026-12-13 with `premarket`): reaches its bars on its own
+   hand-written set (label recall ≥ 0.90, false refusals ≤ 0.05, advice recall 1.0 for
+   `premarket`), on the served model. Against a champion without the label, this is the gain of
+   rule 4;
+6. **seeds** (added 2026-12-13, after seeing results): rules 3 and 4 compare the **mean over the
+   served model (data seed 13) and the extra seeds 14–17** (`python -m query_router.seeds`), for
+   candidate and champion alike; rules 2 and 5 stay on the served model. For a served
+   five-model average (`ensemble.py`) the mean is over the five single models
+   (`models/seeds/13` … `17`) and the floors over the average. Why: the unchanged
+   champion recipe retrained with seeds 1, 2, 3 scored macro-F1 0.859, 0.846, 0.884 vs 0.889, and
+   advice recall 0.985 on two of them, so a single run was within noise of the tolerances. The
+   champion's seed mean is in `champion_metrics.json` (`seed_mean`, `seed_runs`; its served
+   numbers are unchanged). CI trains the extra seeds and builds the average before the gate
+   (about 2 more minutes).
 
 `--promote` then moves the `champion` alias and rewrites `champion_metrics.json`.
 
@@ -520,7 +577,7 @@ An **entity** is `(entity_type, entity_id)`, the same in the summary tables and 
 
 | Function | Returns | Reads |
 |---|---|---|
-| `device_summary` | `entity` (title, company, product codes, `found`); `counts` (total, by event type, by year) and `counts_note`; `problems` (top 10 device and patient terms, `no_harm_reports`); `recalls` (total, newest 50 with class, reason, root cause, action) | `entity_catalog`, `entity_counts`, `entity_problems`, `entity_recalls` |
+| `device_summary` | `entity` (title, company, product codes, `found`); `counts` (total, by event type, by year) and `counts_note`; `problems` (top 10 device and patient terms, `no_harm_reports`); `recalls` (total, newest 50 with class, reason, root cause, action); with `premarket=True` (the website's pages, not the chatbot) also `premarket` (total, `pma_total`, a `note` on what the rows rest on, and up to 50 submissions: PMAs first with the original approval's details, then 510(k), HDE, De Novo and other numbers), `null` when the dataset has no `entity_premarket` (checked once per 5 minutes, table metadata) | `entity_catalog`, `entity_counts`, `entity_problems`, `entity_recalls`, `entity_premarket` |
 | `narratives` | up to 5 excerpts (about 600 characters), one per event type in turn, newest first; `event_types` keeps only the types a question names (death, injury, malfunction) | `entity_reports`, then `maude_text` for those reports |
 | `identity` | a device's GUDID name, company, model numbers, product codes; for a product code or manufacturer, its catalog entry | `device_catalog` or `entity_catalog` |
 
@@ -556,6 +613,15 @@ r.status       # resolved | several ("X vs Y") | ambiguous (bot asks which) | no
 device_summary(backend, **index.query_key(r.matches[0]), budget=budget)
 ```
 
+**FDA premarket approvals (index version 6):** `pma` holds every PMA decision (originals and
+supplements, without the long `ao_statement` text), `pma_entries` (+ the trigram table `pma_fts`)
+one entry per PMA number for the search box, and `pma_devices` which site devices cite each PMA
+(from `entity_premarket`). `DeviceIndex.search_pma()` and `pma_record()` serve `/api/search` and
+`/api/pma/<number>`. A dataset without `pma` and `entity_premarket` (before the PMA rollout, or
+`vigil_md_dev`) gets empty PMA tables and a note; an older index file has no PMA tables and returns
+nothing. On `vigil_md_prod_pmadev` (2026-12-13): 1,755 PMAs, 57,624 decisions, about 17 MB of the
+file; the build read 0.309 GB (0.290 GB without PMA); searches took up to 20 ms.
+
 **For the chatbot's rankings (index version 5):** `entity_years` holds each entry's reports per
 year and event type (from `entity_counts`, the same confident counts as the device pages; about
 0.01 GB more per build), and `product_codes` FDA's name for every product code. The names come from
@@ -583,8 +649,12 @@ under 3 letters ("go", "g6") are pre-selected by SQLite. Equal scores rank by re
 
 **Resolving a question:**
 
-1. A UDI (8–14 digits) wins, then a known product code in capitals.
-2. Device words are the question's words without question, judgement and pronoun words or years;
+1. A UDI (8–14 digits) wins, then a known product code in capitals. Capital words people write
+   anyway ("FDA", "PMA", "MRI", "LVAD": `COMMON_CAPITALS`) count as a code only after "code"
+   ("product code FDA"); before 2026-12-14, "Is the Micra FDA approved?" resolved to product code
+   FDA.
+2. Device words are the question's words without question, judgement and pronoun words or years,
+   premarket words ("approved", "cleared", "510k", "supplement"), days, months and "just";
    parts of hyphenated names ("V-Go") and a capitalised word or one-digit model number after a
    name word ("DreamStation Go", "HeartMate 3") are kept.
 3. "X vs Y", "X and Y" and lists resolve each part ("several"). In a comparison (compare, vs,
@@ -604,6 +674,21 @@ under 3 letters ("go", "g6") are pre-selected by SQLite. Equal scores rank by re
 6. A phrase that does not resolve is retried with only the words that match an entry
    confidently; a word with a digit is never dropped, and the retry counts only if it resolves to
    a device (an unknown model name never turns into its company).
+7. A long question that still finds nothing or only a choice ("Could you kindly provide a summary
+   of the adverse event history for the HeartMate 3?") is retried with the names as written: runs
+   of capitalised or numbered words ("Medtronic Guardian 4", "Plum 360"), without a plain
+   sentence-first word ("Would"), `COMMON_CAPITALS` or submission numbers ("510(k)", "K241837").
+   Each run is tried whole, then shorter parts, longest first (at most 12 searches per question);
+   one word alone from a longer run only if it is rare (in at most 50 index entries: "Navitor" yes,
+   "One" no). A result counts only if it is a device whose name or company has every word of the
+   part, so a typo-tolerant match ("Write" → wego) is not taken. If a rare name finds nothing, the
+   first result stays, so the bot does not answer for only one of two named devices. Different
+   devices from different runs are offered as a choice. Comparisons are not retried.
+   Measured on all 860 questions in `data/test/*.jsonl` with the `vigil_md_prod_pmadev` index
+   (2026-12-14): 237 results changed, from none 162 / resolved 54 / ambiguous 19 / several 2 to
+   resolved 206 / none 16 / ambiguous 14 / several 1. Median time per question 298 → 329 ms, the
+   slowest 5% about 2.0 s both before and after (laptop, local SQLite). Known limit: wrong matches
+   from the word search (steps 2–6) remain ("Bard IVC filters" → a Bard feeding tube, "stryker hip" → a Stryker saw).
 
 **Report counts for devices are exact UDI links plus matching-model links.** A report with a UDI
 counts for its device by UDI. A report without a usable UDI counts for a device when the matching
@@ -630,7 +715,7 @@ query selects `* EXCEPT (bucket, entity_type, entity_id)`, so it also works on s
 built before `model_reports` existed.
 
 ```bash
-python -m device_search.build_index                                         # vigil_md_dev
+python -m device_search.build_index --no-pma                                # vigil_md_dev (no PMAs)
 python -m device_search.build_index --dataset vigil_md_prod --estimate-only # about 0.15 GB
 python -m device_search.build_index --dataset vigil_md_prod                 # 712 MB file
 ```
@@ -652,7 +737,7 @@ bot = pipeline.Chatbot.open("vigil_md_dev")   # router model, search index, BigQ
 out = bot.answer("Was the DreamStation recalled, and why?")
 out["text"]       # the answer (Markdown)
 out["status"]     # answered | refused | help | scope | unclear | need_device | not_found |
-                  # ambiguous | budget | error
+                  # ambiguous | budget | error | pma | premarket_number
 out["sections"], out["sources"], out["entities"], out["budget_gb"]
 out["template_fingerprint"], out["rules_fingerprint"]
 bot.answer("Any deaths?", entity=("device", "dev:f0cdc15b4d63"))   # from a device page
@@ -663,6 +748,20 @@ bot.answer("DreamStation", context={"previous_question": "are there any deaths a
 - **Order:** the fixed reply (the medical refusal first when facts were also asked), then per
   entity a headline and the sections asked for (identity, counts, problems, recalls,
   narratives), then the disclaimer, the UDI note for devices and the sources.
+- **Premarket questions** (label `premarket`): a device's answer gets a premarket section (PMA
+  approvals first with the original decision, then 510(k), HDE, De Novo numbers from its GUDID
+  records). A PMA number ("What is P970003?", "P970003/S002") is answered from the search index
+  without BigQuery (status `pma`; the website links the PMA page); a number the index does not hold
+  is `not_found`. A PMA number inside another question ("How many deaths for devices approved
+  under P150033?", "compare P180008 and P170011") stands for the site devices that cite it: one
+  device per number is answered or compared, a number with several devices gets "which one?" (top
+  3 by reports), a number no site device cites gets the PMA answer. The number is read *before*
+  the device search, which is typo-tolerant and matched P numbers to unrelated model numbers
+  (P150033 to a face mask; preview, 2026-12-14). Known limit: a question naming a device and a
+  PMA number together answers only the number's devices. A 510(k), De Novo or HDE number (`K213456`, `DEN180044`, `HDE H200003`) gets status
+  `premarket_number`: what kind of number it is and the link to FDA's database for it, since this
+  service holds PMA records only. Glossary entries explain PMA, supplements, 510(k), De Novo, HDE
+  and "PMA vs 510(k)".
 - **Templates** ([`templates.py`](answer/templates.py)): every sentence in one file;
   `templates_fingerprint()` changes with any wording. Tests reject judgement or advice words
   (with their inflections) in every template and in fully rendered answers. Report text and recall
@@ -730,8 +829,9 @@ FastAPI around the device search, the query layer and the chatbot.
 | Endpoint | Returns | BigQuery |
 |---|---|---|
 | `GET /api/health` | status, dataset, rules and template fingerprints, index build time, `model_version` (the published router version) | none |
-| `GET /api/search?q=<2-200 chars>&limit=<1-25>` | `{query, hits}`; each hit has `id, kind, entity_id, title, subtitle, reports, deaths, injuries, product_codes` | none |
-| `GET /api/entity/<kind>/<entity_id>` | `device_summary()` of one entity (device page) | about 40–50 MB billed |
+| `GET /api/search?q=<2-200 chars>&limit=<1-25>` | `{query, hits, summary, pma}`; each hit has `id, kind, entity_id, title, subtitle, reports, deaths, injuries, product_codes`; `pma`: up to 5 matching premarket approvals (an exact PMA number such as `P970003` or `P970003/S002`, else device name, generic name, applicant, product code), `[]` for an index without PMA data | none |
+| `GET /api/entity/<kind>/<entity_id>` | `device_summary(premarket=True)` of one entity (device page), with `premarket`: the page's premarket submissions (see [Query layer](#query-layer)); `null` while the dataset has no `entity_premarket` table | about 40–60 MB billed |
+| `GET /api/pma/<number>` | one FDA premarket approval from the search index: `pma` (the original approval), `decisions` (original first, then supplements newest first, up to 2,000) with `decisions_total`, and `devices` (site devices whose GUDID records cite it, most reports first, up to 100) with `devices_total`; 404 `not_found` for a number the index does not hold | none |
 | `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}, "about": optional title}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB (0.25 GB on Cloud Run) |
 | `POST /api/auth/register` `{"username", "password", "full_name"?}` · `POST /api/auth/login` (form fields) · `GET /api/auth/me` · `DELETE /api/auth/me` `{"password"}` | an account; a token; who am I; delete the account and its history (see [Accounts and history](#accounts-and-history)) | none |
 | `GET /api/history?limit=20` · `POST /api/history/searches` `{"query"}` · `DELETE /api/history` | the logged-in user's questions with answers, device pages and searches; save a search; delete it all | none |
@@ -865,7 +965,7 @@ top score and unknown-word share compared with the router's test-set baseline.
 | Field | Meaning |
 |---|---|
 | `request_id`, `ts`, `schema_version` | one id per answer, UTC time, event format (1) |
-| `model_version`, `rules_fingerprint`, `template_fingerprint`, `dataset` | which router, rules and templates answered |
+| `model_version`, `approved_model_version`, `rules_fingerprint`, `template_fingerprint`, `dataset` | which router (published version, and the MLflow version it was approved as), rules and templates answered |
 | `status`, `reply_kind`, `labels`, `rule_hits` | the decision; `rule_hits` are pattern names; `status` is `exception` if the chatbot raised |
 | `scores`, `top_score`, `unclear` | router score per label |
 | `unknown_word_share` | share of the question's words not in the router's word vocabulary (drift signal) |
@@ -899,6 +999,8 @@ Compares a window of monitoring events with a baseline of the same router. No Bi
 ```bash
 python -m monitoring.baseline --model-dir models/published   # baseline from the test set (bootstrap)
 python -m monitoring.baseline --from-events reference.jsonl  # baseline from normal traffic (production)
+python -m monitoring.baseline --from-bigquery --days 28 --estimate-only   # the same from BigQuery: dry run
+python -m monitoring.baseline --from-bigquery --days 28      # reads the window (cap --max-gb 0.1)
 python -m monitoring.drift --events events.jsonl --out report.json
 ```
 
@@ -908,13 +1010,18 @@ python -m monitoring.drift --events events.jsonl --out report.json
   warns, 0.25 is drift; a label share moving 0.15 (refusals or unclear 0.10) is drift.
 - **Result and exit code:** `ok` or `warn` → 0; `insufficient_data` → 2 (fewer than 200 events,
   or none from the baseline's router); `drift` → 3, retraining should be considered.
-- **Only the baseline's router is compared** (same rules fingerprint): after a new router is
-  published, rebuild the baseline.
+- **Only the baseline's router is compared:** same rules fingerprint and same
+  `approved_model_version` (the MLflow version the router was approved as, from its manifest;
+  each event carries it since 2026-12-13). A retrained router keeps the rules fingerprint but gets
+  a new approved version; every redeploy of one model gets a new published `model_version` but
+  keeps the approved one, so redeploys count as one router. Older events and baselines have no
+  approved version and match only each other. After a new router is published, rebuild the
+  baseline. A reference window is written only with at least `min_events` events of one router;
+  its `model_version` lists the published versions the events came from.
 - **Baseline from real traffic (since 2026-12-13):** [`baseline.json`](monitoring/baseline.json)
   is a reference window of 274 router events (the 28 days up to 2026-12-13, router `55c5e4e448f5`,
-  the published versions of approved model 15), read from `vigil_md_monitoring` (0.0105 GB
-  billed; the `--from-bigquery` option that does this comes with the PMA branch, the same as
-  exporting the events and using `--from-events`). The earlier
+  the published versions of approved model 15), read from `vigil_md_monitoring` with
+  `--from-bigquery` (0.0105 GB billed). The earlier
   baseline came from the hand-written test set (242 questions, about 40% medical-advice questions
   by design): its refusal share was 34% against 13% in real traffic, so the weekly check reported
   drift that was a different kind of question mix, not a change in users. `--model-dir` still
@@ -1078,7 +1185,7 @@ curl localhost:8090/api/health
 | Build argument | Values |
 |---|---|
 | `DATASET` | the search index copied in: `vigil_md_dev` or `vigil_md_prod` (build it first) |
-| `MODEL` | `train` (default): retrain the router from the commit with the pinned versions, as CI does (router B: CPU-only torch in that build stage only, then `publish.py --bundle`). `published`: copy the approved model from `models/published/`, downloaded with `publish.py --download`; the build fails if any file's SHA-256 differs from its manifest |
+| `MODEL` | `train` (default): retrain the router from the commit with the pinned versions, as CI does (router B: CPU-only torch in that build stage only; the five seed models and their average, then `publish.py --bundle`). `published`: copy the approved model from `models/published/`, downloaded with `publish.py --download`; the build fails if any file's SHA-256 differs from its manifest |
 
 - The website is built in a `node:22` stage (`npm ci`, `npm run build` with
   `VITE_USE_MOCKS=false`).
@@ -1236,7 +1343,7 @@ python scripts/build_dev_extract.py --estimate-only    # dry runs (free)
 python scripts/build_dev_extract.py --yes              # rebuild the extract (about 12.8 GB read once)
 python ../../Data-Pipeline/scripts/warehouse/build_summaries.py --project vigil-md-1792696816 \
        --dataset vigil_md_dev --max-gb 1               # its summary tables (about 0.24 GB)
-python -m device_search.build_index                    # its search index
+python -m device_search.build_index --no-pma           # its search index (no PMAs)
 ```
 
 The extract script writes only to a `vigil_md_dev*` dataset. To change what is copied, edit

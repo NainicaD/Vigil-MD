@@ -280,3 +280,76 @@ def test_main_keeps_every_manifest_state_key(env, mode):
     assert set(OLD_STATE) <= set(state)
     assert state["openfda_enforcement_export_date"] == "2026-10-20"
     assert state["gudid_snapshot"] == "20261001"          # other sources untouched
+
+
+# ── PMA (openFDA device/pma, one file like enforcement) ──────────────────────
+
+PMA_URL = "https://download.open.fda.gov/device/pma/device-pma-0001-of-0001.json.zip"
+PMA_BLOB = "raw/pma/2026-12-07/pma/device-pma-0001-of-0001.json.zip"
+MANIFEST_PMA = {"results": {"device": dict(
+    MANIFEST["results"]["device"],
+    pma={"export_date": "2026-12-07", "partitions": [
+        {"file": PMA_URL, "display_name": "All", "records": 3, "size_mb": 0.1}]})}}
+
+
+@pytest.fixture
+def env_pma(fake_gcp, fake_session, monkeypatch):
+    bucket = FakeBucket("vigil-md-raw-nd")
+    fake_gcp.storage.Client.return_value.bucket.return_value = bucket
+    bucket.store[fs.STATE_BLOB] = json.dumps(OLD_STATE).encode()
+    session = fake_session({"download.json": MANIFEST_PMA, "device-pma": b"pma-zip",
+                            "device-enforcement": b"enf-zip"})
+    monkeypatch.setattr(fs, "make_session", lambda: session)
+    monkeypatch.setattr(fs.time, "sleep", lambda *_: None)
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["fetch_sources.py", "--bucket", bucket.name, *args])
+        fs.main()
+    return bucket, session, run
+
+
+def test_pma_full_mode_first_load_saves_its_export_date(env_pma):
+    """The first PMA load (vigil_md_full_load, refetch on) has no partition state yet."""
+    bucket, _, run = env_pma
+    run("--source", "pma", "--mode", "full")
+    assert bucket.store[PMA_BLOB] == b"pma-zip"
+    state = json.loads(bucket.store[fs.STATE_BLOB])
+    assert state["openfda_pma_export_date"] == "2026-12-07"
+    assert {k: state[k] for k in ("openfda_enforcement_export_date", "openfda_recall_export_date",
+                                  "openfda_event_export_date", "gudid_snapshot")} == {
+        k: OLD_STATE[k] for k in ("openfda_enforcement_export_date", "openfda_recall_export_date",
+                                  "openfda_event_export_date", "gudid_snapshot")}
+    assert not any(n.startswith(("manifests/partitions/", "manifests/pending/")) for n in bucket.store)
+
+
+def test_pma_incremental_new_file_is_pending(env_pma):
+    bucket, _, run = env_pma
+    bucket.store["manifests/partitions/pma.json"] = b"{}"
+    run("--source", "pma")
+    (name,) = [n for n in bucket.store if n.startswith("manifests/pending/pma/")]
+    (entry,) = json.loads(bucket.store[name])
+    assert entry["source"] == "pma" and entry["gcs_path"] == PMA_BLOB
+    assert entry["partition_key"] == "pma/device-pma-0001-of-0001.json.zip"
+    assert entry["zip_sha256"] == hashlib.sha256(b"pma-zip").hexdigest()
+
+
+def test_pma_incremental_without_partition_state_raises_before_download(env_pma):
+    bucket, session, run = env_pma
+    with pytest.raises(RuntimeError, match="No partition state for pma"):
+        run("--source", "pma")
+    assert session.calls == []
+
+
+def test_pma_missing_from_the_openfda_manifest_raises(env):
+    bucket, _, run = env                      # MANIFEST has no device/pma entry
+    bucket.store["manifests/partitions/pma.json"] = b"{}"
+    with pytest.raises(RuntimeError, match="no device/pma"):
+        run("--source", "pma")
+
+
+def test_other_sources_never_touch_the_pma_state(env_pma):
+    bucket, _, run = env_pma
+    bucket.store["manifests/partitions/enforcement.json"] = b"{}"
+    run("--source", "enforcement")
+    assert "openfda_pma_export_date" not in json.loads(bucket.store[fs.STATE_BLOB])
+    assert not any(n.startswith("raw/pma/") for n in bucket.store)

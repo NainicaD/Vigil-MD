@@ -4,7 +4,7 @@ Trigger by hand for the first load, a backfill, a schema change or a recovery.
 See docs/WAREHOUSE_PLAN.md (Step 8) and the Runbook.
 
 Params:
-  sources       which sources to load (default: all 4)
+  sources       which sources to load (default: all 5)
   refetch       first re-pull from the FDA with fetch_sources.py --mode full
                 (default false: use the zips already in GCS)
   rebuild_prod  replace every prod row from all staging history
@@ -41,7 +41,8 @@ from airflow.sdk.exceptions import AirflowSkipException
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # dags/ (shared modules)
 from vigil_checks import (  # noqa: E402
     CHECK_SCRIPTS, EVENT_STEPS, LINKS_TASK, SOURCE_PRIORITY, SUMMARY_TASK, VALIDATE_EXTRA_ARGS,
-    WEIGHT_RULE, DataCheckFailed, events_args, links_args, pool_for, steps_for, summary_args,
+    PREMARKET_STEP, WEIGHT_RULE, DataCheckFailed, events_args, links_args, pool_for,
+    premarket_args, steps_for, summary_args,
     warn_only)
 from vigil_helpers import alert_on_failure, mark_run_failed, run_script  # noqa: E402,F401  (shared, issue #14)
 from airflow.providers.standard.operators.python import PythonOperator
@@ -55,7 +56,7 @@ PROJECT    = "vigil-md-1792696816"
 START_YEAR = 2016
 END_YEAR   = 2026
 WAREHOUSE_POOL = "vigil_warehouse"
-SOURCES    = ["enforcement", "recall", "maude", "gudid"]
+SOURCES    = ["enforcement", "recall", "maude", "gudid", "pma"]
 # Daily DAGs that write the same GCS state and BigQuery tables
 DAILY_DAG_IDS = ["vigil_md_acquisition", "vigil_md_load"]
 
@@ -73,6 +74,8 @@ def full_load_args(step: str, source: str, ingest_date: str,
     """CLI args for one full-load script. Pure function."""
     if step in EVENT_STEPS:
         return events_args(step, PROJECT, ingest_date)
+    if step == PREMARKET_STEP:
+        return premarket_args(source, PROJECT, ingest_date)
     if step == "unzip":
         return ["scripts/warehouse/unzip_to_ndjson.py", "--bucket", BUCKET,
                 "--source", source, "--scope", "all", "--ingest-date", ingest_date]

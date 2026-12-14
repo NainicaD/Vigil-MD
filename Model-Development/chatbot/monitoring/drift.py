@@ -43,17 +43,27 @@ def read_events(path: Path) -> list[dict]:
     return events
 
 
+def router_key(item: dict) -> tuple:
+    """(rules fingerprint, approved model version) of an event or a baseline."""
+    return item.get("rules_fingerprint"), item.get("approved_model_version")
+
+
 def check(events: list[dict], baseline: dict, limits: dict) -> dict:
-    """The drift report. Events of another router are counted, not compared."""
-    fp = baseline.get("rules_fingerprint")
-    same = [e for e in events if e.get("rules_fingerprint") == fp]
+    """The drift report. Events of another router are counted, not compared. A router is its
+    rules fingerprint and its approved model version (router_key): a retrained router keeps the
+    rules fingerprint (2026-12-13), while each redeploy of one model gets a new published
+    model_version but keeps its approved version. Events and baselines from before
+    approved_model_version existed have None there and match each other only."""
+    fp, version = router_key(baseline)
+    same = [e for e in events if router_key(e) == (fp, version)]
     report = stats.compare(baseline["profile"],
                            stats.profile([stats.record_from_event(e) for e in same]), limits)
     report.update({"rules_fingerprint": fp, "events_total": len(events),
                    "events_other_router": len(events) - len(same)})
     if events and not same:
         report["result"] = "insufficient_data"
-        report["note"] = (f"no event is from the baseline's router ({fp}): rebuild the baseline "
+        report["note"] = (f"no event is from the baseline's router ({fp}, approved model "
+                          f"{version or 'not recorded'}): rebuild the baseline "
                           f"for the router that is serving (python -m monitoring.baseline)")
     return report
 

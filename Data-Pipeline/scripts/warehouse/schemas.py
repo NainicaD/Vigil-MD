@@ -7,14 +7,24 @@ See docs/WAREHOUSE_PLAN.md ("BigQuery tables").
 """
 from __future__ import annotations
 
+import os
+import re
+
 LOCATION = "US"
-SOURCES  = ["enforcement", "recall", "maude", "gudid"]
+SOURCES  = ["enforcement", "recall", "maude", "gudid", "pma"]
+
+# Optional ending for every warehouse dataset name, for development runs that must not touch
+# the real tables: VIGIL_DATASET_SUFFIX=_pmadev gives vigil_md_raw_pmadev, vigil_md_prod_pmadev, ...
+# Empty (the default) gives the real names. Read once, when this module is imported.
+DATASET_SUFFIX = os.environ.get("VIGIL_DATASET_SUFFIX", "")
+if DATASET_SUFFIX and not re.fullmatch(r"_[a-z0-9_]{1,20}", DATASET_SUFFIX):
+    raise ValueError(f"VIGIL_DATASET_SUFFIX must look like _pmadev, got {DATASET_SUFFIX!r}")
 
 DATASETS = {
-    "raw":     "vigil_md_raw",        # exists; holds *_sample tables too
-    "staging": "vigil_md_staging",
-    "prod":    "vigil_md_prod",
-    "ops":     "vigil_md_ops",
+    "raw":     "vigil_md_raw" + DATASET_SUFFIX,        # exists; holds *_sample tables too
+    "staging": "vigil_md_staging" + DATASET_SUFFIX,
+    "prod":    "vigil_md_prod" + DATASET_SUFFIX,
+    "ops":     "vigil_md_ops" + DATASET_SUFFIX,
 }
 
 # Existing tables that no warehouse script may touch (guardrail G12)
@@ -104,6 +114,31 @@ FLAT_COLUMNS = {
         ("publish_date",           "DATE",   "NULLABLE"),
         ("distribution_status",    "STRING", "NULLABLE"),
     ],
+    # openFDA device/pma: one row per PMA decision, the original approval (supplement_number
+    # NULL) or a supplement (S001, S002, ...). source_record_id = pma_number + supplement_number,
+    # e.g. P040036S032 (unique in the 2026-12-07 export, 57,624 records). PMA numbers are
+    # P###### (96.5%) or N##### / N###### for older approvals.
+    "pma": [
+        ("source",                 "STRING", "NULLABLE"),
+        ("source_record_id",       "STRING", "NULLABLE"),
+        ("pma_number",             "STRING", "NULLABLE"),
+        ("supplement_number",      "STRING", "NULLABLE"),
+        ("manufacturer_name_raw",  "STRING", "NULLABLE"),   # applicant
+        ("manufacturer_name_norm", "STRING", "NULLABLE"),
+        ("device_name_raw",        "STRING", "NULLABLE"),   # trade_name
+        ("generic_name",           "STRING", "NULLABLE"),
+        ("product_code",           "STRING", "NULLABLE"),
+        ("advisory_committee",     "STRING", "NULLABLE"),
+        ("device_class",           "STRING", "NULLABLE"),   # openfda.device_class
+        ("supplement_type",        "STRING", "NULLABLE"),
+        ("supplement_reason",      "STRING", "NULLABLE"),
+        ("decision_code",          "STRING", "NULLABLE"),
+        ("record_date",            "DATE",   "NULLABLE"),   # decision_date
+        ("date_received",          "DATE",   "NULLABLE"),
+        ("expedited_review_flag",  "STRING", "NULLABLE"),
+        ("docket_number",          "STRING", "NULLABLE"),
+        ("ao_statement",           "STRING", "NULLABLE"),   # the approval order statement
+    ],
 }
 
 MERGE_KEYS = {
@@ -111,11 +146,12 @@ MERGE_KEYS = {
     "recall":      ["source_record_id"],
     "maude":       ["source_record_id", "device_seq"],
     "gudid":       ["source_record_id"],   # publicDeviceRecordKey (user decision, Step 5)
+    "pma":         ["source_record_id"],   # pma_number + supplement_number
 }
 
 # Prod tables partitioned by _part_date = COALESCE(record_date, DATE '1900-01-01').
 # GUDID has no stable date (publish_date changes), so it has no date partition.
-DATE_PARTITIONED_PROD = {"enforcement", "recall", "maude"}
+DATE_PARTITIONED_PROD = {"enforcement", "recall", "maude", "pma"}
 PART_DATE_SENTINEL    = "1900-01-01"
 
 STAGING_EXTRA = [
@@ -255,10 +291,29 @@ SUMMARY_TABLES = {
         ("top_names", "ARRAY<STRING>"), ("reports", "INT64"), ("deaths", "INT64"),
         ("injuries", "INT64"), ("malfunctions", "INT64"), ("bucket", "INT64"),
     ],
+    # Premarket submissions per entity: a device's PMA / 510(k) / HDE / De Novo numbers from its
+    # GUDID records (gudid_premarket, matched_by 'udi'); the PMAs of a product code or of an
+    # applicant name (pma, matched_by 'product_code' / 'manufacturer'). PMA rows carry the
+    # original approval's details from the pma table (in_fda_data FALSE: the number is not in
+    # openFDA's PMA data). Built only once pma and gudid_premarket exist (skipped before).
+    "entity_premarket": [
+        ("entity_type", "STRING"), ("entity_id", "STRING"), ("matched_by", "STRING"),
+        ("kind", "STRING"),                  # pma | 510k | hde | de_novo | other
+        ("submission_number", "STRING"),     # e.g. P970003, K123456
+        ("cited_supplements", "ARRAY<STRING>"),   # devices: the supplements their records cite
+        ("udis", "INT64"),                   # devices: how many of its UDIs cite the number
+        ("in_fda_data", "BOOL"),             # PMA rows: the number is in the pma table
+        ("device_name", "STRING"), ("generic_name", "STRING"), ("applicant", "STRING"),
+        ("product_code", "STRING"), ("advisory_committee", "STRING"),
+        ("decision_code", "STRING"), ("decision_date", "DATE"),     # of the original approval
+        ("supplements", "INT64"), ("latest_supplement_date", "DATE"),
+        ("bucket", "INT64"),
+    ],
 }
 ENTITY_TYPES = ("device", "product_code", "manufacturer")
 # The prod tables each summary reads (the build is skipped when none changed)
-SUMMARY_SOURCES = ("gudid", "maude", "maude_problems", "recall", "enforcement")
+SUMMARY_SOURCES = ("gudid", "maude", "maude_problems", "recall", "enforcement",
+                   "pma", "gudid_premarket")
 
 # ── Links (the evidence-linked database: which records describe the same thing) ───────────
 # One table per kind of link, each written only by its producer, so one rebuild never
@@ -280,7 +335,35 @@ LINK_COLUMNS = [
 LINK_TABLES = {
     # link table → (left source, right source), prod tables it is built from
     "link_enforcement_recall": ("enforcement", "recall"),
+    # a GUDID device or a recall ↔ the PMA decision it names (from the premarket tables below)
+    "link_gudid_pma":  ("gudid_premarket", "pma"),
+    "link_recall_pma": ("recall_premarket", "pma"),
 }
+
+# ── Premarket submission numbers (scripts/warehouse/build_premarket.py) ──────────────────────
+# The PMA / 510(k) / HDE / De Novo numbers that GUDID devices (premarketSubmissions) and recalls
+# (pma_numbers, k_numbers) cite. Side tables in vigil_md_prod, so the gudid and recall tables and
+# their checks stay unchanged. Rebuilt in full from the RAW partition of each GUDID or recall load
+# (each load holds the whole FDA file); a day without a new file leaves them as they are.
+PREMARKET_TABLES = {"gudid": "gudid_premarket", "recall": "recall_premarket"}
+PREMARKET_COLUMNS = [
+    ("source_record_id",  "STRING"),   # gudid / recall source_record_id
+    ("udi_di",            "STRING"),   # GUDID primary DI (NULL for recalls)
+    ("submission_raw",    "STRING"),   # the value as FDA wrote it, e.g. P123456/S9
+    ("submission_number", "STRING"),   # cleaned, e.g. P123456 (NULL if unreadable)
+    ("supplement_number", "STRING"),   # cleaned, e.g. S009 (NULL: none or unreadable)
+    ("kind",              "STRING"),   # pma | 510k | hde | de_novo | other
+    ("_ingest_date",      "DATE"),     # the RAW partition it was built from
+    ("built_at",          "TIMESTAMP"),
+]
+PREMARKET_KINDS = ("pma", "510k", "hde", "de_novo", "other")
+
+
+def premarket_table(project: str, source: str) -> str:
+    """vigil_md_prod.gudid_premarket or vigil_md_prod.recall_premarket."""
+    if source not in PREMARKET_TABLES:
+        raise ValueError(f"no premarket table for {source!r}")
+    return f"{project}.{DATASETS['prod']}.{PREMARKET_TABLES[source]}"
 # Not in LINK_TABLES: build_links.py builds every table there, and model links come from a file.
 MODEL_LINK_TABLE = "link_maude_gudid_model"     # ("maude", "gudid"), written by load_model_links.py
 LINKS_VIEW = "links"

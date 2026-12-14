@@ -3,6 +3,7 @@
   GET  /api/health                       service, dataset and fingerprints (no BigQuery)
   GET  /api/search?q=<text>&limit=10     search box hits (local index, no BigQuery)
   GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity
+  GET  /api/pma/<number>                 a PMA page: the approval, supplements, devices (index)
   POST /api/answer                       {"question": "...", "entity": null | {...},
                                           "context": null | {...}} -> an answer
   POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
@@ -48,6 +49,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from answer import intents
+from device_search import search as search_mod
 from answer import pipeline
 from answer import suggestions
 from api import events
@@ -64,6 +66,7 @@ from query_router import guardrails
 
 MAX_QUESTION_CHARS = 1000
 MAX_QUERY_CHARS = 200
+MAX_PMA_HITS = 5            # PMAs shown with a search's results
 HIT_FIELDS = ("id", "kind", "entity_id", "title", "subtitle", "reports", "deaths", "injuries",
               "product_codes", "recalls", "enforcement")
 # Per client: questions and device pages read BigQuery, so they are limited; search is local
@@ -88,6 +91,10 @@ def warm_up(open_bot, sink=events.stdout_sink) -> dict:
     t = time.perf_counter()
     bot.router.classify("How many deaths has the DreamStation had?")
     times["route"] = time.perf_counter() - t
+    t = time.perf_counter()
+    # built on first use otherwise: several seconds on the first "not found" answer
+    suggestions.starters(bot.index, bot.router)
+    times["starters"] = time.perf_counter() - t
     times = {k: round(v, 2) for k, v in times.items()}
     sink({"event": "startup", "seconds": times})
     return times
@@ -134,13 +141,16 @@ class SearchRecord(BaseModel):
     query: str = Field(min_length=2, max_length=MAX_QUERY_CHARS)
 
 
-def published_version(model_dir: Path = pipeline.DEFAULT_MODEL_DIR) -> str | None:
+def published_version(model_dir: Path = pipeline.DEFAULT_MODEL_DIR,
+                      field: str = "version") -> str | None:
     """The Artifact Registry version the router came from (manifest.json, written by
-    query_router.publish), or None for a model trained at build time or on a laptop."""
+    query_router.publish), or None for a model trained at build time or on a laptop.
+    field="approved_model_version": the MLflow version it was approved as."""
     try:
-        return json.loads((Path(model_dir) / "manifest.json").read_text())["version"]
+        value = json.loads((Path(model_dir) / "manifest.json").read_text())[field]
     except (OSError, ValueError, KeyError):
         return None
+    return None if value is None else str(value)
 
 
 class RateLimiter:
@@ -180,6 +190,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     limiter = RateLimiter(rate_limit)
     search_limiter = RateLimiter(search_rate_limit)
     model_version = published_version()
+    approved_version = published_version(field="approved_model_version")
 
     def chatbot() -> pipeline.Chatbot:
         if state["bot"] is None:
@@ -290,11 +301,14 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     @app.get("/api/health")
     def health():
         bot_ = chatbot()
+        meta = getattr(bot_.index, "meta", {})
         return {"status": "ok", "dataset": dataset,
                 "rules_fingerprint": guardrails.rules_fingerprint(),
                 "template_fingerprint": templates.templates_fingerprint(),
                 "intents_fingerprint": intents.intents_fingerprint(),
-                "index_built": getattr(bot_.index, "meta", {}).get("built_at"),
+                "index_built": meta.get("built_at"), "index_version": meta.get("index_version"),
+                "pma_numbers": meta.get("pma_numbers"),
+                "pma_source_modified": meta.get("pma_source_modified"),
                 "model_version": model_version, "accounts": accounts}
 
     starters_cache: dict = {}
@@ -332,9 +346,26 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                limit: int = Query(10, ge=1, le=25)):
         limited_search(request)
         index = chatbot().index
-        hits = index.search(q, limit=limit)
+        # a PMA number is answered by the PMA list alone: the fuzzy search finds unrelated devices
+        hits = [] if search_mod.DeviceIndex.pma_number(q) else index.search(q, limit=limit)
         return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits],
-                "summary": index.source_summary(hits)}      # per FDA source, each record once
+                "summary": index.source_summary(hits),      # per FDA source, each record once
+                # FDA premarket approvals (PMA) matching the words or the number; [] for an
+                # index without PMA data
+                "pma": index.search_pma(q, limit=MAX_PMA_HITS) if hasattr(index, "search_pma") else []}
+
+    @app.get("/api/pma/{number}")
+    def pma(number: str, request: Request):
+        """One PMA from the search index (no BigQuery): the approval, its supplements and the
+        site devices whose GUDID records cite it."""
+        limited_search(request)
+        index = chatbot().index
+        record = (index.pma_record(number) if len(number) <= 20 and hasattr(index, "pma_record")
+                  else None)
+        if record is None:
+            raise HTTPException(status_code=404, detail={
+                "status": "not_found", "text": "This PMA number is not in the FDA PMA data we hold."})
+        return record
 
     def source_summary(bot_, page, kind, entity_id):
         """The page's count per FDA source; None if the index cannot say (a test fake)."""
@@ -357,7 +388,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
                   else ql_backend.Budget(max_gb=bot_.max_gb))
         try:
             page = summary.device_summary(bot_.backend, kind, entity_id, budget,
-                                          names=getattr(bot_.index, "titles", None))
+                                          names=getattr(bot_.index, "titles", None),
+                                          premarket=True)
         except ql_backend.QueryBudgetExceeded:
             raise HTTPException(status_code=413, detail={"status": "budget",
                                                          "text": templates.BUDGET}) from None
@@ -399,7 +431,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         finally:                             # also when answer() raised: status "exception"
             events.emit(event_sink, out=out, question=body.question,
                         latency_ms=(time.perf_counter() - started) * 1000,
-                        model_version=model_version, dataset=dataset,
+                        model_version=model_version, approved_model_version=approved_version,
+                        dataset=dataset,
                         entity_given=entity is not None, suggested=body.suggested,
                         trace=events.trace_id(request.headers),
                         status=None if out is not None else "exception")

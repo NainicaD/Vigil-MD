@@ -112,14 +112,18 @@ def test_word_similarity_is_cached_with_the_same_values():
     assert normalize.word_similarity("implants", "implant") == 1.0
 
 
-def test_warm_up_loads_and_touches_every_part():
+def test_warm_up_loads_and_touches_every_part(monkeypatch):
     calls, events = [], []
     bot = types.SimpleNamespace(
         index=types.SimpleNamespace(search=lambda q: calls.append(("search", q))),
         router=types.SimpleNamespace(classify=lambda q: calls.append(("route", q))))
+    monkeypatch.setattr(api.suggestions, "starters",
+                        lambda index, router: calls.append(("starters", index, router)))
     times = api.warm_up(lambda: bot, events.append)
-    assert [c[0] for c in calls] == ["search", "route"]
-    assert set(times) == {"open", "search", "route"}
+    # the starters are built here, not on the first "not found" answer (several seconds)
+    assert [c[0] for c in calls] == ["search", "route", "starters"]
+    assert calls[-1][1:] == (bot.index, bot.router)
+    assert set(times) == {"open", "search", "route", "starters"}
     assert events == [{"event": "startup", "seconds": times}]
 
 

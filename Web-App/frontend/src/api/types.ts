@@ -124,6 +124,60 @@ export interface SearchResponse {
   query: string;
   hits: SearchHit[];
   summary?: SearchSummary;
+  /** FDA premarket approvals matching the words or the number (missing from older APIs). */
+  pma?: PmaHit[];
+}
+
+/** One PMA number in the search results: its original approval. */
+export interface PmaHit {
+  pma_number: string;
+  device_name: string | null;
+  generic_name: string | null;
+  applicant: string | null;
+  product_code: string | null;
+  decision_code: string | null;
+  decision_date: string | null;
+  supplements: number;
+  latest_supplement_date: string | null;
+  /** Devices on this site whose GUDID records cite the PMA. */
+  devices: number;
+}
+
+// ---------------------------------------------------------------- GET /api/pma/<number>
+
+export interface PmaDecision {
+  pma_number: string;
+  /** null: the original approval */
+  supplement_number: string | null;
+  device_name: string | null;
+  generic_name: string | null;
+  applicant: string | null;
+  product_code: string | null;
+  advisory_committee: string | null;
+  supplement_type: string | null;
+  supplement_reason: string | null;
+  decision_code: string | null;
+  decision_date: string | null;
+  date_received: string | null;
+  expedited_review: string | null;
+}
+
+export interface PmaDevice {
+  entity_id: string;
+  title: string;
+  subtitle: string | null;
+  reports: number | null;
+  recalls: number | null;
+}
+
+export interface PmaRecord {
+  pma: PmaHit;
+  /** The original first, then supplements newest first. */
+  decisions: PmaDecision[];
+  decisions_total: number;
+  /** Most reports first. */
+  devices: PmaDevice[];
+  devices_total: number;
 }
 
 // ---------------------------------------------------------------- GET /api/entity/<kind>/<id>
@@ -180,6 +234,39 @@ export interface Source {
   tables: string[];
 }
 
+export type PremarketKind = "pma" | "510k" | "hde" | "de_novo" | "other";
+
+/** One premarket submission of a page: a device's from its GUDID records; a product code's or
+ * company's PMAs. PMA rows carry the original approval's details. */
+export interface PremarketRow {
+  matched_by: "udi" | "product_code" | "manufacturer" | string;
+  kind: PremarketKind | string;
+  submission_number: string;
+  /** Devices: the supplements their GUDID records cite. */
+  cited_supplements: string[] | null;
+  udis: number | null;
+  /** PMA rows: false = the number is not in FDA's PMA data. */
+  in_fda_data: boolean | null;
+  device_name: string | null;
+  generic_name: string | null;
+  applicant: string | null;
+  product_code: string | null;
+  advisory_committee: string | null;
+  decision_code: string | null;
+  decision_date: string | null;
+  supplements: number | null;
+  latest_supplement_date: string | null;
+}
+
+export interface Premarket {
+  total: number;
+  pma_total: number;
+  /** What the rows rest on; show as given. */
+  note: string;
+  /** PMAs first (newest approval first), then the other kinds. */
+  shown: PremarketRow[];
+}
+
 export interface EntityResponse {
   entity: EntityInfo;
   counts: Counts;
@@ -192,6 +279,9 @@ export interface EntityResponse {
   sources: Source[];
   /** The page's count per FDA source (missing from older APIs); with filters, what matches. */
   source_summary?: PageSourceSummary | null;
+  /** Premarket submissions; null = not available for this data yet; missing from older APIs.
+   * Filters do not apply to them. */
+  premarket?: Premarket | null;
 }
 
 export interface PageSourceSummary {
@@ -260,7 +350,9 @@ export type AnswerStatus =
   | "glossary"
   | "ranking"
   | "ranking_scope"
-  | "recall_list";
+  | "recall_list"
+  | "pma"
+  | "premarket_number";
 
 export type SectionKind =
   | "medical_refusal"
@@ -282,7 +374,10 @@ export type SectionKind =
   | "footer"
   | "glossary"
   | "ranking"
-  | "compare";
+  | "compare"
+  | "premarket"
+  | "pma"
+  | "premarket_number";
 
 export interface AnswerSection {
   /** One of SectionKind; typed as string so an unknown new kind still renders. */
@@ -362,6 +457,14 @@ export interface AnswerResponse {
   suggestions?: Suggestion[] | null;
   /** Set for status "recall_list": the recall finder's filters, or the one device counted. */
   recall_list?: RecallListData | null;
+  /** Set for status "pma" (a PMA number looked up): the PMA, to link its page. */
+  pma?: AnswerPma | null;
+}
+
+/** The PMA a "What is P970003?" answer is about. */
+export interface AnswerPma {
+  pma_number: string;
+  device_name?: string | null;
 }
 
 /** A recall count's data (answer/recall_lists.py): where its recalls can be seen. */

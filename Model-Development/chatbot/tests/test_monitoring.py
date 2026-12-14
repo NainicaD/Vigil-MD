@@ -121,7 +121,8 @@ def test_drift_cli_no_decision(tmp_path):
 def test_baseline_from_events_uses_the_most_common_router():
     events = [dict(event(r), model_version="v1") for r in normal(300)] + [event(rec(), fp="old")] * 10
     base = mb.from_events(events, "ref.jsonl")
-    assert base["rules_fingerprint"] == FP and base["model_version"] == "v1"
+    assert base["rules_fingerprint"] == FP and base["model_version"] == ["v1"]
+    assert base["approved_model_version"] is None
     assert base["profile"]["n"] == 300 and base["data"] == "events:ref.jsonl"
 
 
@@ -272,3 +273,82 @@ def test_monitoring_workflow_opens_one_issue_on_drift():
     assert "steps.drift.outputs.code == '3'" in step["if"]
     assert "gh issue list --state open --label router-drift" in step["run"]
     assert "gh issue comment" in step["run"] and "gh issue create" in step["run"]
+
+
+# ── a retrained router keeps the rules fingerprint (2026-12-13) ──────────────
+
+def test_check_tells_routers_apart_by_approved_model_version():
+    base = {"rules_fingerprint": FP, "approved_model_version": "15",
+            "profile": stats.profile(normal(400))}
+    old = [dict(event(r), approved_model_version="15") for r in normal(250)]
+    new = [dict(event(rec(unknown=0.9)), approved_model_version="16")] * 300
+    report = drift.check(old + new, base, LIMITS)
+    assert report["result"] == "ok" and report["n"] == 250 and report["events_other_router"] == 300
+    only_new = drift.check(new, base, LIMITS)
+    assert only_new["result"] == "insufficient_data" and "approved model 15" in only_new["note"]
+
+
+def test_redeploys_of_one_approved_model_count_as_one_router():
+    base = {"rules_fingerprint": FP, "approved_model_version": "15",
+            "profile": stats.profile(normal(400))}
+    events = [dict(event(r), approved_model_version="15", model_version=f"{FP}-c{i % 7}")
+              for i, r in enumerate(normal(250))]
+    assert drift.check(events, base, LIMITS)["n"] == 250
+
+
+def test_events_without_an_approved_version_match_only_a_baseline_without_one():
+    base = {"rules_fingerprint": FP, "profile": stats.profile(normal(400))}   # older baseline
+    older = [event(r) for r in normal(250)]
+    newer = [dict(event(r), approved_model_version="16") for r in normal(250)]
+    report = drift.check(older + newer, base, LIMITS)
+    assert report["n"] == 250 and report["events_other_router"] == 250
+
+
+def test_baseline_from_events_groups_redeploys_and_picks_the_most_common_router():
+    events = ([dict(event(r), approved_model_version="15", model_version="a") for r in normal(100)]
+              + [dict(event(r), approved_model_version="15", model_version="b") for r in normal(100)]
+              + [dict(event(r), approved_model_version="16", model_version="c") for r in normal(150)])
+    base = mb.from_events(events, "ref")
+    assert base["approved_model_version"] == "15" and base["profile"]["n"] == 200
+    assert base["model_version"] == ["a", "b"]
+
+
+# ── reference window from BigQuery ──────────────────────────────────────────
+
+def test_baseline_estimate_only_reads_nothing(monkeypatch, capsys, tmp_path):
+    from monitoring import bq_events
+    monkeypatch.setattr(bq_events, "estimate_gb", lambda days: 0.0123)
+    monkeypatch.setattr(bq_events, "read_window", lambda *a, **k: pytest.fail("read"))
+    out = tmp_path / "b.json"
+    assert mb.main(["--from-bigquery", "--estimate-only", "--out", str(out)]) == 0
+    assert "0.012300 GB" in capsys.readouterr().out and not out.exists()
+
+
+def test_baseline_from_bigquery_writes_a_reference_window(monkeypatch, tmp_path):
+    from monitoring import bq_events
+    events = [dict(event(r), model_version="v1") for r in normal(LIMITS["min_events"])]
+    monkeypatch.setattr(bq_events, "read_window", lambda days, max_gb: (
+        events, {"table": "t", "days": days, "billed_gb": 0.01}))
+    out = tmp_path / "b.json"
+    assert mb.main(["--from-bigquery", "--days", "14", "--out", str(out)]) == 0
+    base = json.loads(out.read_text())
+    assert base["model_version"] == ["v1"] and base["data"] == "events:bigquery:t:last 14 days"
+    assert base["profile"]["n"] == LIMITS["min_events"]
+
+
+def test_baseline_from_too_few_events_is_not_written(monkeypatch, tmp_path):
+    from monitoring import bq_events
+    monkeypatch.setattr(bq_events, "read_window", lambda days, max_gb: (
+        [event(r) for r in normal(10)], {"table": "t", "days": days, "billed_gb": 0.0}))
+    out = tmp_path / "b.json"
+    assert mb.main(["--from-bigquery", "--out", str(out)]) == drift.EXIT_NO_DECISION
+    assert not out.exists()
+
+
+def test_baseline_from_bigquery_over_the_cap_is_an_error(monkeypatch, tmp_path):
+    from monitoring import bq_events
+
+    def over(days, max_gb):
+        raise bq_events.BudgetExceeded("too big")
+    monkeypatch.setattr(bq_events, "read_window", over)
+    assert mb.main(["--from-bigquery", "--out", str(tmp_path / "b.json")]) == 1

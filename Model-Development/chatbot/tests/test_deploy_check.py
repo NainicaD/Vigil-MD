@@ -4,7 +4,7 @@ import pytest
 from api import deploy_check as D
 
 HEALTH = {"status": "ok", "dataset": "vigil_md_prod", "index_built": "2026-11-13T20:00:00+00:00",
-          "model_version": "5d1584bb53b3-d232d55"}
+          "model_version": "5d1584bb53b3-d232d55", "pma_numbers": "1755"}
 SEARCH = {"query": "pacemaker", "hits": [{"title": "Pacemaker"}]}
 
 
@@ -20,6 +20,8 @@ def test_the_published_revision_passes():
     ({**HEALTH, "status": "error"}, SEARCH, "health status"),
     (HEALTH, {"hits": []}, "search for"),
     ({**HEALTH, "accounts": False}, SEARCH, "user accounts are switched off"),
+    ({**HEALTH, "pma_numbers": "0"}, SEARCH, "the search index has no PMAs"),
+    ({**HEALTH, "pma_numbers": None}, SEARCH, "the search index has no PMAs"),
 ])
 def test_a_wrong_revision_fails(health, search, problem):
     found = D.problems(health, search, "5d1584bb53b3-d232d55", "vigil_md_prod")

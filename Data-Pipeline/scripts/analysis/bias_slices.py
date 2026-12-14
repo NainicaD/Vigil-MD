@@ -48,6 +48,9 @@ GAP_PP       = 10.0        # disparity: |rate - overall| at least this many poin
 FOUR_FIFTHS  = 0.8
 LOWER_IS_BETTER = {"udi_length_out_of_rule"}   # error rates: no four-fifths, best = lowest
 UDI_LEN      = RULES["maude"]["lengths"]["udi_di"][0]   # (6, 23)
+# The sources this analysis covers (the 2026-10-27 bias report). PMA (added later) is not part of
+# it: its slices and completeness have no baseline in the report yet.
+BIAS_SOURCES = ("enforcement", "recall", "maude", "gudid")
 
 # (slice_name, column, kind). kind: value | year | top (top-N + OTHER) | tier
 SLICES = {
@@ -266,7 +269,7 @@ def render_snapshot_sql(project: str) -> str:
     """Row count and newest last_updated_at per PROD table (the data snapshot)."""
     return "\nUNION ALL\n".join(
         f"SELECT '{s}' AS source, COUNT(*) AS n_rows, MAX(last_updated_at) AS last_updated_at "
-        f"FROM `{schemas.prod_table(project, s)}`" for s in schemas.SOURCES)
+        f"FROM `{schemas.prod_table(project, s)}`" for s in BIAS_SOURCES)
 
 
 def assert_read_only(sql: str) -> None:
@@ -287,7 +290,7 @@ def queries(project: str) -> list[tuple[str, str]]:
           ("maude_link", render_maude_link_sql(project)),
           ("unmatched_shape", render_unmatched_shape_sql(project)),
           ("recall_enforcement_link", render_link_sql(project))]
-    qs += [(f"completeness_{s}", render_completeness_sql(project, s)) for s in schemas.SOURCES]
+    qs += [(f"completeness_{s}", render_completeness_sql(project, s)) for s in BIAS_SOURCES]
     for _, sql in qs:
         assert_read_only(sql)
     return qs
@@ -466,7 +469,7 @@ def run(client, project: str, out: Path, max_gb: float, estimate_only: bool = Fa
         "udi_availability": score(m["udi_availability"]),
         "primary_di_match": score(m["primary_di_match"]),
         "link_coverage":    score(m["link"] + link_rows(results["recall_enforcement_link"])),
-        "field_completeness": score([r for s in schemas.SOURCES
+        "field_completeness": score([r for s in BIAS_SOURCES
                                      for r in completeness_rows(s, results[f"completeness_{s}"])]),
     }
     shapes = sorted(results["unmatched_shape"], key=lambda s: -s["n_unmatched"])

@@ -219,5 +219,48 @@
         "entity_recalls"
       ]
     }
-  ]
+  ],
+  "premarket": {
+    "total": 2,
+    "pma_total": 1,
+    "note": "Premarket submission numbers from this device's GUDID records. A device without a PMA is often cleared through 510(k) or exempt; an approval or clearance does not mean a device is free of problems.",
+    "shown": [
+      {
+        "matched_by": "udi",
+        "cited_supplements": [
+          "S003"
+        ],
+        "udis": 12,
+        "in_fda_data": true,
+        "device_name": "Acme GlucoSense Insulin Delivery System",
+        "generic_name": "Insulin infusion pump (example)",
+        "applicant": "Acme Medical Devices (fictional)",
+        "product_code": "ZZX",
+        "advisory_committee": "GU",
+        "decision_code": "APPR",
+        "decision_date": "2015-04-20",
+        "supplements": 3,
+        "latest_supplement_date": "2024-02-11",
+        "kind": "pma",
+        "submission_number": "P000001"
+      },
+      {
+        "matched_by": "udi",
+        "cited_supplements": [],
+        "udis": 3,
+        "in_fda_data": null,
+        "device_name": null,
+        "generic_name": null,
+        "applicant": null,
+        "product_code": null,
+        "advisory_committee": null,
+        "decision_code": null,
+        "decision_date": null,
+        "supplements": null,
+        "latest_supplement_date": null,
+        "kind": "510k",
+        "submission_number": "K000002"
+      }
+    ]
+  }
 }

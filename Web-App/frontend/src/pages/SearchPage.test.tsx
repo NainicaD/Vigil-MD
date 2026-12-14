@@ -57,6 +57,29 @@ describe("SearchPage (handover §3)", () => {
     expect(screen.getByRole("region", { name: "1 product code found" })).toBeInTheDocument();
   });
 
+  it("lists matching PMAs after the other results, and a PMA alone is not 'nothing found'", async () => {
+    search.mockResolvedValue({
+      query: "P000001",
+      hits: [],
+      pma: [{ pma_number: "P000001", device_name: "Acme Pump", generic_name: null, applicant: "Acme Co.",
+              product_code: "ZZZ", decision_code: "APPR", decision_date: "2015-04-20", supplements: 3,
+              latest_supplement_date: null, devices: 1 },
+            { pma_number: "P000002", device_name: "Acme Shunt", generic_name: null, applicant: "Acme Co.",
+              product_code: "ZZZ", decision_code: "APWD", decision_date: "2016-07-29", supplements: 1,
+              latest_supplement_date: null, devices: 0 }],
+    });
+    renderPage();
+    await userEvent.type(screen.getByLabelText(/device, company or product code/i), "P000001");
+    const pmas = await screen.findByRole("region", { name: "Top 2 premarket approvals (PMA) found" });
+    const link = within(pmas).getByRole("link", { name: /acme pump/i });
+    expect(link).toHaveAttribute("href", "/pma/P000001");
+    expect(link).toHaveTextContent("Acme Co. · Approved (APPR) 2015-04-20 · 3 supplements");
+    // a withdrawn PMA (CyPass, 2026-12-14 review) is not shown as approved
+    expect(within(pmas).getByRole("link", { name: /acme shunt/i }))
+      .toHaveTextContent("Acme Co. · Withdrawn after approval (APWD) 2016-07-29 · 1 supplement");
+    expect(screen.queryByText(NO_RESULTS_MESSAGE)).not.toBeInTheDocument();
+  });
+
   it("labels each result's counts with their FDA source and offers both downloads", async () => {
     search.mockResolvedValue({
       query: "acme",
