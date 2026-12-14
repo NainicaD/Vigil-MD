@@ -136,13 +136,16 @@ class SearchRecord(BaseModel):
     query: str = Field(min_length=2, max_length=MAX_QUERY_CHARS)
 
 
-def published_version(model_dir: Path = pipeline.DEFAULT_MODEL_DIR) -> str | None:
+def published_version(model_dir: Path = pipeline.DEFAULT_MODEL_DIR,
+                      field: str = "version") -> str | None:
     """The Artifact Registry version the router came from (manifest.json, written by
-    query_router.publish), or None for a model trained at build time or on a laptop."""
+    query_router.publish), or None for a model trained at build time or on a laptop.
+    field="approved_model_version": the MLflow version it was approved as."""
     try:
-        return json.loads((Path(model_dir) / "manifest.json").read_text())["version"]
+        value = json.loads((Path(model_dir) / "manifest.json").read_text())[field]
     except (OSError, ValueError, KeyError):
         return None
+    return None if value is None else str(value)
 
 
 class RateLimiter:
@@ -182,6 +185,7 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
     limiter = RateLimiter(rate_limit)
     search_limiter = RateLimiter(search_rate_limit)
     model_version = published_version()
+    approved_version = published_version(field="approved_model_version")
 
     def chatbot() -> pipeline.Chatbot:
         if state["bot"] is None:
@@ -418,7 +422,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         finally:                             # also when answer() raised: status "exception"
             events.emit(event_sink, out=out, question=body.question,
                         latency_ms=(time.perf_counter() - started) * 1000,
-                        model_version=model_version, dataset=dataset,
+                        model_version=model_version, approved_model_version=approved_version,
+                        dataset=dataset,
                         entity_given=entity is not None, suggested=body.suggested,
                         trace=events.trace_id(request.headers),
                         status=None if out is not None else "exception")

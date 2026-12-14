@@ -59,6 +59,13 @@ def test_published_version_comes_from_the_manifest(tmp_path):
     assert api.published_version(tmp_path) is None
 
 
+def test_the_approved_model_version_comes_from_the_manifest(tmp_path):
+    (tmp_path / "manifest.json").write_text('{"version": "x-1", "approved_model_version": 15}')
+    assert api.published_version(tmp_path, field="approved_model_version") == "15"
+    (tmp_path / "manifest.json").write_text('{"version": "x-1"}')           # older manifest
+    assert api.published_version(tmp_path, field="approved_model_version") is None
+
+
 def test_search_returns_the_contract_fields_only():
     c, bq = client()
     r = c.get("/api/search", params={"q": "dreamstation"})

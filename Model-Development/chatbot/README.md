@@ -927,7 +927,7 @@ top score and unknown-word share compared with the router's test-set baseline.
 | Field | Meaning |
 |---|---|
 | `request_id`, `ts`, `schema_version` | one id per answer, UTC time, event format (1) |
-| `model_version`, `rules_fingerprint`, `template_fingerprint`, `dataset` | which router, rules and templates answered |
+| `model_version`, `approved_model_version`, `rules_fingerprint`, `template_fingerprint`, `dataset` | which router (published version, and the MLflow version it was approved as), rules and templates answered |
 | `status`, `reply_kind`, `labels`, `rule_hits` | the decision; `rule_hits` are pattern names; `status` is `exception` if the chatbot raised |
 | `scores`, `top_score`, `unclear` | router score per label |
 | `unknown_word_share` | share of the question's words not in the router's word vocabulary (drift signal) |
@@ -972,10 +972,14 @@ python -m monitoring.drift --events events.jsonl --out report.json
   warns, 0.25 is drift; a label share moving 0.15 (refusals or unclear 0.10) is drift.
 - **Result and exit code:** `ok` or `warn` → 0; `insufficient_data` → 2 (fewer than 200 events,
   or none from the baseline's router); `drift` → 3, retraining should be considered.
-- **Only the baseline's router is compared** (same rules fingerprint and, when the baseline names
-  one, the same published model version; a retrained router keeps the rules fingerprint): after a
-  new router is published, rebuild the baseline. A reference window is written only with at least
-  `min_events` events of one router.
+- **Only the baseline's router is compared:** same rules fingerprint and same
+  `approved_model_version` (the MLflow version the router was approved as, from its manifest;
+  each event carries it since 2026-12-13). A retrained router keeps the rules fingerprint but gets
+  a new approved version; every redeploy of one model gets a new published `model_version` but
+  keeps the approved one, so redeploys count as one router. Older events and baselines have no
+  approved version and match only each other. After a new router is published, rebuild the
+  baseline. A reference window is written only with at least `min_events` events of one router;
+  its `model_version` lists the published versions the events came from.
 - **Two baselines:** [`baseline.json`](monitoring/baseline.json) is built from the hand-written
   test set (242 questions, router `55c5e4e448f5`, router B). That set is about 40% medical-advice questions
   by design, so real traffic will differ on the refusal share. Replace it with a reference window

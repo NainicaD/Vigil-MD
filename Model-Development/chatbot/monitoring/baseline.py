@@ -48,22 +48,24 @@ def build(router: QueryRouter, questions: list[str], meta: dict) -> dict:
     return {"built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "rules_fingerprint": meta.get("rules_fingerprint"),
             "model_version": meta.get("model_version"),
+            "approved_model_version": meta.get("approved_model_version"),
             "data": meta.get("data"),
             "profile": stats.profile([record(router, q) for q in questions])}
 
 
 def from_events(events: list[dict], source: str) -> dict:
-    """A reference-window baseline: the events of the most common router (rules fingerprint and
-    model version) in the window."""
-    keys = [(e.get("rules_fingerprint"), e.get("model_version")) for e in events]
+    """A reference-window baseline: the events of the most common router (drift.router_key:
+    rules fingerprint and approved model version) in the window. model_version lists the
+    published versions (redeploys) those events came from."""
+    keys = [drift.router_key(e) for e in events]
     if not keys:
         raise SystemExit("no monitoring events in the window")
-    fp, version = max(set(keys), key=keys.count)
-    same = [e for e in events
-            if (e.get("rules_fingerprint"), e.get("model_version")) == (fp, version)]
+    fp, approved = max(set(keys), key=lambda k: (keys.count(k), str(k)))
+    same = [e for e, k in zip(events, keys) if k == (fp, approved)]
     return {"built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "rules_fingerprint": fp,
-            "model_version": version,
+            "approved_model_version": approved,
+            "model_version": sorted({str(e.get("model_version")) for e in same}),
             "data": f"events:{source}",
             "profile": stats.profile([stats.record_from_event(e) for e in same])}
 
@@ -104,8 +106,9 @@ def main(argv=None) -> int:
                                 args.out, args.thresholds)
     router = QueryRouter.load(args.model_dir)
     meta = json.loads((args.model_dir / "meta.json").read_text())
-    manifest = args.model_dir / "manifest.json"
-    version = json.loads(manifest.read_text())["version"] if manifest.exists() else None
+    manifest_file = args.model_dir / "manifest.json"
+    manifest = json.loads(manifest_file.read_text()) if manifest_file.exists() else {}
+    version, approved = manifest.get("version"), manifest.get("approved_model_version")
     questions = [json.loads(line)["text"] for line in args.data.read_text().splitlines()
                  if line.strip()]
     try:
@@ -113,7 +116,9 @@ def main(argv=None) -> int:
     except ValueError:
         data = str(args.data)
     base = build(router, questions, {"rules_fingerprint": meta.get("rules_fingerprint"),
-                                     "model_version": version, "data": data})
+                                     "model_version": version,
+                                     "approved_model_version": None if approved is None
+                                     else str(approved), "data": data})
     args.out.write_text(json.dumps(base, indent=2) + "\n")
     p = base["profile"]
     print(f"baseline: {p['n']} questions, refusal share {p['refusal_share']}, unclear share "
@@ -126,7 +131,9 @@ def _write_reference(events: list[dict], source: str, out: Path, thresholds: Pat
     writes nothing and returns 2 (no decision, as the drift check)."""
     base = from_events(events, source)
     n, need = base["profile"]["n"], json.loads(thresholds.read_text())["min_events"]
-    who = f"router {base['rules_fingerprint']} ({base['model_version'] or 'no model version'})"
+    who = (f"router {base['rules_fingerprint']} (approved model "
+           f"{base['approved_model_version'] or 'not recorded'}; published versions "
+           f"{', '.join(base['model_version'])})")
     if n < need:
         print(f"not written: {n} events of {who}, fewer than min_events {need}")
         return drift.EXIT_NO_DECISION

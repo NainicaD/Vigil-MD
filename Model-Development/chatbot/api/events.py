@@ -18,6 +18,12 @@ Fields (SCHEMA_VERSION 1):
   template_fingerprint, intents_fingerprint,       model_version is None for a router trained
   dataset
                                                    at build time (not from Artifact Registry)
+  approved_model_version                           the MLflow version the published router was
+                                                   approved as (manifest.json): the same for every
+                                                   redeploy of one model, while model_version
+                                                   changes with each commit; the drift check
+                                                   tells routers apart by it (added later in
+                                                   version 1, absent in older events)
   status                                           answer status ("answered", "refused", "help",
                                                    "unclear", "budget", "error", ...) or
                                                    "exception" if answer() raised
@@ -74,7 +80,8 @@ def trace_id(headers) -> str | None:
 
 
 def build_event(out: dict | None, question: str, *, latency_ms: float, model_version: str | None,
-                dataset: str, entity_given: bool, status: str | None = None,
+                dataset: str, entity_given: bool, approved_model_version: str | None = None,
+                status: str | None = None,
                 request_id: str | None = None, now: datetime | None = None,
                 trace: str | None = None, suggested: bool = False) -> dict:
     """The event for one answer. Pure function.
@@ -95,6 +102,7 @@ def build_event(out: dict | None, question: str, *, latency_ms: float, model_ver
         "request_id": request_id or uuid.uuid4().hex,
         "ts": (now or datetime.now(timezone.utc)).isoformat(timespec="milliseconds"),
         "model_version": model_version,
+        "approved_model_version": approved_model_version,
         "rules_fingerprint": out.get("rules_fingerprint"),
         "template_fingerprint": out.get("template_fingerprint"),
         "intents_fingerprint": out.get("intents_fingerprint"),
