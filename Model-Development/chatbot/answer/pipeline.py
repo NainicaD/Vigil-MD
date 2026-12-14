@@ -35,6 +35,7 @@ from answer import suggestions
 from answer import render
 from answer import templates
 from device_search import search
+from device_search.normalize import PMA_NUMBER
 from query_layer import backend as ql_backend
 from query_layer import config
 from query_layer import summary
@@ -221,6 +222,31 @@ class Chatbot:
                              'title': h.title, 'score': h.score}
                             for h in res.matches]}
 
+    def _by_pma_number(self, question: str) -> tuple[search.Resolution | None, str | None]:
+        """The site devices that cite the question's PMA numbers (P + 6 digits). (resolution,
+        None) when every number has devices: one each → resolved / several; more than one for a
+        number → ambiguous, the first such number's top 3 by reports (P150033 has 4).
+        (None, number) when a number has no site device; (None, None) without PMA numbers or
+        PMA data."""
+        lookup = getattr(self.index, 'pma_record', None)
+        numbers = list(dict.fromkeys(m.group(1).upper() for m in PMA_NUMBER.finditer(question.lower())
+                                     if m.group(1)[0] == 'p'))
+        if lookup is None or not numbers:
+            return None, None
+        picked = []
+        for number in numbers:
+            devices = [search.Hit(f"device|{d['entity_id']}", 'device', d['entity_id'], d['title'],
+                                  d.get('subtitle') or '', d.get('reports') or 0, 0, 0, [], None,
+                                  1.0, recalls=d.get('recalls') or 0)
+                       for d in (lookup(number) or {}).get('devices', [])]
+            if not devices:
+                return None, number
+            if len(devices) > 1:
+                return search.Resolution('ambiguous', devices[:3], number), None
+            picked.append(devices[0])
+        return (search.Resolution('resolved' if len(picked) == 1 else 'several', picked,
+                                  ' | '.join(numbers)), None)
+
     def _answer(self, question: str, route: dict, entity: tuple[str, str] | None,
                 carry: tuple[str, str] | None) -> dict:
         """Answers one routed question; `carry` is the previous answer's entity (rule 4)."""
@@ -309,15 +335,19 @@ class Chatbot:
             sections.append({'kind': 'premarket_number', 'text': render.other_number(intent.scope)})
             out['intent_used'] = True
             return done('premarket_number')
-        if (intent and intent.kind == intents.PMA_LOOKUP and lookup is not None
-                and route['reply_kind'] is None and not route.get('out_of_scope')
-                and not route.get('rule_hits')):
-            rec = lookup(intent.scope)
-            sections.append({'kind': 'pma', 'text': '\n'.join(render.pma_record(intent.scope, rec))})
+        plain = (route['reply_kind'] is None and not route.get('out_of_scope')
+                 and not route.get('rule_hits'))
+
+        def pma_answer(number: str) -> dict:
+            rec = lookup(number)
+            sections.append({'kind': 'pma', 'text': '\n'.join(render.pma_record(number, rec))})
             out['pma'] = ({'pma_number': rec['pma']['pma_number'],
                            'device_name': rec['pma'].get('device_name')} if rec else None)
             out['intent_used'] = True
             return done('pma' if rec else 'not_found')
+
+        if intent and intent.kind == intents.PMA_LOOKUP and lookup is not None and plain:
+            return pma_answer(intent.scope)
         # No label passed its threshold ("How many deaths has the HeartMate 3 had?" scored
         # 0.768 for counts against 0.77). Refusals and fixed replies are settled above, so the
         # summary fallback below only ever answers a factual question.
@@ -344,6 +374,14 @@ class Chatbot:
             keys = [{'entity_type': entity[0], 'entity_id': entity[1]}]
         else:
             res = self.index.resolve(question)
+            if res.status == 'none':
+                # "How many deaths for devices approved under P150033?", "compare P150033 and
+                # P160054": the device search cannot read a PMA number; the devices citing it can
+                by_pma, number = self._by_pma_number(question)
+                if by_pma is not None:
+                    res = by_pma
+                elif number and lookup is not None and plain:
+                    return pma_answer(number)     # no site device cites it: the PMA itself
             out['search'] = self._search_dict(res)
         if not entity and carry and not fallback and res.status == 'none' and not res.phrase:
             # Rule 4: no device named here; the previous answer's entity is used. Only for a

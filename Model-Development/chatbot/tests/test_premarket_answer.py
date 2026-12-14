@@ -5,6 +5,7 @@ import datetime as dt
 import pytest
 
 from answer import intents, pipeline, render, suggestions, templates
+from device_search import search
 from query_layer import summary
 from tests import test_answer as ta
 from tests import test_query_layer as tq
@@ -226,3 +227,70 @@ def test_other_number_follow_ups_explain_that_kind():
     out = {"status": "premarket_number", "entities": [], "intent": {"scope": "DEN180044"}}
     got = [s["text"] for s in suggestions.follow_ups(out, None, router=None, today=TODAY)]
     assert got == [templates.SUGGEST_TERMS["de_novo"], templates.SUGGEST_TERMS["pma_vs_510k"]]
+
+
+# ── a PMA number inside another question (2026-12-14 preview re-test) ────────
+# Before: "How many deaths for devices approved under P150033?" and "compare P150033 and
+# P160054" ended in "couldn't find". Now the number stands for the site devices that cite it.
+
+def _rec(number, devices):
+    return {**PMA_REC, "pma": {**PMA_REC["pma"], "pma_number": number}, "devices": devices,
+            "devices_total": len(devices)}
+
+
+ONE = [{"entity_id": ta.DEV, "title": "DreamStation", "subtitle": "Respironics", "reports": 30356,
+        "recalls": 2}]
+OTHER = [{"entity_id": "dev:other", "title": "AirSense 10", "subtitle": "ResMed", "reports": 900,
+          "recalls": 0}]
+RECORDS = {"P970001": _rec("P970001", ONE), "P970002": _rec("P970002", OTHER),
+           "P970003": PMA_REC, "P970009": _rec("P970009", [])}
+
+
+class PmaNumberIndex(ta.FakeIndex):
+    """The device search finds nothing (it cannot read a PMA number); the PMA table can."""
+
+    def __init__(self):
+        super().__init__(search.Resolution("none", [], "under p970001"))
+
+    def pma_record(self, number):
+        return RECORDS.get(number)
+
+
+def number_bot(labels=("counts",)):
+    client = tq.FakeClient(rows=ta.ROWS)
+    return pipeline.Chatbot(ta.FakeRouter(list(labels)), PmaNumberIndex(), tq.backend(client))
+
+
+def test_a_count_question_with_a_pma_number_answers_for_its_device():
+    out = number_bot().answer("How many deaths for devices approved under P970001?")
+    assert out["status"] == "answered", out["text"]
+    assert "DreamStation" in out["text"] and "couldn't find" not in out["text"]
+    assert out["search"]["status"] == "resolved"
+
+
+def test_a_pma_number_with_several_devices_asks_which_one():
+    out = number_bot().answer("How many deaths for devices approved under P970003?")
+    assert out["status"] == "ambiguous" and "couldn't find" not in out["text"]
+    assert all(f"Pacer {i}" in out["text"] for i in range(3))   # top 3 by reports
+
+
+def test_compare_two_pma_numbers_asks_for_the_one_with_several_devices():
+    out = number_bot().answer("compare P970001 and P970003")
+    assert out["status"] == "ambiguous" and "Pacer 0" in out["text"]
+    assert "couldn't find" not in out["text"]
+
+
+def test_compare_two_pma_numbers_with_one_device_each_compares_them():
+    out = number_bot().answer("compare P970001 and P970002")
+    assert out["search"]["status"] == "several" and "couldn't find" not in out["text"]
+    assert [e["id"] for e in out["entities"]] == [ta.DEV, "dev:other"]
+
+
+def test_a_pma_number_no_site_device_cites_gets_the_pma_record():
+    out = number_bot().answer("How many deaths for devices approved under P970009?")
+    assert out["status"] == "pma" and out["pma"]["pma_number"] == "P970009"
+
+
+def test_an_unknown_pma_number_inside_a_question_says_it_is_not_in_the_pma_data():
+    out = number_bot().answer("How many deaths for devices approved under P999999?")
+    assert out["status"] == "not_found" and "P999999" in out["text"]
