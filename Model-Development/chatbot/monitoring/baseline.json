@@ -1,49 +1,64 @@
 {
-  "built_at": "2026-11-30T04:08:36+00:00",
+  "built_at": "2026-12-14T01:35:43+00:00",
   "rules_fingerprint": "55c5e4e448f5",
-  "model_version": null,
-  "data": "data/test/handwritten_test_v2.jsonl",
+  "approved_model_version": null,
+  "model_version": [
+    "55c5e4e448f5-04a4ba6",
+    "55c5e4e448f5-14c3acd",
+    "55c5e4e448f5-247f8df",
+    "55c5e4e448f5-331163e",
+    "55c5e4e448f5-512aab7",
+    "55c5e4e448f5-5f6c59d",
+    "55c5e4e448f5-6dd2578",
+    "55c5e4e448f5-a57d6cd",
+    "55c5e4e448f5-b83ccf3",
+    "55c5e4e448f5-ba1b738",
+    "55c5e4e448f5-cf01df2",
+    "55c5e4e448f5-f3cd6df"
+  ],
+  "data": "events:bigquery:vigil-md-1792696816.vigil_md_monitoring.run_googleapis_com_stdout:last 28 days",
   "profile": {
-    "n": 242,
+    "n": 274,
     "label_share": {
-      "counts": 0.161157,
-      "problems": 0.181818,
-      "recalls": 0.206612,
-      "narratives": 0.140496,
-      "identity": 0.119835,
-      "out_of_scope": 0.363636
+      "counts": 0.222628,
+      "problems": 0.175182,
+      "recalls": 0.266423,
+      "narratives": 0.076642,
+      "identity": 0.094891,
+      "premarket": 0.0,
+      "out_of_scope": 0.138686
     },
-    "refusal_share": 0.338843,
-    "unclear_share": 0.070248,
+    "refusal_share": 0.131387,
+    "unclear_share": 0.116788,
     "hist": {
       "top_score": [
-        0.024793,
-        0.020661,
-        0.020661,
-        0.033058,
-        0.053719,
-        0.045455,
-        0.099174,
-        0.057851,
-        0.644628
+        0.10219,
+        0.032847,
+        0.007299,
+        0.007299,
+        0.007299,
+        0.014599,
+        0.062044,
+        0.032847,
+        0.733577
       ],
       "unknown_word_share": [
-        0.136364,
-        0.152893,
-        0.239669,
-        0.177686,
-        0.157025,
-        0.107438,
-        0.028926
+        0.215328,
+        0.321168,
+        0.20073,
+        0.120438,
+        0.040146,
+        0.054745,
+        0.047445
       ],
       "question_words": [
-        0.061983,
-        0.115702,
-        0.239669,
-        0.285124,
-        0.181818,
-        0.103306,
-        0.012397
+        0.109489,
+        0.485401,
+        0.262774,
+        0.138686,
+        0.00365,
+        0.0,
+        0.0
       ]
     }
   }
