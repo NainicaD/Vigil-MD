@@ -2,7 +2,7 @@
 
 **ML-based entity resolution across FDA medical device databases.**
 
-Vigil MD links medical device records from four FDA sources. It finds records in different sources that describe the same manufacturer, device model or recall, and keeps different ones apart. The aim is one set of links that researchers can reuse to look up the recall history of a device or a manufacturer.
+Vigil MD links medical device records from five FDA sources. It finds records in different sources that describe the same manufacturer, device model or recall, and keeps different ones apart. The aim is one set of links that researchers can reuse to look up the recall history of a device or a manufacturer.
 
 Inspired by Kramer et al. (2012), *Security and Privacy Qualities of Medical Devices: An Analysis of FDA Postmarket Surveillance*, PLoS ONE.
 
@@ -210,7 +210,7 @@ Each step runs in one of three pools (defined in `dags/vigil_checks.py`):
 | `vigil_warehouse` | 1 | load_raw, staging, merge, refetch | BigQuery cancels concurrent transactions on the same table (`load_log`) |
 | `default_pool` | 128 | validate, check | Read-only queries |
 
-The two one-slot pools run at the same time, so one source's BigQuery steps run while the next source uploads. All warehouse steps use `weight_rule="upstream"` with a priority per source (enforcement 4, recall 3, GUDID 2, MAUDE 1): small sources go first, and each source's chain finishes before the next source's long upload delays it.
+The two one-slot pools run at the same time, so one source's BigQuery steps run while the next source uploads. All warehouse steps use `weight_rule="upstream"` with a priority per source (PMA 5, enforcement 4, recall 3, GUDID 2, MAUDE 1): small sources go first, and each source's chain finishes before the next source's long upload delays it.
 
 Measured with Airflow Gantt charts (2026-10-27, full load of recall, enforcement and GUDID): before this change, enforcement waited about 32 minutes for the single slot, and every source was ready only at the end of the run. After it, enforcement was in PROD after about 50 seconds and recall after about 2 minutes. Details: Data Pipeline Report, section 12.
 
@@ -485,7 +485,7 @@ Options:
 - `--out-dir`, `--results-dir`: where statistics and results go. By hand, the defaults are `reports/statistics/` and `reports/validation/`; the first set, from 2026-10-26, is committed as the baseline.
 - Exit codes: `0` all passed, `3` a check failed (a data problem), anything else an unexpected error.
 
-**Cost.** The value checks run several queries per source (Great Expectations computes about 40–50 metrics); the statistics are one query per table, about 6 GB for all four sources on a full load. Daily loads only contain changed files, so their partitions, and the cost, are much smaller.
+**Cost.** The value checks run several queries per source (Great Expectations computes about 40–50 metrics); the statistics are one query per table, about 6 GB for the four original sources on a full load (2026-10-26, before PMA was added). Daily loads only contain changed files, so their partitions, and the cost, are much smaller.
 
 **Results (2026-10-26 full load).** All four schemas match, and the value checks pass: enforcement 5/5, recall 5/5 (454 invalid product codes, inside the 2% margin), GUDID 5/5, MAUDE 6/6. The GUDID UDI-DI length rule first failed on 312 six-character identifiers; all 312 are HIBCC identifiers, so the rule now allows 6–23 characters.
 
