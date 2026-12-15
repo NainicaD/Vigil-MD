@@ -5,8 +5,8 @@
 **Live website: https://vigil-md-292904548224.us-central1.run.app** (public, no log-in needed;
 the first visit after a quiet period can take 25 to 40 s while the server starts)
 
-The FDA keeps separate databases for device recalls, adverse event reports and device
-identifiers. The same device or manufacturer is often written differently in each one. Vigil MD
+The FDA keeps separate databases for device recalls, adverse event reports, device
+identifiers and premarket approvals (PMA). The same device or manufacturer is often written differently in each one. Vigil MD
 brings these records together so that a researcher can look up the full recall and report
 history of a device or a company in one place.
 
@@ -16,9 +16,9 @@ Vigil MD is a course project (Northeastern University, Khoury College, MLOps). I
 
 | Part | What it does | Start here |
 |---|---|---|
-| **Data pipeline** | Downloads four FDA sources every day, checks them, and loads them into a BigQuery warehouse (26.9 million records). Runs on Airflow. | [`Data-Pipeline/README.md`](Data-Pipeline/README.md) |
+| **Data pipeline** | Downloads five FDA sources every day, checks them, and loads them into a BigQuery warehouse (26.9 million records). Runs on Airflow. | [`Data-Pipeline/README.md`](Data-Pipeline/README.md) |
 | **Matching model** | Decides whether an adverse event report and a device record describe the same device, for the reports that carry no device identifier. | [`Model-Development/matching/README.md`](Model-Development/matching/README.md) |
-| **Chatbot** | Answers questions about a device or a company from the FDA data, and politely declines medical advice. | [`Model-Development/chatbot/README.md`](Model-Development/chatbot/README.md) |
+| **Chatbot** | Answers questions about a device or a company from the FDA data, including its premarket approvals (PMA numbers), and politely declines medical advice. | [`Model-Development/chatbot/README.md`](Model-Development/chatbot/README.md) |
 | **Website** | Device search, a page per device, and the chatbot in a side panel. | [`Web-App/frontend/README.md`](Web-App/frontend/README.md) |
 
 ## How they fit together
