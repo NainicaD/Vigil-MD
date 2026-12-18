@@ -107,6 +107,9 @@ export interface SearchHit {
   recalls?: number | null;
   /** Of those recalls, how many have an FDA enforcement report. */
   enforcement?: number | null;
+  /** Of those recalls, how many are still open (FDA status "Open, Classified"); missing from
+   * older APIs, null = unknown. */
+  open_recalls?: number | null;
 }
 
 /** What the hits hold per FDA source, each record counted once (missing from older APIs). */
@@ -279,9 +282,44 @@ export interface EntityResponse {
   sources: Source[];
   /** The page's count per FDA source (missing from older APIs); with filters, what matches. */
   source_summary?: PageSourceSummary | null;
+  /** The "At a glance" box, over all records (missing from older APIs). */
+  status?: EntityStatus | null;
   /** Premarket submissions; null = not available for this data yet; missing from older APIs.
    * Filters do not apply to them. */
   premarket?: Premarket | null;
+}
+
+/** Where an entry's recalls stand, over all of them (filters do not apply). */
+export interface RecallStatus {
+  total: number;
+  /** FDA status "Open, Classified". */
+  open: number;
+  completed: number;
+  terminated: number;
+  /** The most serious class among the open recalls ("Class I" etc.), and their first and latest date. */
+  open_class: string | null;
+  open_first: string | null;
+  open_latest: string | null;
+  /** The same over the past recalls (completed or terminated). */
+  past_class: string | null;
+  past_first: string | null;
+  past_latest: string | null;
+}
+
+/** The entry's MAUDE reports, before any filter. */
+export interface ReportStatus {
+  total: number;
+  deaths: number;
+  injuries: number;
+  malfunctions: number;
+  first_year: number | null;
+  last_year: number | null;
+}
+
+/** The page's "At a glance" box. recalls null = the API could not say. */
+export interface EntityStatus {
+  recalls: RecallStatus | null;
+  reports: ReportStatus;
 }
 
 export interface PageSourceSummary {

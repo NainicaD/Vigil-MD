@@ -9,6 +9,7 @@ import { DataSources } from "../components/device/DataSources";
 import { PremarketList } from "../components/device/PremarketList";
 import { ProblemsList } from "../components/device/ProblemsList";
 import { RecallsList } from "../components/device/RecallsList";
+import { StatusBox } from "../components/device/StatusBox";
 import { ReportCounts } from "../components/device/ReportCounts";
 import { YearChart } from "../components/device/YearChart";
 import { useChat } from "../chat/chatStore";
@@ -106,6 +107,8 @@ function EntityContent({
         </div>
         <AskButton />
       </header>
+
+      {e.found && data.status && <StatusBox status={data.status} kind={e.type} />}
 
       {e.found && data.source_summary && <PageSourceSummaryBox summary={data.source_summary} kind={e.type} />}
 

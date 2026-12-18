@@ -150,6 +150,41 @@ def possible_others(rows: list[dict], names=None) -> tuple[list[dict], int]:
     return out, (rows[0]["total_devices"] if rows else 0)
 
 
+def _day(value) -> str | None:
+    """A date as "YYYY-MM-DD" (BigQuery returns date objects, fakes strings)."""
+    return None if value is None else str(value)[:10]
+
+
+def recall_status(rows: list[dict]) -> dict | None:
+    """Where the entity's recalls stand, over all of them (the page's status box; filters do not
+    apply): how many are open, completed and terminated (FDA's recall status), the most serious
+    class and the first and latest date of the open ones and of the past ones (completed or
+    terminated). From the recalls() window columns; None for rows without them (an older
+    query). Pure."""
+    if not rows:
+        return {"total": 0, "open": 0, "completed": 0, "terminated": 0,
+                "open_class": None, "open_first": None, "open_latest": None,
+                "past_class": None, "past_first": None, "past_latest": None}
+    r = rows[0]
+    if "status_open" not in r:
+        return None
+    return {"total": r["total_recalls"], "open": r["status_open"],
+            "completed": r["status_completed"], "terminated": r["status_terminated"],
+            "open_class": r["status_open_class"], "open_first": _day(r["status_open_first"]),
+            "open_latest": _day(r["status_open_latest"]), "past_class": r["status_past_class"],
+            "past_first": _day(r["status_past_first"]), "past_latest": _day(r["status_past_latest"])}
+
+
+def report_status(counts: dict) -> dict:
+    """The entity's MAUDE reports for the status box, before any filter: the total, deaths,
+    injuries and malfunctions, and the first and latest year with a report. Pure."""
+    by_type, years = counts.get("by_event_type") or {}, sorted(counts.get("by_year") or {})
+    return {"total": counts.get("total_reports", 0), "deaths": by_type.get("Death", 0),
+            "injuries": by_type.get("Injury", 0), "malfunctions": by_type.get("Malfunction", 0),
+            "first_year": int(years[0]) if years else None,
+            "last_year": int(years[-1]) if years else None}
+
+
 def device_summary(backend: BigQueryBackend, entity_type: str, entity_id: str,
                    budget: Budget | None = None, names=None, premarket: bool = False) -> dict:
     """The entity, counts, top problems and recalls, in one budget-checked step. For a device with
@@ -182,7 +217,9 @@ def device_summary(backend: BigQueryBackend, entity_type: str, entity_id: str,
         "possible_others_total": total_others,
         "problems": summarize_problems(prob),
         "recalls": {"total": rec[0]["total_recalls"] if rec else 0,
-                    "shown": [{k: v for k, v in r.items() if k != "total_recalls"} for r in rec]},
+                    "shown": [{k: v for k, v in r.items() if k not in queries.RECALL_WINDOW_COLUMNS}
+                              for r in rec]},
+        "status": {"recalls": recall_status(rec), "reports": report_status(counts)},
         **({"premarket": summarize_premarket(entity_type, pre[0] if with_premarket else None)}
            if premarket else {}),
         "data_as_of": backend.data_as_of([q.tables[0] for q in qs]),

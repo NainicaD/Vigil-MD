@@ -68,7 +68,7 @@ MAX_QUESTION_CHARS = 1000
 MAX_QUERY_CHARS = 200
 MAX_PMA_HITS = 5            # PMAs shown with a search's results
 HIT_FIELDS = ("id", "kind", "entity_id", "title", "subtitle", "reports", "deaths", "injuries",
-              "product_codes", "recalls", "enforcement")
+              "product_codes", "recalls", "enforcement", "open_recalls")
 # Per client: questions and device pages read BigQuery, so they are limited; search is local
 # but still costs CPU against a small instance cap, so it has its own, looser limit.
 RATE_LIMIT = int(os.environ.get("VIGIL_RATE_LIMIT_PER_MINUTE", "30"))
@@ -348,6 +348,8 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         index = chatbot().index
         # a PMA number is answered by the PMA list alone: the fuzzy search finds unrelated devices
         hits = [] if search_mod.DeviceIndex.pma_number(q) else index.search(q, limit=limit)
+        if hasattr(index, "open_recalls"):          # the "Recall still going on" tag
+            hits = index.open_recalls(hits)
         return {"query": q, "hits": [{k: getattr(h, k) for k in HIT_FIELDS} for h in hits],
                 "summary": index.source_summary(hits),      # per FDA source, each record once
                 # FDA premarket approvals (PMA) matching the words or the number; [] for an

@@ -1107,6 +1107,19 @@ work: `filters.py` (parse and check), `data.py` (rows), `document.py` (what a fi
   `source_summary`: `maude_reports` and `recalls` as the page counts them (with filters: what
   matches), `enforcement` (how many of those recalls have an FDA enforcement report, from the
   index; no BigQuery) and `filtered`.
+- **Status at a glance** (since 2026-12-17): `/api/entity` and the filtered device JSON also
+  return `status`, over all of the entry's records (filters do not apply): `recalls` (`total`,
+  `open` = FDA status "Open, Classified", `completed`, `terminated`, and the most serious class,
+  first and latest date of the open and of the past recalls) and `reports` (MAUDE `total`,
+  `deaths`, `injuries`, `malfunctions`, first and latest year). The recall part comes from window
+  columns on the page's existing `entity_recalls` query: the same bytes (dry run 2026-12-17:
+  0.32 MB for a company, 0.39 MB for a product code, before and after), no extra query. Every
+  `/api/search` hit also carries `open_recalls` (of its recalls, how many are open; from the
+  index's `recall_links` and `recalls`, free; `null` on an index without them). Status words
+  in PROD (2026-12-17): recall Terminated 44,691, Open, Classified 14,806, Completed 440. Known
+  limit: search tags come from the index (rebuilt at each deploy), the page box from the
+  summary tables (rebuilt daily), so after a new recall the tag can lag the page until the
+  next deploy.
 - **"All records" file** (`/api/export/records`): deliberately small, at most 10 × 50 rows a
   sheet. Recalls: one `entity_recalls` query for all 10 results; enforcement: the index's
   `enforcement` table (no `scope_text`, which alone would read 0.365 GB); MAUDE: one

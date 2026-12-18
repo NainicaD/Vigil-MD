@@ -104,12 +104,32 @@ ORDER BY problem_type, rank"""
                                    "top_n": ("INT64", int(top_n))}, ("entity_problems",))
 
 
+# Columns of recalls() that describe all of the entity's recalls, not the row: never shown as a
+# recall's own field.
+RECALL_WINDOW_COLUMNS = ("total_recalls", "status_open", "status_completed", "status_terminated",
+                         "status_open_class", "status_open_first", "status_open_latest",
+                         "status_past_class", "status_past_first", "status_past_latest")
+
+
 def recalls(tbl: Table, entity_type: str, entity_id: str, limit: int = config.MAX_RECALLS) -> Query:
-    """Recalls, newest first, with the FDA class; total_recalls on every row."""
+    """Recalls, newest first, with the FDA class; total_recalls and the status_* counts over
+    all of the entity's recalls on every row (the page's status box). The window columns read
+    no more bytes: recall_status, recall_class and record_date are selected anyway. FDA class
+    names sort from most to least serious ("Class I" < "Class II" < "Class III"), so MIN is the
+    most serious."""
     sql = f"""\
 SELECT recall_number, recall_class, record_date, recall_status, product, firm,
        reason_text, root_cause, action, matched_by,
-       COUNT(*) OVER () AS total_recalls
+       COUNT(*) OVER () AS total_recalls,
+       COUNTIF(STARTS_WITH(recall_status, 'Open')) OVER () AS status_open,
+       COUNTIF(recall_status = 'Completed') OVER () AS status_completed,
+       COUNTIF(recall_status = 'Terminated') OVER () AS status_terminated,
+       MIN(IF(STARTS_WITH(recall_status, 'Open'), recall_class, NULL)) OVER () AS status_open_class,
+       MIN(IF(STARTS_WITH(recall_status, 'Open'), record_date, NULL)) OVER () AS status_open_first,
+       MAX(IF(STARTS_WITH(recall_status, 'Open'), record_date, NULL)) OVER () AS status_open_latest,
+       MIN(IF(recall_status IN ('Completed', 'Terminated'), recall_class, NULL)) OVER () AS status_past_class,
+       MIN(IF(recall_status IN ('Completed', 'Terminated'), record_date, NULL)) OVER () AS status_past_first,
+       MAX(IF(recall_status IN ('Completed', 'Terminated'), record_date, NULL)) OVER () AS status_past_latest
 FROM {tbl('entity_recalls')}
 WHERE {ENTITY_FILTER}
 ORDER BY record_date DESC, recall_number

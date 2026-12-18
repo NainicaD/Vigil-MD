@@ -1843,3 +1843,76 @@ a.ranking-row:focus-visible .ranking-title {
 .recall-scroll-top > div {
   height: 1px;
 }
+
+/* "At a glance" on entity pages: plain answers first, FDA terms folded away. Neutral on purpose
+ * (see the top of this file): the open recall stands out by its words and weight, not a colour. */
+.status-box {
+  margin: 16px 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.status-title {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+.status-part {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.status-part h3 {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.status-part p {
+  margin: 2px 0;
+}
+.status-answer {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.status-you ul,
+.status-words {
+  margin: 4px 0 0;
+  padding-left: 1.2rem;
+}
+.status-details {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.status-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.status-facts {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  margin: 10px 0;
+}
+.status-facts dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.status-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+/* On a search result: same neutral look as the other labels; an open recall is bold. */
+.recall-tag {
+  justify-self: start;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 1px 8px;
+}
+.recall-tag-open {
+  color: var(--ink);
+  font-weight: 700;
+}

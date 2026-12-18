@@ -192,7 +192,8 @@ def entity_view(backend, kind: str, entity_id: str, f: Filters, budget: ql_backe
         (rows,), records = backend.run(
             [queries.recalls(backend.table, kind, entity_id, limit=XLSX_MAX)], budget)
         page["sources"] = page["sources"] + summary._sources(records)
-    rows = with_category([{k: v for k, v in r.items() if k != "total_recalls"} for r in rows])
+    rows = with_category([{k: v for k, v in r.items() if k not in queries.RECALL_WINDOW_COLUMNS}
+                          for r in rows])
     matches = [r for r in rows if recall_matches(r, f)]
     if len(matches) > limit:
         raise TooManyRows(len(matches), limit)
