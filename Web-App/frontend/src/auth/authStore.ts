@@ -65,8 +65,9 @@ type Session = { user: User; token: string };
 /** The sessionStorage key of the saved session (this tab only). */
 export const SESSION_KEY = "vigil-md-session";
 
-/** This tab's sessionStorage: the only browser storage the site uses, and only for the log-in
- * session (token and user), never questions (the lint rule's exception, handover §7). */
+/** This tab's sessionStorage, here only for the log-in session (token and user), never
+ * questions (the lint rule's exception, handover §7; the other is the light/dark choice in
+ * lib/themeStore.ts). */
 // eslint-disable-next-line no-restricted-globals -- the log-in session only
 const tabStorage = (): Storage => sessionStorage;
 

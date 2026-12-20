@@ -93,8 +93,9 @@ npm run build       # must also pass
 ```
 
 ESLint also blocks, as errors: `console` calls (questions can contain health details),
-`localStorage` / `sessionStorage` (with or without `window.`; the one exception is the log-in
-session in `src/auth/authStore.ts`), and `dangerouslySetInnerHTML` (no raw HTML from responses).
+`localStorage` / `sessionStorage` (with or without `window.`; the two exceptions, both in this
+tab's `sessionStorage`, are the log-in session in `src/auth/authStore.ts` and the light/dark
+choice in `src/lib/themeStore.ts`), and `dangerouslySetInnerHTML` (no raw HTML from responses).
 
 ## Pages
 
@@ -239,7 +240,10 @@ From handover sections 4 and 7:
   only to our API.
 - **Accessibility:** labelled inputs and buttons, keyboard use (skip link, focus outlines, Esc
   closes the assistant, focus moves into and out of it), live regions for loading and
-  results, the year chart also as a table, layout down to 360 px wide, light and dark mode.
+  results, the year chart also as a table, layout down to 360 px wide, light and dark mode
+  (the computer's setting until the header button is used; that choice is kept in this tab's
+  `sessionStorage` as the word `light` or `dark`, so a reload keeps it and a new tab starts
+  from the computer's setting again).
 
 ## Code layout
 
