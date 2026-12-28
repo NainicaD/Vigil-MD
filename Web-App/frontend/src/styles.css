@@ -1916,3 +1916,53 @@ a.ranking-row:focus-visible .ranking-title {
   color: var(--ink);
   font-weight: 700;
 }
+
+/* ---- recovery code (sign-up, forgot password, History → Account) ----
+   Neutral like the rest of the account pages: no colour, the code in a large monospace box. */
+.recovery-code {
+  display: grid;
+  gap: 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 24px;
+  box-shadow: var(--shadow-lg);
+}
+.recovery-code > :is(h1, h2, h3) {
+  margin: 0;
+}
+.recovery-code p {
+  margin: 0;
+}
+.recovery-code-value code {
+  display: block;
+  padding: 14px 12px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.recovery-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.recovery-code-rules {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 4px;
+}
+.history-account .auth-form {
+  margin-top: 1rem;
+  box-shadow: none;
+}
+.history-account .auth-form h3 {
+  margin: 0;
+}

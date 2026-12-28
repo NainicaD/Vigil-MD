@@ -16,7 +16,9 @@ import type {
   EntityResponse,
   HistoryResponse,
   PmaRecord,
+  RecoveryCodeResponse,
   RegisterRequest,
+  RegisterResponse,
   SearchResponse,
   Suggestion,
   TokenResponse,
@@ -47,8 +49,8 @@ export interface Api {
   recalls(filters: URLSearchParams, page: number, options?: CallOptions): Promise<RecallPage>;
   entityFiltered(kind: EntityKind, entityId: string, filters: URLSearchParams, options?: CallOptions): Promise<FilteredEntity>;
   download(path: string, options?: CallOptions): Promise<Blob>;
-  /** Create an account. Does not log in. */
-  register(user: RegisterRequest, options?: CallOptions): Promise<User>;
+  /** Create an account. Does not log in. The reply carries the recovery code (shown once). */
+  register(user: RegisterRequest, options?: CallOptions): Promise<RegisterResponse>;
   login(username: string, password: string, options?: CallOptions): Promise<TokenResponse>;
   /** The logged-in user, from a token returned by login. */
   me(token: string, options?: CallOptions): Promise<User>;
@@ -60,6 +62,12 @@ export interface Api {
   deleteHistory(options?: CallOptions): Promise<void>;
   /** Delete the logged-in user's account and history; needs the password again. */
   deleteAccount(password: string, options?: CallOptions): Promise<void>;
+  /** Forgotten password: a new one with the recovery code (no login). Returns a new code. */
+  resetPassword(username: string, recoveryCode: string, newPassword: string, options?: CallOptions): Promise<RecoveryCodeResponse>;
+  /** A new recovery code for the logged-in user (the password again); the old one stops working. */
+  newRecoveryCode(password: string, options?: CallOptions): Promise<RecoveryCodeResponse>;
+  /** A new password for the logged-in user; returns a new token (other log-ins end). */
+  changePassword(currentPassword: string, newPassword: string, options?: CallOptions): Promise<TokenResponse>;
   /** The logged-in user's watchlist (devices, companies, weekly e-mail status). */
   watchlist(options?: CallOptions): Promise<Watchlist>;
   /** Replace the watched devices and companies (entity ids). */
@@ -76,6 +84,7 @@ export interface Api {
 /** Shown when the API rejects a form without a message of its own (422). */
 export const REGISTER_INVALID_MESSAGE = "Please check the form and try again.";
 export const LOGIN_INVALID_MESSAGE = "Enter your username and password.";
+export const RESET_INVALID_MESSAGE = "Please check the form and try again.";
 
 /** Path for one entity. IDs contain ":" (dev:…) and spaces (manufacturer names). */
 export function entityPath(kind: EntityKind, entityId: string): string {
@@ -199,7 +208,7 @@ export function createHttpApi(
       return request<Blob>(path, { method: "GET", signal }, (res) => res.blob(), timeoutMs);
     },
     register(user, { signal } = {}) {
-      return request<User>("/auth/register", {
+      return request<RegisterResponse>("/auth/register", {
         method: "POST", body: JSON.stringify(user), signal, messages: { 422: REGISTER_INVALID_MESSAGE },
       });
     },
@@ -227,6 +236,25 @@ export function createHttpApi(
     },
     deleteAccount(password, { signal } = {}) {
       return request<void>("/auth/me", { method: "DELETE", body: JSON.stringify({ password }), signal });
+    },
+    resetPassword(username, recoveryCode, newPassword, { signal } = {}) {
+      return request<RecoveryCodeResponse>("/auth/reset", {
+        method: "POST",
+        body: JSON.stringify({ username, recovery_code: recoveryCode, new_password: newPassword }),
+        signal,
+        messages: { 422: RESET_INVALID_MESSAGE },
+      });
+    },
+    newRecoveryCode(password, { signal } = {}) {
+      return request<RecoveryCodeResponse>("/auth/recovery-code", { method: "POST", body: JSON.stringify({ password }), signal });
+    },
+    changePassword(currentPassword, newPassword, { signal } = {}) {
+      return request<TokenResponse>("/auth/password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+        signal,
+        messages: { 422: RESET_INVALID_MESSAGE },
+      });
     },
     watchlist({ signal } = {}) {
       return request<Watchlist>("/watchlist", { method: "GET", signal });
@@ -278,6 +306,9 @@ export const api: Api = {
   recordSearch: async (...args) => (await apiPromise).recordSearch(...args),
   deleteHistory: async (...args) => (await apiPromise).deleteHistory(...args),
   deleteAccount: async (...args) => (await apiPromise).deleteAccount(...args),
+  resetPassword: async (...args) => (await apiPromise).resetPassword(...args),
+  newRecoveryCode: async (...args) => (await apiPromise).newRecoveryCode(...args),
+  changePassword: async (...args) => (await apiPromise).changePassword(...args),
   watchlist: async (...args) => (await apiPromise).watchlist(...args),
   saveWatchlist: async (...args) => (await apiPromise).saveWatchlist(...args),
   setWatchlistEmail: async (...args) => (await apiPromise).setWatchlistEmail(...args),

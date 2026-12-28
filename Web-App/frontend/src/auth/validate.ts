@@ -49,12 +49,18 @@ export function validateRegister(form: RegisterForm): RegisterErrors {
     errors.fullName = `Use at most ${FULL_NAME_MAX_LENGTH} characters.`;
   }
 
-  if (!form.password) errors.password = "Enter a password.";
-  else if (form.password.length < PASSWORD_MIN_LENGTH) errors.password = `Use at least ${PASSWORD_MIN_LENGTH} characters.`;
-  else if (new TextEncoder().encode(form.password).length > PASSWORD_MAX_BYTES) {
+  return { ...errors, ...validateNewPassword(form.password, form.confirm) };
+}
+
+/** A new password and its confirmation (sign-up, reset, change), with the API's rules. */
+export function validateNewPassword(password: string, confirm: string): { password?: string; confirm?: string } {
+  const errors: { password?: string; confirm?: string } = {};
+  if (!password) errors.password = "Enter a password.";
+  else if (password.length < PASSWORD_MIN_LENGTH) errors.password = `Use at least ${PASSWORD_MIN_LENGTH} characters.`;
+  else if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) {
     errors.password = "That password is too long. Use a shorter one.";
   }
 
-  if (!errors.password && form.confirm !== form.password) errors.confirm = "The passwords don't match.";
+  if (!errors.password && confirm !== password) errors.confirm = "The passwords don't match.";
   return errors;
 }

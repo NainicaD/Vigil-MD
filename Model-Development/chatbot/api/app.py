@@ -7,6 +7,7 @@
   POST /api/answer                       {"question": "...", "entity": null | {...},
                                           "context": null | {...}} -> an answer
   POST /api/auth/register, /api/auth/login, GET /api/auth/me   user accounts (api/auth.py)
+  POST /api/auth/reset, /api/auth/recovery-code, /api/auth/password   recovery code, new password
   GET  /api/history?limit=20             the logged-in user's questions, device pages, searches
   POST /api/history/searches             {"query": "..."}: a search the user opened a result of
   DELETE /api/history                    deletes all of the logged-in user's history

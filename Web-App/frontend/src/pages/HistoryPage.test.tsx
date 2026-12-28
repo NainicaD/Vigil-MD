@@ -1,3 +1,4 @@
+/* eslint-disable no-restricted-globals -- checks the log-in session after a password change (sessionStorage) */
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -9,7 +10,8 @@ import { ChatProvider } from "../chat/ChatProvider";
 import { Layout } from "../components/Layout";
 import answered from "../mocks/answers/answered.json";
 import { forgetRecentSearches } from "../hooks/useRecentSearches";
-import { ACCOUNT_DELETED, HISTORY_DELETED, HISTORY_PRIVACY } from "../auth/privacy";
+import { ACCOUNT_DELETED, HISTORY_DELETED, HISTORY_PRIVACY, NO_RECOVERY_CODE, PASSWORD_CHANGED } from "../auth/privacy";
+import { SESSION_KEY } from "../auth/authStore";
 import { HISTORY_LOGIN_MESSAGE, HistoryPage } from "./HistoryPage";
 import { LoginPage } from "./LoginPage";
 import { SearchPage } from "./SearchPage";
@@ -22,6 +24,8 @@ const answer = vi.fn();
 const search = vi.fn();
 const deleteHistory = vi.fn();
 const deleteAccount = vi.fn();
+const newRecoveryCode = vi.fn();
+const changePassword = vi.fn();
 vi.mock("../api/client", () => ({
   api: {
     login: (...a: unknown[]) => login(...a),
@@ -32,6 +36,8 @@ vi.mock("../api/client", () => ({
     search: (...a: unknown[]) => search(...a),
     deleteHistory: (...a: unknown[]) => deleteHistory(...a),
     deleteAccount: (...a: unknown[]) => deleteAccount(...a),
+    newRecoveryCode: (...a: unknown[]) => newRecoveryCode(...a),
+    changePassword: (...a: unknown[]) => changePassword(...a),
   },
 }));
 
@@ -95,6 +101,9 @@ beforeEach(() => {
   search.mockReset();
   deleteHistory.mockReset().mockResolvedValue(undefined);
   deleteAccount.mockReset().mockResolvedValue(undefined);
+  newRecoveryCode.mockReset().mockResolvedValue({ recovery_code: "ABCD-EFGH-JKMN-PQRS" });
+  changePassword.mockReset().mockResolvedValue({ access_token: "new-token", token_type: "bearer" });
+  sessionStorage.clear();
 });
 
 describe("HistoryPage", () => {
@@ -243,5 +252,51 @@ describe("HistoryPage: privacy and deleting", () => {
     expect(deleteAccount).toHaveBeenLastCalledWith("s3cret pass");
     expect(await screen.findByText(ACCOUNT_DELETED)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /^log in$/i })).toBeInTheDocument(); // logged out
+  });
+  it("asks an account without a recovery code to make one, and shows the new code once", async () => {
+    me.mockResolvedValue({ username: "emma", full_name: "Emma W", has_recovery_code: false });
+    await openHistory();
+    const account = screen.getByRole("region", { name: "Account" });
+    expect(within(account).getByText(NO_RECOVERY_CODE)).toBeInTheDocument();
+
+    const form = within(account).getByRole("form", { name: "New recovery code" });
+    await userEvent.click(within(form).getByRole("button", { name: /make a new recovery code/i }));
+    expect(newRecoveryCode).not.toHaveBeenCalled();
+    expect(within(form).getByRole("alert")).toHaveTextContent(/enter your password/i);
+
+    newRecoveryCode.mockRejectedValueOnce(new ApiMessageError(401, "unauthorized", "Wrong password."));
+    await userEvent.type(within(form).getByLabelText("Password"), "nope");
+    await userEvent.click(within(form).getByRole("button", { name: /make a new recovery code/i }));
+    expect(await within(form).findByText("Wrong password.")).toBeInTheDocument();
+
+    await userEvent.clear(within(form).getByLabelText("Password"));
+    await userEvent.type(within(form).getByLabelText("Password"), "s3cret pass");
+    await userEvent.click(within(form).getByRole("button", { name: /make a new recovery code/i }));
+    expect(newRecoveryCode).toHaveBeenLastCalledWith("s3cret pass");
+    expect(await within(account).findByLabelText("Your recovery code")).toHaveTextContent("ABCD-EFGH-JKMN-PQRS");
+    await userEvent.click(within(account).getByLabelText(/i have saved my recovery code/i));
+    await userEvent.click(within(account).getByRole("button", { name: "Done" }));
+    expect(within(account).queryByLabelText("Your recovery code")).not.toBeInTheDocument();
+    expect(within(account).queryByText(NO_RECOVERY_CODE)).not.toBeInTheDocument(); // it has one now
+  });
+
+  it("changes the password, keeps this tab logged in with the new token", async () => {
+    me.mockResolvedValue({ username: "emma", full_name: "Emma W", has_recovery_code: true });
+    await openHistory();
+    const form = screen.getByRole("form", { name: "Change password" });
+    await userEvent.type(within(form).getByLabelText(/^current password$/i), "s3cret pass");
+    await userEvent.type(within(form).getByLabelText(/^new password$/i), "a new password");
+    await userEvent.type(within(form).getByLabelText(/^confirm new password$/i), "a different one");
+    await userEvent.click(within(form).getByRole("button", { name: /^change password$/i }));
+    expect(changePassword).not.toHaveBeenCalled();
+    expect(within(form).getByText("The passwords don't match.")).toBeInTheDocument();
+
+    await userEvent.clear(within(form).getByLabelText(/^confirm new password$/i));
+    await userEvent.type(within(form).getByLabelText(/^confirm new password$/i), "a new password");
+    await userEvent.click(within(form).getByRole("button", { name: /^change password$/i }));
+    expect(changePassword).toHaveBeenCalledWith("s3cret pass", "a new password");
+    expect(await within(form).findByText(PASSWORD_CHANGED)).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem(SESSION_KEY) ?? "{}").token).toBe("new-token");
+    expect(screen.getByText(/signed in as/i)).toBeInTheDocument();
   });
 });

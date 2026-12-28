@@ -19,6 +19,8 @@ const loggedIn: AuthController = {
   login: vi.fn(),
   register: vi.fn(),
   deleteAccount: vi.fn(),
+  changePassword: vi.fn(),
+  newRecoveryCode: vi.fn(),
   logout: vi.fn(),
 };
 

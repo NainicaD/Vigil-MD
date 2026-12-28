@@ -1,9 +1,30 @@
-"""User accounts: register, log in with a JWT, and read your own profile.
+"""User accounts: register, log in with a JWT, read your own profile, and get back in with a
+recovery code after forgetting the password.
 
-  POST /api/auth/register   JSON {"username", "password", "full_name"?} -> 201 {"username", "full_name"}
+  POST /api/auth/register   JSON {"username", "password", "full_name"?}
+                            -> 201 {"username", "full_name", "recovery_code"}
   POST /api/auth/login      form fields username, password -> {"access_token", "token_type": "bearer"}
-  GET  /api/auth/me         header Authorization: Bearer <token> -> {"username", "full_name"}
+  GET  /api/auth/me         header Authorization: Bearer <token>
+                            -> {"username", "full_name", "has_recovery_code"}
   DELETE /api/auth/me       JSON {"password"} + token -> 204: deletes the account and its history
+  POST /api/auth/reset      JSON {"username", "recovery_code", "new_password"} (no login)
+                            -> {"recovery_code"}: a new code; every log-in of the account ends
+  POST /api/auth/recovery-code  JSON {"password"} + token -> {"recovery_code"}: a new code, the
+                            old one stops working
+  POST /api/auth/password   JSON {"current_password", "new_password"} + token -> a new token
+                            {"access_token", "token_type"}; every other log-in of the account ends
+
+Recovery codes: accounts have no e-mail address, so a forgotten password cannot be reset by
+e-mail. Instead each account gets a recovery code when it is made (and a new one after each use),
+shown to the user once. Only a bcrypt hash of it is stored, like the password. 16 characters from
+31 that cannot be mixed up (no 0/O, 1/I/L), shown in groups of 4: about 79 bits, far beyond
+guessing at 5 tries per username in 15 minutes. Spaces, dashes and lower case are ignored when it
+is typed in. Accounts made before codes existed have none until the user makes one (logged in).
+
+Ending other log-ins: history and the watchlist are kept under the account's uid, so the uid
+cannot change. Instead each account has a session number (sv) that every token carries; a reset or
+a password change raises it, and tokens with an older number are refused. Tokens from before sv
+existed count as 0, the number every existing account starts with.
 
 Every account gets a random id (uid) when it is made, and the token carries it. A token is only
 accepted while an account with that name and that uid exists, so after an account is deleted its
@@ -61,6 +82,8 @@ MAX_PASSWORD_BYTES = 72          # bcrypt only reads the first 72 bytes of a pas
 BCRYPT_ROUNDS = 12
 USERNAME_PATTERN = r"^[A-Za-z0-9_.-]+$"
 USERNAME_MIN, USERNAME_MAX = 3, 20
+RECOVERY_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"    # 31 characters, no 0/O, 1/I/L
+RECOVERY_LENGTH, RECOVERY_GROUP = 16, 4
 
 
 @dataclass(frozen=True)
@@ -130,6 +153,23 @@ def valid_username(name: str) -> bool:
     return USERNAME_MIN <= len(name) <= USERNAME_MAX and re.fullmatch(USERNAME_PATTERN, name) is not None
 
 
+def new_recovery_code() -> str:
+    """A new random recovery code, e.g. 7KQ2-M9XD-4TRP-WB6H."""
+    raw = "".join(secrets.choice(RECOVERY_ALPHABET) for _ in range(RECOVERY_LENGTH))
+    return "-".join(raw[i:i + RECOVERY_GROUP] for i in range(0, RECOVERY_LENGTH, RECOVERY_GROUP))
+
+
+def normalize_code(code: str) -> str:
+    """The code as it is hashed: upper case, without spaces and dashes."""
+    return re.sub(r"[\s-]", "", code).upper()
+
+
+def _fits_bcrypt(value: str) -> str:
+    if len(value.encode()) > MAX_PASSWORD_BYTES:
+        raise ValueError(f"must be at most {MAX_PASSWORD_BYTES} bytes")
+    return value
+
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=USERNAME_MIN, max_length=USERNAME_MAX, pattern=USERNAME_PATTERN)
     password: str = Field(min_length=8)
@@ -138,25 +178,64 @@ class UserCreate(BaseModel):
     @field_validator("password")
     @classmethod
     def fits_bcrypt(cls, value: str) -> str:
-        if len(value.encode()) > MAX_PASSWORD_BYTES:
-            raise ValueError(f"must be at most {MAX_PASSWORD_BYTES} bytes")
-        return value
+        return _fits_bcrypt(value)
 
 
 class PasswordCheck(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
+class ResetRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    recovery_code: str = Field(min_length=1, max_length=100)
+    new_password: str = Field(min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def fits_bcrypt(cls, value: str) -> str:
+        return _fits_bcrypt(value)
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=8)
+
+    @field_validator("new_password")
+    @classmethod
+    def fits_bcrypt(cls, value: str) -> str:
+        return _fits_bcrypt(value)
+
+
+class RecoveryCode(BaseModel):
+    recovery_code: str
+
+
 class Identity(BaseModel):
-    """Who sent a request with a valid token: the username and the account's uid."""
+    """Who sent a request with a valid token: the username, the account's uid and the token's
+    session number."""
     username: str
     uid: str = ""
+    sv: int = 0
 
 
 class UserPublic(BaseModel):
     username: str
     full_name: str | None = None
     uid: str = Field(default="", exclude=True)    # history is kept under it; never sent out
+    has_recovery_code: bool = Field(default=False, exclude=True)    # sent by /me only
+
+
+class Registered(BaseModel):
+    """The reply to a sign-up: the profile and the recovery code, shown to the user once."""
+    username: str
+    full_name: str | None = None
+    recovery_code: str
+
+
+class Me(BaseModel):
+    username: str
+    full_name: str | None = None
+    has_recovery_code: bool = False
 
 
 class Token(BaseModel):
@@ -177,21 +256,27 @@ class UserStore:
                 " hashed_password TEXT NOT NULL,"
                 " full_name TEXT,"
                 " created_at TEXT NOT NULL,"
-                " uid TEXT NOT NULL DEFAULT '')")
+                " uid TEXT NOT NULL DEFAULT '',"
+                " recovery_hash TEXT NOT NULL DEFAULT '',"
+                " sv INTEGER NOT NULL DEFAULT 0)")
             columns = {r[1] for r in self.db.execute("PRAGMA table_info(users)")}
-            if "uid" not in columns:                # a file made before accounts had a uid
-                self.db.execute("ALTER TABLE users ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+            # Files made before accounts had a uid, a recovery code or a session number.
+            for column, kind in (("uid", "TEXT NOT NULL DEFAULT ''"),
+                                 ("recovery_hash", "TEXT NOT NULL DEFAULT ''"),
+                                 ("sv", "INTEGER NOT NULL DEFAULT 0")):
+                if column not in columns:
+                    self.db.execute(f"ALTER TABLE users ADD COLUMN {column} {kind}")
 
     def add(self, username: str, hashed_password: str, full_name: str | None,
-            uid: str = "") -> bool:
+            uid: str = "", recovery_hash: str = "") -> bool:
         """False when the username is already taken."""
         try:
             with self.lock, self.db:
                 self.db.execute(
-                    "INSERT INTO users (username, hashed_password, full_name, created_at, uid) "
-                    "VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO users (username, hashed_password, full_name, created_at, uid, "
+                    "recovery_hash) VALUES (?, ?, ?, ?, ?, ?)",
                     (username, hashed_password, full_name,
-                     datetime.now(timezone.utc).isoformat(), uid))
+                     datetime.now(timezone.utc).isoformat(), uid, recovery_hash))
             return True
         except sqlite3.IntegrityError:
             return False
@@ -199,12 +284,23 @@ class UserStore:
     def get(self, username: str) -> dict | None:
         with self.lock:
             row = self.db.execute(
-                "SELECT username, hashed_password, full_name, uid FROM users WHERE username = ?",
-                (username,)).fetchone()
+                "SELECT username, hashed_password, full_name, uid, recovery_hash, sv FROM users "
+                "WHERE username = ?", (username,)).fetchone()
         if row is None:
             return None
         return {"username": row[0], "hashed_password": row[1], "full_name": row[2],
-                "uid": row[3] or ""}
+                "uid": row[3] or "", "recovery_hash": row[4] or "", "sv": row[5] or 0}
+
+    def update(self, username: str, changes: dict) -> bool:
+        """Changes some of hashed_password, recovery_hash and sv. False when there is no such
+        account."""
+        columns = [c for c in ("hashed_password", "recovery_hash", "sv") if c in changes]
+        if not columns or len(columns) != len(changes):
+            raise ValueError(f"cannot change {sorted(changes)}")
+        with self.lock, self.db:
+            return self.db.execute(
+                f"UPDATE users SET {', '.join(f'{c} = ?' for c in columns)} WHERE username = ?",
+                (*[changes[c] for c in columns], username)).rowcount > 0
 
     def delete(self, username: str) -> bool:
         """False when there is no such account."""
@@ -219,8 +315,11 @@ class GcsUserStore:
     Usernames are unique regardless of case, as in UserStore. A new file is written with
     if_generation_match=0 ("only if no such file exists"), so of two sign-ups with the same name
     at the same moment exactly one succeeds, and an existing account is never overwritten.
-    The app's service account needs Storage Object User on the bucket (create, read and delete;
-    Object Creator and Viewer cannot delete). Usernames are limited to letters, digits, ".", "_" and "-" (UserCreate), which
+    A change (new password, recovery code) is written with if_generation_match=<the generation
+    just read>, so two changes at the same moment never silently undo each other (the second
+    fails and the user is asked to try again), and an account deleted meanwhile is not made again.
+    The app's service account needs Storage Object User on the bucket (create, read, overwrite and
+    delete; Object Creator and Viewer cannot delete). Usernames are limited to letters, digits, ".", "_" and "-" (UserCreate), which
     are safe in object names.
     """
 
@@ -236,12 +335,12 @@ class GcsUserStore:
         return self.bucket.blob(f"{self.PREFIX}{username.lower()}.json")
 
     def add(self, username: str, hashed_password: str, full_name: str | None,
-            uid: str = "") -> bool:
+            uid: str = "", recovery_hash: str = "") -> bool:
         """False when the username is already taken."""
         from google.api_core.exceptions import PreconditionFailed  # pylint: disable=import-outside-toplevel
         data = json.dumps({"username": username, "hashed_password": hashed_password,
-                           "full_name": full_name, "uid": uid,
-                           "created_at": datetime.now(timezone.utc).isoformat()})
+                           "full_name": full_name, "uid": uid, "recovery_hash": recovery_hash,
+                           "sv": 0, "created_at": datetime.now(timezone.utc).isoformat()})
         try:
             self._blob(username).upload_from_string(data, content_type="application/json",
                                                     if_generation_match=0)
@@ -256,7 +355,24 @@ class GcsUserStore:
         except NotFound:
             return None
         return {"username": record["username"], "hashed_password": record["hashed_password"],
-                "full_name": record.get("full_name"), "uid": record.get("uid") or ""}
+                "full_name": record.get("full_name"), "uid": record.get("uid") or "",
+                "recovery_hash": record.get("recovery_hash") or "", "sv": record.get("sv") or 0}
+
+    def update(self, username: str, changes: dict) -> bool:
+        """Changes some of hashed_password, recovery_hash and sv. False when there is no such
+        account; raises PreconditionFailed when the file changed since it was read."""
+        from google.api_core.exceptions import NotFound  # pylint: disable=import-outside-toplevel
+        if not changes or set(changes) - {"hashed_password", "recovery_hash", "sv"}:
+            raise ValueError(f"cannot change {sorted(changes)}")
+        blob = self._blob(username)
+        try:
+            record = json.loads(blob.download_as_bytes())
+        except NotFound:
+            return False
+        record.update(changes)
+        blob.upload_from_string(json.dumps(record), content_type="application/json",
+                                if_generation_match=blob.generation)
+        return True
 
     def delete(self, username: str) -> bool:
         """False when there is no such account. Needs Storage Object User (or Admin) on the
@@ -296,16 +412,58 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
     signups = WindowCounter(limits.register_per_hour, 3600, clock)
     wait_minutes = max(1, limits.failed_window_s // 60)
 
-    @router.post("/register", status_code=201, response_model=UserPublic)
+    def hashed(secret_text: str) -> str:
+        return bcrypt.hashpw(secret_text.encode(), bcrypt.gensalt(rounds)).decode()
+
+    def make_token(user: dict) -> Token:
+        now = datetime.now(timezone.utc)
+        return Token(access_token=jwt.encode(
+            {"sub": user["username"], "uid": user.get("uid", ""), "sv": user.get("sv", 0),
+             "iat": now, "exp": now + timedelta(minutes=minutes)}, secret, algorithm=ALGORITHM))
+
+    def check_failures(name: str) -> None:
+        if failures.full(name.lower()):
+            raise _too_many(f"Too many failed log-ins for this username. Please try again in "
+                            f"{wait_minutes} minutes.")
+
+    def check_password(user: UserPublic, password: str) -> dict:
+        """The account's record when `password` is its password (asked again before deleting
+        the account or changing the password or code). Wrong passwords count as failed log-ins."""
+        check_failures(user.username)
+        record = store.get(user.username)
+        if record is None:
+            raise _unauthorized("Please log in again.")
+        password_bytes = password.encode()
+        if len(password_bytes) > MAX_PASSWORD_BYTES or not bcrypt.checkpw(
+                password_bytes, record["hashed_password"].encode()):
+            failures.hit(user.username.lower())
+            raise _unauthorized("Wrong password.")
+        return record
+
+    def save(username: str, changes: dict) -> None:
+        """Writes a change to an account; a storage failure (or a change at the same moment) is
+        a 503 that asks to try again, and nothing is changed."""
+        try:
+            found = store.update(username, changes)
+        except Exception:  # pylint: disable=broad-except
+            logging.exception("account change failed")
+            raise HTTPException(status_code=503, detail={
+                "status": "error", "text": "Your account can't be changed right now. "
+                                           "Please try again."}) from None
+        if not found:
+            raise _unauthorized("Please log in again.")
+
+    @router.post("/register", status_code=201, response_model=Registered)
     def register(body: UserCreate, request: Request):
         if not signups.hit(client_address(request)):
             raise _too_many("Too many new accounts from this network in the last hour. "
                             "Please try again later.")
-        hashed = bcrypt.hashpw(body.password.encode(), bcrypt.gensalt(rounds)).decode()
-        if not store.add(body.username, hashed, body.full_name, uid=secrets.token_hex(8)):
+        code = new_recovery_code()
+        if not store.add(body.username, hashed(body.password), body.full_name,
+                         uid=secrets.token_hex(8), recovery_hash=hashed(normalize_code(code))):
             raise HTTPException(status_code=409, detail={"status": "conflict",
                                                          "text": "That username is taken."})
-        return UserPublic(username=body.username, full_name=body.full_name)
+        return Registered(username=body.username, full_name=body.full_name, recovery_code=code)
 
     @router.post("/login", response_model=Token)
     def login(request: Request, form: OAuth2PasswordRequestForm = Depends()):
@@ -315,9 +473,7 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         name = form.username.lower()
         # Checked before the password, and the same for unknown usernames: the reply never
         # says whether an account exists.
-        if failures.full(name):
-            raise _too_many(f"Too many failed log-ins for this username. Please try again in "
-                            f"{wait_minutes} minutes.")
+        check_failures(name)
         # A name that could never be registered (too long, odd characters) is not looked up:
         # it would only make a bad storage object name.
         user = store.get(form.username) if valid_username(form.username) else None
@@ -329,11 +485,7 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         if user is None or not ok or len(password) > MAX_PASSWORD_BYTES:
             failures.hit(name)
             raise _unauthorized("Wrong username or password.")
-        now = datetime.now(timezone.utc)
-        token = jwt.encode({"sub": user["username"], "uid": user.get("uid", ""), "iat": now,
-                            "exp": now + timedelta(minutes=minutes)},
-                           secret, algorithm=ALGORITHM)
-        return Token(access_token=token)
+        return make_token(user)
 
     def current_user(token: str = Depends(oauth2)) -> UserPublic:
         try:
@@ -342,32 +494,24 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
         except jwt.InvalidTokenError:
             raise _unauthorized("Please log in again.") from None
         user = store.get(claims["sub"])
-        if user is None or user.get("uid", "") != claims.get("uid", ""):
-            raise _unauthorized("Please log in again.")      # deleted, or a newer account
+        # Deleted, a newer account with the same name, or a log-in ended by a password change.
+        if user is None or not _same_session(user, claims.get("uid", ""), claims.get("sv", 0)):
+            raise _unauthorized("Please log in again.")
         return UserPublic(username=user["username"], full_name=user["full_name"],
-                          uid=user.get("uid", ""))
+                          uid=user.get("uid", ""),
+                          has_recovery_code=bool(user.get("recovery_hash")))
 
-    @router.get("/me", response_model=UserPublic)
+    @router.get("/me", response_model=Me)
     def me(user: UserPublic = Depends(current_user)):
-        return user
+        return Me(username=user.username, full_name=user.full_name,
+                  has_recovery_code=user.has_recovery_code)
 
     @router.delete("/me", status_code=204)
     def delete_me(body: PasswordCheck, user: UserPublic = Depends(current_user)):
         """Deletes the account and its history. Asks for the password again, so a token alone
         (a shared computer, a stolen token) cannot delete an account; wrong passwords count as
         failed log-ins."""
-        name = user.username.lower()
-        if failures.full(name):
-            raise _too_many(f"Too many failed log-ins for this username. Please try again in "
-                            f"{wait_minutes} minutes.")
-        record = store.get(user.username)
-        if record is None:
-            raise _unauthorized("Please log in again.")
-        password = body.password.encode()
-        if len(password) > MAX_PASSWORD_BYTES or not bcrypt.checkpw(
-                password, record["hashed_password"].encode()):
-            failures.hit(name)
-            raise _unauthorized("Wrong password.")
+        record = check_password(user, body.password)
         try:
             if on_delete is not None:
                 on_delete(record.get("uid", ""))   # history first: a failure keeps the account
@@ -379,7 +523,52 @@ def create_router(store: UserStore, secret: str, *, minutes: int = TOKEN_MINUTES
                                            "Please try again."}) from None
         return Response(status_code=204)
 
+    @router.post("/reset", response_model=RecoveryCode)
+    def reset(body: ResetRequest, request: Request):
+        """A new password with the recovery code (no login). Limited like log-ins, and wrong
+        codes count as failed log-ins of that username. An unknown username, an account without
+        a code and a wrong code get the same reply and take the same time. On success the code
+        is used up: a new one is returned, and every log-in of the account ends."""
+        if not logins.hit(client_address(request)):
+            raise _too_many("Too many attempts in a minute. Please wait a moment and try again.")
+        check_failures(body.username)
+        user = store.get(body.username) if valid_username(body.username) else None
+        stored = (user or {}).get("recovery_hash") or ""
+        ok = bcrypt.checkpw(normalize_code(body.recovery_code).encode()[:MAX_PASSWORD_BYTES],
+                            stored.encode() if stored else dummy_hash)
+        if user is None or not stored or not ok:
+            failures.hit(body.username.lower())
+            raise _unauthorized("Wrong username or recovery code.")
+        code = new_recovery_code()
+        save(user["username"], {"hashed_password": hashed(body.new_password),
+                                "recovery_hash": hashed(normalize_code(code)),
+                                "sv": user.get("sv", 0) + 1})
+        return RecoveryCode(recovery_code=code)
+
+    @router.post("/recovery-code", response_model=RecoveryCode)
+    def new_code(body: PasswordCheck, user: UserPublic = Depends(current_user)):
+        """A new recovery code (asks for the password again); the old one stops working.
+        Log-ins are not ended: the password did not change."""
+        record = check_password(user, body.password)
+        code = new_recovery_code()
+        save(record["username"], {"recovery_hash": hashed(normalize_code(code))})
+        return RecoveryCode(recovery_code=code)
+
+    @router.post("/password", response_model=Token)
+    def change_password(body: PasswordChange, user: UserPublic = Depends(current_user)):
+        """A new password (asks for the current one). Every other log-in of the account ends;
+        the reply is a new token, so this one goes on."""
+        record = check_password(user, body.current_password)
+        sv = record.get("sv", 0) + 1
+        save(record["username"], {"hashed_password": hashed(body.new_password), "sv": sv})
+        return make_token({**record, "sv": sv})
+
     return router, current_user
+
+
+def _same_session(user: dict, uid, sv) -> bool:
+    """True when a token's uid and session number match the account (see the module docstring)."""
+    return user.get("uid", "") == uid and user.get("sv", 0) == sv
 
 
 def optional_identity(secret: str) -> Callable[..., Identity | None]:
@@ -397,18 +586,20 @@ def optional_identity(secret: str) -> Callable[..., Identity | None]:
                                 options={"require": ["sub", "exp"]})
         except jwt.InvalidTokenError:
             return None
-        sub, uid = claims.get("sub"), claims.get("uid", "")
-        if not (isinstance(sub, str) and sub and isinstance(uid, str)):
+        sub, uid, sv = claims.get("sub"), claims.get("uid", ""), claims.get("sv", 0)
+        if not (isinstance(sub, str) and sub and isinstance(uid, str)
+                and isinstance(sv, int) and not isinstance(sv, bool)):
             return None
-        return Identity(username=sub, uid=uid)
+        return Identity(username=sub, uid=uid, sv=sv)
 
     return identity
 
 
 def account_matches(store, who: Identity) -> bool:
-    """True while the account the token was issued for still exists (same name, same uid)."""
+    """True while the account the token was issued for still exists (same name, same uid) and
+    the log-in was not ended by a password change (same session number)."""
     user = store.get(who.username)
-    return user is not None and user.get("uid", "") == who.uid
+    return user is not None and _same_session(user, who.uid, who.sv)
 
 
 ACCOUNTS_OFF = "Accounts are not available right now. The rest of the site works as usual."
@@ -437,6 +628,18 @@ def disabled_router() -> tuple[APIRouter, Callable[..., UserPublic]]:
 
     @router.delete("/me")
     def delete_me():
+        raise off()
+
+    @router.post("/reset")
+    def reset():
+        raise off()
+
+    @router.post("/recovery-code")
+    def new_code():
+        raise off()
+
+    @router.post("/password")
+    def change_password():
         raise off()
 
     def current_user() -> UserPublic:

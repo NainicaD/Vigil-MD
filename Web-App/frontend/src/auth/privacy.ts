@@ -19,3 +19,8 @@ export const WATCHLIST_PRIVACY =
 
 export const HISTORY_DELETED = "Your history has been deleted.";
 export const ACCOUNT_DELETED = "Your account and its history have been deleted.";
+
+/** The History page's Account section. */
+export const PASSWORD_CHANGED = "Your password has been changed. You were logged out everywhere else.";
+export const NO_RECOVERY_CODE =
+  "Your account has no recovery code yet. Make one now so you can get back in if you forget your password.";

@@ -75,14 +75,28 @@ describe("mock accounts", () => {
   it("the example account can log in", async () => {
     const mock = createMockApi({ search: 0, entity: 0, answer: 0 });
     const { access_token } = await mock.login(MOCK_USER.username, MOCK_USER.password);
-    expect(await mock.me(access_token)).toEqual({ username: "demo", full_name: "Demo User" });
+    expect(await mock.me(access_token)).toEqual({ username: "demo", full_name: "Demo User", has_recovery_code: false });
   });
 
   it("register, then log in with the new account", async () => {
     const mock = createMockApi({ search: 0, entity: 0, answer: 0 });
-    await mock.register({ username: "Emma", password: "s3cret pass" });
+    const { recovery_code: code } = await mock.register({ username: "Emma", password: "s3cret pass" });
+    expect(code).toMatch(/^[2-9A-HJKMNP-Z]{4}(-[2-9A-HJKMNP-Z]{4}){3}$/);
     const { access_token } = await mock.login("emma", "s3cret pass");
-    expect(await mock.me(access_token)).toEqual({ username: "Emma", full_name: null });
+    expect(await mock.me(access_token)).toEqual({ username: "Emma", full_name: null, has_recovery_code: true });
+  });
+
+  it("resets a password with the recovery code, once", async () => {
+    const mock = createMockApi({ search: 0, entity: 0, answer: 0 });
+    const { recovery_code: code } = await mock.register({ username: "zed", password: "first password" });
+    const { recovery_code: next } = await mock.resetPassword("ZED", code.toLowerCase(), "second password");
+    expect(next).not.toBe(code);
+    await expect(mock.login("zed", "second password")).resolves.toMatchObject({ token_type: "bearer" });
+    await expect(mock.resetPassword("zed", code, "third password")).rejects.toMatchObject({
+      httpStatus: 401,
+      text: "Wrong username or recovery code.",
+    });
+    await expect(mock.resetPassword("demo", "AAAA-BBBB-CCCC-DDDD", "x")).rejects.toMatchObject({ httpStatus: 401 });
   });
 
   it("rejects a taken username (any case), a wrong password and a bad token", async () => {

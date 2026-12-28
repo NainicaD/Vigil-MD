@@ -75,7 +75,8 @@ Last reviewed: 2026-12-13.
 - [x] Revoke the old Airflow app password (shared by mistake on 2026-12-03); remove the unused `AIRFLOW_CONN_SMTP_DEFAULT` from `.env` (done 2026-12-04).
 - [ ] A teammate on another network signs up and logs in on the live site.
 - [ ] Check one router event in Logs Explorer (trace field format).
-- [ ] Renew `VIGIL_GITHUB_TOKEN` (the fine-grained token `vigil-md-retrain-trigger`) before it expires on 2026-12-24.
+- [x] Renew `VIGIL_GITHUB_TOKEN` (the fine-grained token `vigil-md-retrain-trigger`): regenerated on 2026-12-24, containers recreated, GitHub check returned 200.
+- [ ] Renew `VIGIL_GITHUB_TOKEN` again before it expires on 2027-03-24 (GitHub → Settings → Developer settings → Fine-grained tokens → Regenerate; then `.env` and `docker compose up -d`).
 - [x] `react-router-dom` 7.18.4 → 7.18.7 (done 2026-12-06): two high-severity advisories in a package the website ships (found by the clean machine test; both in React Router's server-rendering and data-loading features, which the site does not use: it routes in the browser with `BrowserRouter`). `npm audit --omit=dev`: 0.
 - [ ] `npm audit` fixes for dev-only packages after 2026-12-11 (two-week rule for new versions): 10 on 2026-12-06 (1 critical in `cross-spawn`, 9 moderate), all in ESLint and its plugins, not shipped.
 - [x] Remove the load-test service `vigil-md-loadtest`, its image and the local worktree when no longer needed.

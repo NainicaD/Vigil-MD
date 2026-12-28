@@ -17,6 +17,18 @@ export function isEntityKind(value: string | undefined | null): value is EntityK
 export interface User {
   username: string;
   full_name: string | null;
+  /** From GET /api/auth/me: false for accounts made before recovery codes (they can make one). */
+  has_recovery_code?: boolean;
+}
+
+/** POST /api/auth/register: the profile and the recovery code, shown to the user once. */
+export interface RegisterResponse extends User {
+  recovery_code: string;
+}
+
+/** POST /api/auth/reset and /api/auth/recovery-code: a new recovery code, shown once. */
+export interface RecoveryCodeResponse {
+  recovery_code: string;
 }
 
 /** POST /api/auth/register (JSON). */

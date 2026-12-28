@@ -7,6 +7,7 @@ import { RecallsPage } from "./pages/RecallsPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { LoginPage } from "./pages/LoginPage";
 import { PmaPage } from "./pages/PmaPage";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SearchPage } from "./pages/SearchPage";
 import { WatchlistLinkPage } from "./pages/WatchlistLinkPage";
@@ -25,6 +26,7 @@ export function App() {
             <Route path="/pma/:pmaNumber" element={<PmaPage />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/history" element={<HistoryPage />} />
             <Route path="/watchlist" element={<WatchlistPage />} />
             <Route path="/watchlist/confirm" element={<WatchlistLinkPage action="confirm" />} />

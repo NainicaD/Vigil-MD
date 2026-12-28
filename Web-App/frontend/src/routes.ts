@@ -11,6 +11,7 @@ export const paths = {
   history: () => "/history",
   watchlist: () => "/watchlist",
   register: () => "/register",
+  forgotPassword: () => "/forgot-password",
 };
 
 /** Router state the "Log in" link passes, so the user comes back to the page they were on. */
@@ -28,5 +29,5 @@ export function returnPath(state: unknown): string {
     return paths.search();
   }
   const page = from.split(/[?#]/)[0];
-  return page === paths.login() || page === paths.register() ? paths.search() : from;
+  return page === paths.login() || page === paths.register() || page === paths.forgotPassword() ? paths.search() : from;
 }

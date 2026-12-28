@@ -10,6 +10,7 @@ import { forgetRecentSearches } from "../hooks/useRecentSearches";
 import { BotReply } from "../components/chat/BotReply";
 import { KIND_LABEL } from "../lib/format";
 import { paths, type ReturnState } from "../routes";
+import { AccountSettings } from "../components/AccountSettings";
 
 export const HISTORY_LOGIN_MESSAGE = "Log in to see the questions you asked and the pages you opened.";
 
@@ -105,6 +106,8 @@ export function HistoryPage() {
           <SearchesSection items={current.data.searches} />
         </>
       )}
+
+      <AccountSettings />
 
       <DeleteControls onHistoryDeleted={() => setAttempt((n) => n + 1)} onAccountDeleted={() => setAccountDeleted(true)} />
     </div>

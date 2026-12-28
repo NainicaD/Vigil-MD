@@ -7,6 +7,7 @@ import { AuthProvider } from "../auth/AuthProvider";
 import { SIGNUP_PRIVACY } from "../auth/privacy";
 import { ChatProvider } from "../chat/ChatProvider";
 import { Layout } from "../components/Layout";
+import { ForgotPasswordPage } from "./ForgotPasswordPage";
 import { LOGIN_EMPTY_MESSAGE, LoginPage } from "./LoginPage";
 import { RegisterPage } from "./RegisterPage";
 
@@ -18,10 +19,12 @@ vi.mock("../api/client", () => ({
     login: (...args: unknown[]) => login(...args),
     me: (...args: unknown[]) => me(...args),
     register: (...args: unknown[]) => register(...args),
+    resetPassword: vi.fn(),
   },
 }));
 
 const EMMA = { username: "emma", full_name: "Emma W" };
+const CODE = "7KQ2-M9XD-4TRP-WB6H";
 
 /** The real layout (header with the account area) around stand-in pages. */
 function renderAt(path: string) {
@@ -35,6 +38,7 @@ function renderAt(path: string) {
               <Route path="/device/example" element={<p>Device page</p>} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             </Routes>
           </Layout>
         </ChatProvider>
@@ -54,7 +58,7 @@ async function fillLogin(username: string, password: string) {
 beforeEach(() => {
   login.mockReset().mockResolvedValue({ access_token: "token-123", token_type: "bearer" });
   me.mockReset().mockResolvedValue(EMMA);
-  register.mockReset().mockResolvedValue(EMMA);
+  register.mockReset().mockResolvedValue({ ...EMMA, recovery_code: CODE });
 });
 
 describe("LoginPage", () => {
@@ -93,6 +97,12 @@ describe("LoginPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Wrong username or password.");
     expect(screen.getByRole("button", { name: /^log in$/i })).toBeEnabled();
     expect(me).not.toHaveBeenCalled();
+  });
+
+  it("links to the forgotten-password page", async () => {
+    renderAt("/login");
+    await userEvent.click(screen.getByRole("link", { name: /forgot password/i }));
+    expect(await screen.findByRole("heading", { name: /forgot your password/i })).toBeInTheDocument();
   });
 
   it("can show the password", async () => {
@@ -179,6 +189,14 @@ describe("RegisterPage", () => {
 
     await waitFor(() => expect(register).toHaveBeenCalledWith({ username: "emma", password: "s3cret pass", full_name: "Emma W" }));
     expect(login).toHaveBeenCalledWith("emma", "s3cret pass");
+    // First the recovery code, once; going on needs "I have saved it".
+    expect(await screen.findByRole("heading", { name: "Save your recovery code" })).toHaveFocus();
+    expect(screen.getByLabelText("Your recovery code")).toHaveTextContent(CODE);
+    expect(screen.getByText(/only way back into your account/i)).toBeInTheDocument();
+    const go = screen.getByRole("button", { name: /^continue$/i });
+    expect(go).toBeDisabled();
+    await userEvent.click(screen.getByLabelText(/i have saved my recovery code/i));
+    await userEvent.click(go);
     expect(await screen.findByText("Search page")).toBeInTheDocument();
     expect(screen.getByText(/signed in as/i)).toHaveTextContent("Emma W");
   });
@@ -191,6 +209,10 @@ describe("RegisterPage", () => {
     await userEvent.type(field(/confirm password/i), "s3cret pass");
     await userEvent.click(screen.getByRole("button", { name: /create account/i }));
 
+    // The code is still shown first: the account exists and has one.
+    expect(await screen.findByLabelText("Your recovery code")).toHaveTextContent(CODE);
+    await userEvent.click(screen.getByLabelText(/i have saved my recovery code/i));
+    await userEvent.click(screen.getByRole("button", { name: /continue to log in/i }));
     expect(await screen.findByRole("status")).toHaveTextContent("Your account was created. Please log in.");
     expect(screen.queryByText(/too many log-in attempts/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /create account/i })).not.toBeInTheDocument(); // no retry → no 409
