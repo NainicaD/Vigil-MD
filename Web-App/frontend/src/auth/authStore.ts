@@ -17,19 +17,29 @@ export interface AuthController {
   token: string | null;
   /** Rejects with the API's error (wrong password, rate limit…); show failureMessage(error). */
   login: (username: string, password: string) => Promise<void>;
-  /** Creates the account, then logs in with it. Rejects with AccountCreatedError when the
-   * account was made but the log-in failed (rate limit, network): retrying would say "taken". */
-  register: (request: RegisterRequest) => Promise<void>;
+  /** Creates the account, then logs in with it; resolves with the recovery code (shown once).
+   * Rejects with AccountCreatedError (carrying the code) when the account was made but the
+   * log-in failed (rate limit, network): retrying would say "taken". */
+  register: (request: RegisterRequest) => Promise<string>;
   /** Deletes the account and its history (the password again), runs onDeleted, then logs out.
    * onDeleted runs first so the page can show "deleted" before it sees no user. */
   deleteAccount: (password: string, onDeleted?: () => void) => Promise<void>;
+  /** A new password (the current one again). This tab stays logged in with the new token the
+   * API returns; every other log-in of the account ends. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  /** A new recovery code (the password again); resolves with it. The old code stops working. */
+  newRecoveryCode: (password: string) => Promise<string>;
   logout: () => void;
 }
 
 export class AccountCreatedError extends Error {
-  constructor() {
+  /** The new account's recovery code, still to be shown to the user. */
+  readonly recoveryCode: string;
+
+  constructor(recoveryCode: string) {
     super("Your account was created. Please log in.");
     this.name = "AccountCreatedError";
+    this.recoveryCode = recoveryCode;
   }
 }
 
@@ -65,8 +75,9 @@ type Session = { user: User; token: string };
 /** The sessionStorage key of the saved session (this tab only). */
 export const SESSION_KEY = "vigil-md-session";
 
-/** This tab's sessionStorage: the only browser storage the site uses, and only for the log-in
- * session (token and user), never questions (the lint rule's exception, handover §7). */
+/** This tab's sessionStorage, here only for the log-in session (token and user), never
+ * questions (the lint rule's exception, handover §7; the other is the light/dark choice in
+ * lib/themeStore.ts). */
 // eslint-disable-next-line no-restricted-globals -- the log-in session only
 const tabStorage = (): Storage => sessionStorage;
 
@@ -157,12 +168,13 @@ export function useAuthController(): AuthController {
 
   const register = useCallback(
     async (request: RegisterRequest) => {
-      await api.register(request);
+      const { recovery_code: code } = await api.register(request);
       try {
         await login(request.username, request.password);
       } catch {
-        throw new AccountCreatedError();
+        throw new AccountCreatedError(code);
       }
+      return code;
     },
     [login],
   );
@@ -173,8 +185,29 @@ export function useAuthController(): AuthController {
     setSession(null);
   }, []);
 
+  const changePassword = useCallback(async (currentPassword: string, newPassword: string) => {
+    const { access_token: token } = await api.changePassword(currentPassword, newPassword);
+    setAuthToken(token); // at once: the old token no longer works
+    setSession((s) => (s ? { user: s.user, token } : s));
+  }, []);
+
+  const newRecoveryCode = useCallback(async (password: string) => {
+    const { recovery_code: code } = await api.newRecoveryCode(password);
+    setSession((s) => (s ? { ...s, user: { ...s.user, has_recovery_code: true } } : s));
+    return code;
+  }, []);
+
   return useMemo(
-    () => ({ user: session?.user ?? null, token: session?.token ?? null, login, register, deleteAccount, logout }),
-    [session, login, register, deleteAccount, logout],
+    () => ({
+      user: session?.user ?? null,
+      token: session?.token ?? null,
+      login,
+      register,
+      deleteAccount,
+      changePassword,
+      newRecoveryCode,
+      logout,
+    }),
+    [session, login, register, deleteAccount, changePassword, newRecoveryCode, logout],
   );
 }

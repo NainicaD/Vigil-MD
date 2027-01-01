@@ -311,6 +311,54 @@ def test_device_summary():
                                       "entity_recalls"}
 
 
+# ── status box (recall status and reports, over all of an entity's records) ──────
+
+STATUS_ROW = {"recall_number": "Z-2", "recall_class": "Class II", "record_date": "2025-03-14",
+              "recall_status": "Open, Classified", "total_recalls": 3, "status_open": 1,
+              "status_completed": 0, "status_terminated": 2, "status_open_class": "Class II",
+              "status_open_first": dt.date(2025, 3, 14), "status_open_latest": dt.date(2025, 3, 14),
+              "status_past_class": "Class I", "status_past_first": "2019-05-02",
+              "status_past_latest": "2021-08-30"}
+
+
+def test_the_recall_query_counts_status_over_all_recalls_without_more_tables():
+    q = queries.recalls(T, "device", "dev:1")
+    queries.assert_read_only(q.sql)
+    assert q.tables == ("entity_recalls",)
+    for col in queries.RECALL_WINDOW_COLUMNS:
+        assert f"AS {col}" in q.sql
+    # past = completed or terminated only: a recall without a status is neither open nor past
+    assert "IF(recall_status IN ('Completed', 'Terminated'), recall_class, NULL)" in q.sql
+
+
+def test_recall_status_reads_the_window_columns():
+    s = summary.recall_status([STATUS_ROW, {**STATUS_ROW, "recall_number": "Z-1"}])
+    assert s == {"total": 3, "open": 1, "completed": 0, "terminated": 2, "open_class": "Class II",
+                 "open_first": "2025-03-14", "open_latest": "2025-03-14", "past_class": "Class I",
+                 "past_first": "2019-05-02", "past_latest": "2021-08-30"}
+    assert summary.recall_status([])["total"] == 0 and summary.recall_status([])["open"] == 0
+    assert summary.recall_status([{"recall_number": "Z-1", "total_recalls": 1}]) is None  # older rows
+
+
+def test_report_status_is_taken_before_filters():
+    counts = summary.summarize_counts([{"year": 2019, "event_type": "Death", "reports": 1},
+                                       {"year": 2024, "event_type": "Malfunction", "reports": 6}])
+    assert summary.report_status(counts) == {"total": 7, "deaths": 1, "injuries": 0,
+                                             "malfunctions": 6, "first_year": 2019,
+                                             "last_year": 2024}
+    assert summary.report_status(summary.summarize_counts([]))["last_year"] is None
+
+
+def test_the_device_summary_has_a_status_and_no_status_columns_in_the_recalls():
+    client = FakeClient(rows={
+        "catalog": [{"title": "DreamStation", "subtitle": "Respironics, Inc.", "product_codes": ["BZD"]}],
+        "counts": [{"year": 2025, "event_type": "Malfunction", "reports": 4}],
+        "recalls": [STATUS_ROW]})
+    out = summary.device_summary(backend(client), "device", "dev:f0cdc15b4d63", Budget())
+    assert out["status"]["recalls"]["open"] == 1 and out["status"]["reports"]["total"] == 4
+    assert not set(out["recalls"]["shown"][0]) & set(queries.RECALL_WINDOW_COLUMNS)
+
+
 def test_possible_devices_query_reads_one_partition_and_counts_every_other_device():
     q = queries.possible_devices(T, "device", "dev:1")
     queries.assert_read_only(q.sql)

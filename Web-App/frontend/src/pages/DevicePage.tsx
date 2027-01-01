@@ -9,6 +9,7 @@ import { DataSources } from "../components/device/DataSources";
 import { PremarketList } from "../components/device/PremarketList";
 import { ProblemsList } from "../components/device/ProblemsList";
 import { RecallsList } from "../components/device/RecallsList";
+import { StatusBox } from "../components/device/StatusBox";
 import { ReportCounts } from "../components/device/ReportCounts";
 import { YearChart } from "../components/device/YearChart";
 import { useChat } from "../chat/chatStore";
@@ -35,12 +36,21 @@ function EntityView({ kind, entityId }: { kind: EntityKind; entityId: string }) 
   const data = state.status === "done" ? state.data : state.status === "loading" ? state.previous : undefined;
 
   const title = data ? data.entity.title || entityId : null;
+  const company = data?.entity.company ?? null;
+  const companyId = company?.entity_id ?? null;
+  const companyTitle = company?.title ?? null;
+  const watchable = !!data && data.entity.found;
 
   // On a device page the assistant sends this entity, so the bot skips its own search
   // (handover §3). Cleared when leaving the page.
   useEffect(() => {
-    setPageEntity({ entity: { entity_type: kind, entity_id: entityId }, title: title ?? entityId });
-  }, [kind, entityId, title, setPageEntity]);
+    setPageEntity({
+      entity: { entity_type: kind, entity_id: entityId },
+      title: title ?? entityId,
+      company: companyId && companyTitle ? { entity_id: companyId, title: companyTitle } : null,
+      watchable,
+    });
+  }, [kind, entityId, title, companyId, companyTitle, watchable, setPageEntity]);
   useEffect(() => () => setPageEntity(null), [setPageEntity]);
   useEffect(() => {
     document.title = title ? `${title} · Vigil MD` : "Vigil MD";
@@ -106,6 +116,8 @@ function EntityContent({
         </div>
         <AskButton />
       </header>
+
+      {e.found && data.status && <StatusBox status={data.status} kind={e.type} />}
 
       {e.found && data.source_summary && <PageSourceSummaryBox summary={data.source_summary} kind={e.type} />}
 

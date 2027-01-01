@@ -833,7 +833,8 @@ FastAPI around the device search, the query layer and the chatbot.
 | `GET /api/entity/<kind>/<entity_id>` | `device_summary(premarket=True)` of one entity (device page), with `premarket`: the page's premarket submissions (see [Query layer](#query-layer)); `null` while the dataset has no `entity_premarket` table | about 40–60 MB billed |
 | `GET /api/pma/<number>` | one FDA premarket approval from the search index: `pma` (the original approval), `decisions` (original first, then supplements newest first, up to 2,000) with `decisions_total`, and `devices` (site devices whose GUDID records cite it, most reports first, up to 100) with `devices_total`; 404 `not_found` for a number the index does not hold | none |
 | `POST /api/answer` `{"question": "<1-1000 chars>", "entity": null or {"entity_type", "entity_id"}, "context": optional {"previous_question": "<1-1000 chars>", "previous_status": "<1-40 chars>", "entity": null or {"entity_type", "entity_id"}}, "about": optional title}` | `Chatbot.answer()`, plus `context_used` (null, `previous_question` or `entity`; see [short-term memory](#answers-chatbot-v1)) | as needed, capped at 0.5 GB (0.25 GB on Cloud Run) |
-| `POST /api/auth/register` `{"username", "password", "full_name"?}` · `POST /api/auth/login` (form fields) · `GET /api/auth/me` · `DELETE /api/auth/me` `{"password"}` | an account; a token; who am I; delete the account and its history (see [Accounts and history](#accounts-and-history)) | none |
+| `POST /api/auth/register` `{"username", "password", "full_name"?}` · `POST /api/auth/login` (form fields) · `GET /api/auth/me` · `DELETE /api/auth/me` `{"password"}` | an account and its recovery code; a token; who am I (and whether the account has a recovery code); delete the account and its history (see [Accounts and history](#accounts-and-history)) | none |
+| `POST /api/auth/reset` `{"username", "recovery_code", "new_password"}` · `POST /api/auth/recovery-code` `{"password"}` · `POST /api/auth/password` `{"current_password", "new_password"}` | a forgotten password reset with the recovery code (no login; returns a new code); a new code (logged in); a new password (logged in; returns a new token) | none |
 | `GET /api/history?limit=20` · `POST /api/history/searches` `{"query"}` · `DELETE /api/history` | the logged-in user's questions with answers, device pages and searches; save a search; delete it all | none |
 | `GET`/`PUT`/`DELETE /api/watchlist` `{"devices", "companies"}` · `POST /api/watchlist/email` `{"email"}` · `POST /api/watchlist/confirm` · `/unsubscribe` `{"token"}` | up to 20 devices and 10 companies; the weekly e-mail's address (a confirmation link is e-mailed); the links' actions (no login) — see [Watchlist and weekly e-mail](#watchlist-and-weekly-e-mail) | none |
 
@@ -887,6 +888,19 @@ on the site works without one; an account adds a History page.
   time. The sign-up and History pages say so.
 - **Passwords** are stored only as bcrypt hashes (12 rounds; one check takes about 0.18 s on a
   laptop). An unknown username and a wrong password get the same reply.
+- **Forgotten passwords: recovery codes.** Accounts have no e-mail address, so there is no reset
+  link. Each new account gets a recovery code (16 characters such as `7KQ2-M9XD-4TRP-WB6H`, no
+  0/O or 1/I/L; about 79 bits), shown once with instructions to save it; only a bcrypt hash is
+  stored. `POST /api/auth/reset` sets a new password with it; the code is then used up and a new
+  one is returned. Wrong codes count as failed log-ins (same limits) and an unknown username, an
+  account without a code and a wrong code get the same reply. A logged-in user can make a new
+  code (`POST /api/auth/recovery-code`, with the password) or change the password
+  (`POST /api/auth/password`). Accounts made before codes existed have none until they make one.
+  Without the code a password cannot be reset: the user makes a new account.
+- **Ending log-ins:** a reset or password change raises the account's session number, which every
+  token carries, so older tokens stop working (the password change returns a new token for the
+  tab it was made in). The account's random id stays, so history and the watchlist are kept.
+  Tokens from before session numbers count as number 0.
 - **Tokens:** JWTs signed with `VIGIL_JWT_SECRET`, valid 60 minutes (`VIGIL_TOKEN_MINUTES`), kept
   in the browser's memory only. Each account has a random id the token carries: tokens of a
   deleted account stop working, also when the name is registered again.
@@ -898,7 +912,8 @@ on the site works without one; an account adds a History page.
 - **Where:** online (`VIGIL_USER_BUCKET`) in the private bucket `vigil-md-1792696816-users`:
   `users/<name>.json` and `history/<uid>/<kind>/…json` (under the account's random id, so a
   reused name never sees an old account's history); the runtime account needs Storage Object
-  User on it (creating, reading and deleting objects). On a laptop or in tests, SQLite
+  User on it (creating, reading, overwriting and deleting objects). A password or code change
+  rewrites `users/<name>.json` only if nobody changed it since it was read (otherwise "try again"). On a laptop or in tests, SQLite
   (`VIGIL_USER_DB`, default in memory).
 - **Online without `VIGIL_JWT_SECRET`** accounts are switched off (503 "Accounts are not available
   right now"), an error is logged, `/api/health` reports `"accounts": false`, and the deploy check
@@ -1107,6 +1122,25 @@ work: `filters.py` (parse and check), `data.py` (rows), `document.py` (what a fi
   `source_summary`: `maude_reports` and `recalls` as the page counts them (with filters: what
   matches), `enforcement` (how many of those recalls have an FDA enforcement report, from the
   index; no BigQuery) and `filtered`.
+- **Status at a glance** (since 2026-12-17): `/api/entity` and the filtered device JSON also
+  return `status`, over all of the entry's records (filters do not apply): `recalls` (`total`,
+  `open` = FDA status "Open, Classified", `completed`, `terminated`, and the most serious class,
+  first and latest date of the open and of the past recalls) and `reports` (MAUDE `total`,
+  `deaths`, `injuries`, `malfunctions`, first and latest year). The recall part comes from window
+  columns on the page's existing `entity_recalls` query: the same bytes (dry run 2026-12-17:
+  0.32 MB for a company, 0.39 MB for a product code, before and after), no extra query. Every
+  `/api/search` hit also carries `open_recalls` (of its recalls, how many are open; from the
+  index's `recall_links` and `recalls`, free; `null` on an index without them). Status words
+  in PROD (2026-12-17): recall Terminated 44,691, Open, Classified 14,806, Completed 440. Known
+  limit: search tags come from the index (rebuilt at each deploy), the page box from the
+  summary tables (rebuilt daily), so after a new recall the tag can lag the page until the
+  next deploy.
+- **Company of a device page** (since 2027-01-01): for a device, `/api/entity` also returns
+  `entity.company` (`entity_id`, `title`): the index's manufacturer entry of the device's
+  company (`company_norm`, which is the manufacturer entry's id). Left out when the company
+  has no page. The assistant uses it to offer the device and its company for the watchlist.
+  Two index lookups by key, no BigQuery. In the PROD index (built 2026-12-17) 200,379 of
+  340,427 devices (59%) have one; they hold 98% of the devices' MAUDE reports.
 - **"All records" file** (`/api/export/records`): deliberately small, at most 10 × 50 rows a
   sheet. Recalls: one `entity_recalls` query for all 10 results; enforcement: the index's
   `enforcement` table (no `scope_text`, which alone would read 0.365 GB); MAUDE: one

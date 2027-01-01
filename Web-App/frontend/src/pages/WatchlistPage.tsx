@@ -170,6 +170,14 @@ export function WatchlistPage() {
                 })}
               </ul>
             )}
+            {(["devices", "companies"] as Field[])
+              .filter((f) => ids(f, list).length >= list.limits[f] && hits.some((h) => fieldOf(h) === f))
+              .map((f) => (
+                <p key={f} className="hint" role="status">
+                  Your watchlist already has {list.limits[f]} {f}, the most it can hold. To add another, first remove
+                  one below.
+                </p>
+              ))}
           </section>
 
           {(["devices", "companies"] as Field[]).map((field) => (

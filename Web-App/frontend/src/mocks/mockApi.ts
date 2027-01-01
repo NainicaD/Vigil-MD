@@ -138,6 +138,15 @@ function mockToken(username: string): string {
   return `mock.${payload}.signature`;
 }
 
+/** A recovery code shaped like the API's (16 characters in groups of 4, no 0/O, 1/I/L). */
+function mockRecoveryCode(): string {
+  const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+  const raw = Array.from({ length: 16 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+  return raw.match(/.{4}/g)?.join("-") ?? raw;
+}
+
+const normalizeCode = (code: string) => code.replace(/[\s-]/g, "").toUpperCase();
+
 function tokenSubject(token: string): string | null {
   try {
     const sub: unknown = JSON.parse(atob(token.split(".")[1] ?? "")).sub;
@@ -166,8 +175,9 @@ export function createMockApi(
     return histories.get(key) ?? null;
   };
   // Keyed by lower-case username: names are unique regardless of case, as in the API.
-  const users = new Map<string, { user: User; password: string }>([
-    [MOCK_USER.username, { user: { username: MOCK_USER.username, full_name: MOCK_USER.full_name }, password: MOCK_USER.password }],
+  // code: the account's recovery code ("" for one made before codes, like the demo account).
+  const users = new Map<string, { user: User; password: string; code: string }>([
+    [MOCK_USER.username, { user: { username: MOCK_USER.username, full_name: MOCK_USER.full_name }, password: MOCK_USER.password, code: "" }],
   ]);
   const loggedOut = () => new ApiMessageError(401, "unauthorized", "Please log in again.");
   // Watchlists per lower-case username. Mock mode sends no e-mail: an address is "pending" until
@@ -198,8 +208,9 @@ export function createMockApi(
       const key = username.toLowerCase();
       if (users.has(key)) throw new ApiMessageError(409, "conflict", "That username is taken.");
       const user: User = { username, full_name: full_name || null };
-      users.set(key, { user, password });
-      return copy(user);
+      const code = mockRecoveryCode();
+      users.set(key, { user, password, code });
+      return { ...copy(user), recovery_code: code };
     },
 
     async login(username, password, { signal } = {}) {
@@ -216,7 +227,7 @@ export function createMockApi(
       const sub = tokenSubject(token);
       const found = sub ? users.get(sub.toLowerCase()) : undefined;
       if (!found) throw loggedOut();
-      return copy(found.user);
+      return { ...copy(found.user), has_recovery_code: !!found.code };
     },
 
     async search(query, { signal, limit = 10 }: CallOptions & { limit?: number } = {}) {
@@ -321,6 +332,37 @@ export function createMockApi(
       histories.delete(key);
       watchlists.delete(key);
       users.delete(key);
+    },
+
+    async resetPassword(username, recoveryCode, newPassword, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const found = users.get(username.trim().toLowerCase());
+      if (!found || !found.code || normalizeCode(found.code) !== normalizeCode(recoveryCode)) {
+        throw new ApiMessageError(401, "unauthorized", "Wrong username or recovery code.");
+      }
+      found.password = newPassword;
+      found.code = mockRecoveryCode();
+      return { recovery_code: found.code };
+    },
+
+    async newRecoveryCode(password, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const token = currentToken();
+      const found = users.get((token ? tokenSubject(token) : null)?.toLowerCase() ?? "");
+      if (!found) throw loggedOut();
+      if (found.password !== password) throw new ApiMessageError(401, "unauthorized", "Wrong password.");
+      found.code = mockRecoveryCode();
+      return { recovery_code: found.code };
+    },
+
+    async changePassword(currentPassword, newPassword, { signal } = {}) {
+      await sleep(authDelay, signal);
+      const token = currentToken();
+      const found = users.get((token ? tokenSubject(token) : null)?.toLowerCase() ?? "");
+      if (!found) throw loggedOut();
+      if (found.password !== currentPassword) throw new ApiMessageError(401, "unauthorized", "Wrong password.");
+      found.password = newPassword;
+      return { access_token: mockToken(found.user.username), token_type: "bearer" };
     },
 
     async watchlist({ signal } = {}) {

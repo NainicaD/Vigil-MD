@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { failureMessage } from "../api/errors";
 import { AccountCreatedError, useAuth } from "../auth/authStore";
+import { RecoveryCodeSaver } from "../components/RecoveryCodeSaver";
 import { SIGNUP_PRIVACY } from "../auth/privacy";
 import {
   FULL_NAME_MAX_LENGTH,
@@ -32,8 +33,29 @@ export function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** The new account's recovery code, shown once before going on; memory only. */
+  const [code, setCode] = useState<string | null>(null);
+  const [codeSaved, setCodeSaved] = useState(false);
 
-  if (user && !busy) return <Navigate to={next} replace />;
+  if (user && !busy && !code) return <Navigate to={next} replace />;
+
+  if (code && !codeSaved) {
+    return (
+      <div className="page auth-page">
+        <RecoveryCodeSaver
+          code={code}
+          username={form.username.trim()}
+          heading="h1"
+          intro="Your account has been created."
+          doneLabel={created ? "Continue to log in" : "Continue"}
+          onDone={() => {
+            setCodeSaved(true);
+            if (!created) navigate(next, { replace: true });
+          }}
+        />
+      </div>
+    );
+  }
 
   if (created) {
     return (
@@ -66,11 +88,13 @@ export function RegisterPage() {
     }
     setBusy(true);
     try {
-      await register({ username: form.username.trim(), password: form.password, full_name: form.fullName.trim() || null });
-      navigate(next, { replace: true });
+      setCode(await register({ username: form.username.trim(), password: form.password, full_name: form.fullName.trim() || null }));
+      setBusy(false);
     } catch (err) {
-      if (err instanceof AccountCreatedError) setCreated(true);
-      else setError(failureMessage(err));
+      if (err instanceof AccountCreatedError) {
+        setCode(err.recoveryCode);
+        setCreated(true);
+      } else setError(failureMessage(err));
       setBusy(false);
     }
   }

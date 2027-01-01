@@ -91,6 +91,10 @@ describe("WatchlistPage", () => {
     await userEvent.type(await screen.findByLabelText("Search"), "acme");
     expect(await screen.findByRole("button", { name: "Add AcmeAir CPAP" })).toHaveTextContent("List full");
     expect(screen.getByRole("button", { name: "Add AcmeAir CPAP" })).toBeDisabled();
+    expect(screen.getByText(/the most it can hold/)).toHaveTextContent(
+      "Your watchlist already has 20 devices, the most it can hold. To add another, first remove one below.",
+    );
+    expect(screen.getByRole("button", { name: "Add Acme Co." })).toBeEnabled();   // companies have room
   });
 
   it("sends a confirmation link and shows the API's error", async () => {

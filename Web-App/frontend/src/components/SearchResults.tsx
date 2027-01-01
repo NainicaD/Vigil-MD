@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { ENTITY_KINDS, type EntityKind, type PmaHit, type SearchHit } from "../api/types";
 import { KIND_LABEL, formatNumber, formatReports, resultsHeading } from "../lib/format";
 import { decisionLabel } from "../lib/premarket";
+import { recallTagText } from "../lib/recallTag";
 import { paths } from "../routes";
 
 export const NO_RESULTS_MESSAGE = "Nothing found. Try the brand name, the company or the 3-letter product code.";
@@ -91,6 +92,7 @@ function HitItem({ hit, onOpen }: { hit: SearchHit; onOpen?: () => void }) {
         <span className="tag">{kind}</span>
         <span className="hit-title">{hit.title}</span>
         {hit.subtitle && <span className="hit-subtitle">{hit.subtitle}</span>}
+        <RecallTag hit={hit} />
         {(reports || hasSources) && (
           <span className="hit-reports hit-sources">
             {reports && <Source name="MAUDE" value={reports} />}
@@ -101,6 +103,12 @@ function HitItem({ hit, onOpen }: { hit: SearchHit; onOpen?: () => void }) {
       </Link>
     </li>
   );
+}
+
+function RecallTag({ hit }: { hit: SearchHit }) {
+  const text = recallTagText(hit);
+  if (!text) return null;
+  return <span className={hit.open_recalls ? "recall-tag recall-tag-open" : "recall-tag"}>{text}</span>;
 }
 
 /** One source's count on a result, labelled with the source ("MAUDE 1,234 reports"). */

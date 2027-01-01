@@ -18,6 +18,7 @@ from device_search import build_index as bi
 from device_search.search import DeviceIndex
 from export import data, document, filters, pdf, xlsx
 from query_layer import backend as ql_backend
+from query_layer import queries
 from tests import test_answer, test_device_search
 
 TODAY = dt.date(2026, 11, 25)
@@ -713,3 +714,59 @@ def test_the_index_gives_right_answers_to_many_threads_at_once(index):
         t.join()
     assert not errors, f"{len(errors)} errors, e.g. {errors[:3]}"
     assert not wrong, f"{len(wrong)} wrong answers"
+
+
+# ── status box: open recalls in the search list, status on the page ──────────
+
+def test_search_hits_say_how_many_of_their_recalls_are_still_open(tmp_path):
+    """The DreamStation linked to one terminated (0), one open (900, "Open, Classified") and
+    one completed (901) recall: 1 open. Its company, linked to 0 only: 0, not None."""
+    path = tmp_path / "status.sqlite"
+    rows, udis = bi.entity_rows(test_device_search.CATALOG, test_device_search.DEVICE_DETAILS,
+                                test_device_search.ALIASES)
+    recalls, _ = bi.recall_rows(FIXTURE_RECALLS, bi.load_categories())
+    links = ([{"entity_type": "device", "entity_id": DEV, "recall_number": n}
+              for n in ("Z-0000-2024", "Z-0900-2024", "Z-0901-2024")]
+             + [{"entity_type": "manufacturer", "entity_id": FIXTURE_COMPANY["entity_id"],
+                 "recall_number": "Z-0000-2024"}])
+    bi.write_index(path, rows, udis, {"dataset": "test"}, recalls, [], bi.link_rows(links))
+    bot, _, _ = test_answer.make_bot(["counts"])
+    bot.index = DeviceIndex.open(path)
+    c = TestClient(api.create_app(bot=bot, dataset="vigil_md_test"))
+    hits = c.get("/api/search?q=respironics").json()["hits"]
+    by_id = {h["entity_id"]: h["open_recalls"] for h in hits}
+    assert by_id[DEV] == 1 and by_id[FIXTURE_COMPANY["entity_id"]] == 0
+    assert all(h["open_recalls"] == 0 for h in hits if h["entity_id"] not in (DEV,))
+
+
+def test_open_recalls_are_unknown_without_the_recall_tables(tmp_path):
+    path = tmp_path / "old.sqlite"
+    rows, udis = bi.entity_rows(test_device_search.CATALOG, test_device_search.DEVICE_DETAILS,
+                                test_device_search.ALIASES)
+    bi.write_index(path, rows, udis, {"dataset": "test"})
+    con = sqlite3.connect(path)
+    con.execute("DROP TABLE recall_links")
+    con.commit()
+    con.close()
+    idx = DeviceIndex.open(path)
+    assert all(h.open_recalls is None for h in idx.open_recalls(idx.search("dreamstation")))
+
+
+def test_the_filtered_page_keeps_the_status_of_all_records(index_path):
+    status = {"status_open": 1, "status_completed": 0, "status_terminated": 59,
+              "status_open_class": "Class I", "status_open_first": dt.date(2025, 3, 14),
+              "status_open_latest": dt.date(2025, 3, 14), "status_past_class": "Class II",
+              "status_past_first": dt.date(2015, 1, 1), "status_past_latest": dt.date(2024, 1, 1)}
+    recall_rows = [{"recall_number": f"Z-{n:04d}-2024", "recall_class": "Class II",
+                    "record_date": dt.date(2024, 1, 1 + n), "recall_status": "Terminated",
+                    "product": "DreamStation", "firm": "Respironics", "reason_text": "foam",
+                    "root_cause": "Device Design", "action": "Replace.", "matched_by": "device_name",
+                    "total_recalls": 60, **status} for n in range(3)]
+    c, _ = client(index_path, fake=test_answer.FakeClient(rows={"recalls": recall_rows}))
+    page = c.get(f"/api/export/entity/device/{DEV}?format=json&class=i").json()
+    assert page["recalls"]["total"] == 0                       # no Class I among the rows
+    assert page["status"]["recalls"]["open"] == 1 and page["status"]["recalls"]["total"] == 60
+    assert page["status"]["recalls"]["open_first"] == "2025-03-14"
+    unfiltered = c.get(f"/api/entity/device/{DEV}").json()
+    assert unfiltered["status"] == page["status"]
+    assert not set(unfiltered["recalls"]["shown"][0]) & set(queries.RECALL_WINDOW_COLUMNS)

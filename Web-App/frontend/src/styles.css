@@ -1460,6 +1460,44 @@ a.ranking-row:focus-visible .ranking-title {
   flex-shrink: 0;
 }
 
+/* Watchlist offer on a device or company page (components/chat/WatchOffer.tsx): above the log,
+   neutral like the rest of the panel. */
+.watch-offer {
+  display: grid;
+  gap: 8px;
+  margin: 12px 16px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 0.9rem;
+  flex-shrink: 0;
+}
+.watch-offer p {
+  margin: 0;
+}
+.watch-offer-title {
+  font-weight: 600;
+}
+.watch-offer-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.watch-offer-items .btn {
+  text-align: left;
+  white-space: normal;
+}
+.watch-offer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .chat-log {
   flex: 1;
   min-height: 0;
@@ -1842,4 +1880,127 @@ a.ranking-row:focus-visible .ranking-title {
 }
 .recall-scroll-top > div {
   height: 1px;
+}
+
+/* "At a glance" on entity pages: plain answers first, FDA terms folded away. Neutral on purpose
+ * (see the top of this file): the open recall stands out by its words and weight, not a colour. */
+.status-box {
+  margin: 16px 0;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.status-title {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+.status-part {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.status-part h3 {
+  margin: 0 0 4px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.status-part p {
+  margin: 2px 0;
+}
+.status-answer {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.status-you ul,
+.status-words {
+  margin: 4px 0 0;
+  padding-left: 1.2rem;
+}
+.status-details {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.status-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.status-facts {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  margin: 10px 0;
+}
+.status-facts dt {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.status-facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+/* On a search result: same neutral look as the other labels; an open recall is bold. */
+.recall-tag {
+  justify-self: start;
+  font-size: 0.8rem;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 1px 8px;
+}
+.recall-tag-open {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+/* ---- recovery code (sign-up, forgot password, History → Account) ----
+   Neutral like the rest of the account pages: no colour, the code in a large monospace box. */
+.recovery-code {
+  display: grid;
+  gap: 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 24px;
+  box-shadow: var(--shadow-lg);
+}
+.recovery-code > :is(h1, h2, h3) {
+  margin: 0;
+}
+.recovery-code p {
+  margin: 0;
+}
+.recovery-code-value code {
+  display: block;
+  padding: 14px 12px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.recovery-code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.recovery-code-rules {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 4px;
+}
+.history-account .auth-form {
+  margin-top: 1rem;
+  box-shadow: none;
+}
+.history-account .auth-form h3 {
+  margin: 0;
 }

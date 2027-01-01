@@ -115,6 +115,7 @@ class Hit:
     data: dict = field(default_factory=dict)
     recalls: int = 0                # recalls linked to the entry (entity_recalls), index v4+
     enforcement: int = 0            # of those, with an FDA enforcement record
+    open_recalls: int | None = None  # of those, still open (FDA status "Open, …"); open_recalls()
 
 
 @dataclass
@@ -309,6 +310,26 @@ class DeviceIndex:
         elif has_links:
             out["recalls"] = out["enforcement"] = 0
         return out
+
+    def open_recalls(self, hits: list[Hit]) -> list[Hit]:
+        """The hits with open_recalls set: how many of each hit's linked recalls are still open
+        (FDA recall status "Open, Classified"), for the "Recall still going on" tag in the
+        search list. One query over the hits' recall links. An index without recall links or
+        the recalls table leaves None (unknown, not 0)."""
+        has = {r[0] for r in self.con.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' "
+            "AND name IN ('recall_links', 'recalls')")}
+        if not hits or has != {"recall_links", "recalls"}:
+            return hits
+        ids = [h.id for h in hits]
+        counts = dict(self.con.execute(
+            f"SELECT l.entry_id, COUNT(DISTINCT l.recall_number) FROM recall_links AS l "
+            f"JOIN recalls AS r ON r.recall_number = l.recall_number "
+            f"WHERE l.entry_id IN ({','.join('?' * len(ids))}) AND r.recall_status LIKE 'Open%' "
+            f"GROUP BY l.entry_id", ids).fetchall())
+        for h in hits:
+            h.open_recalls = int(counts.get(h.id, 0))
+        return hits
 
     def search(self, text: str, limit: int = 10, candidates: int = 3000) -> list[Hit]:
         """Ranked hits for free text (a search box query or the device words of a question).

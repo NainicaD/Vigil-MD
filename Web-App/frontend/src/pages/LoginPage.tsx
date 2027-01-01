@@ -77,6 +77,11 @@ export function LoginPage() {
             <input type="checkbox" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
             Show password
           </label>
+          <p className="field-hint">
+            <Link to={paths.forgotPassword()} state={location.state}>
+              Forgot password?
+            </Link>
+          </p>
         </div>
 
         {error && (
