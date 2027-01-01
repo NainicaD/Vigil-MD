@@ -36,12 +36,21 @@ function EntityView({ kind, entityId }: { kind: EntityKind; entityId: string }) 
   const data = state.status === "done" ? state.data : state.status === "loading" ? state.previous : undefined;
 
   const title = data ? data.entity.title || entityId : null;
+  const company = data?.entity.company ?? null;
+  const companyId = company?.entity_id ?? null;
+  const companyTitle = company?.title ?? null;
+  const watchable = !!data && data.entity.found;
 
   // On a device page the assistant sends this entity, so the bot skips its own search
   // (handover §3). Cleared when leaving the page.
   useEffect(() => {
-    setPageEntity({ entity: { entity_type: kind, entity_id: entityId }, title: title ?? entityId });
-  }, [kind, entityId, title, setPageEntity]);
+    setPageEntity({
+      entity: { entity_type: kind, entity_id: entityId },
+      title: title ?? entityId,
+      company: companyId && companyTitle ? { entity_id: companyId, title: companyTitle } : null,
+      watchable,
+    });
+  }, [kind, entityId, title, companyId, companyTitle, watchable, setPageEntity]);
   useEffect(() => () => setPageEntity(null), [setPageEntity]);
   useEffect(() => {
     document.title = title ? `${title} · Vigil MD` : "Vigil MD";

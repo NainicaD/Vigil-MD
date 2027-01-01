@@ -2,7 +2,8 @@
 
   GET  /api/health                       service, dataset and fingerprints (no BigQuery)
   GET  /api/search?q=<text>&limit=10     search box hits (local index, no BigQuery)
-  GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity
+  GET  /api/entity/<kind>/<entity_id>    a device page: device_summary() of one entity; a device's
+                                         entity.company names its company page (index, no BigQuery)
   GET  /api/pma/<number>                 a PMA page: the approval, supplements, devices (index)
   POST /api/answer                       {"question": "...", "entity": null | {...},
                                           "context": null | {...}} -> an answer
@@ -99,6 +100,22 @@ def warm_up(open_bot, sink=events.stdout_sink) -> dict:
     times = {k: round(v, 2) for k, v in times.items()}
     sink({"event": "startup", "seconds": times})
     return times
+
+
+def page_company(index, entity_id: str) -> dict | None:
+    """{"entity_id", "title"} of a device's company page, for the assistant's watchlist offer:
+    the index's manufacturer entry of the device's company (manufacturer ids are the company's
+    normalized name). None when the company has no page or the index can't say."""
+    get = getattr(index, "get", None)
+    if get is None:
+        return None
+    try:
+        device = get(f"device|{entity_id}")
+        company = get(f"manufacturer|{device.company_norm}") if device and device.company_norm else None
+    except Exception:  # pylint: disable=broad-except
+        logging.exception("company lookup failed")      # the page works without it
+        return None
+    return {"entity_id": company.entity_id, "title": company.title} if company else None
 
 
 def public(obj):
@@ -403,6 +420,10 @@ def create_app(bot: pipeline.Chatbot | None = None, dataset: str | None = None,
         page["source_summary"] = source_summary(bot_, page, kind, entity_id)
         page = public(page)
         info = page.get("entity") or {}
+        if kind == "device" and info and info.get("found", True):
+            company = page_company(bot_.index, entity_id)
+            if company:
+                info["company"] = company
         if info.get("found", True):
             remember(background, username, "views", {
                 "kind": kind, "entity_id": entity_id, "title": info.get("title"),

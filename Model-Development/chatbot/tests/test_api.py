@@ -103,6 +103,68 @@ def test_entity_page_has_its_premarket_section():
     assert body["premarket"]["shown"][0]["decision_date"] == "1997-06-01"
 
 
+class IndexWithEntries(FakeSearchIndex):
+    """FakeSearchIndex plus get() over fixed entries (DeviceIndex.get: key "kind|entity_id")."""
+
+    def __init__(self, resolution, entries):
+        super().__init__(resolution)
+        self.entries = entries
+
+    def get(self, key):
+        if isinstance(self.entries, Exception):
+            raise self.entries
+        return self.entries.get(key)
+
+
+def page_with_index(entries):
+    bot, _, _ = test_answer.make_bot(["counts"])
+    bot.index = IndexWithEntries(search.Resolution("resolved", [test_answer.hit()], "dreamstation"),
+                                 entries)
+    c = TestClient(api.create_app(bot=bot, dataset="vigil_md_test", event_sink=lambda e: None))
+    return c.get(f"/api/entity/device/{DEV}")
+
+
+def company_hit():
+    return search.Hit("manufacturer|respironics", "manufacturer", "respironics",
+                      "Respironics, Inc.", "BZD", 50000, 0, 0, ["BZD"], "respironics", 1.0)
+
+
+def device_hit(company_norm="respironics"):
+    h = test_answer.hit()
+    h.company_norm = company_norm
+    return h
+
+
+def test_device_page_names_its_company_page():
+    r = page_with_index({f"device|{DEV}": device_hit(), "manufacturer|respironics": company_hit()})
+    assert r.status_code == 200
+    assert r.json()["entity"]["company"] == {"entity_id": "respironics", "title": "Respironics, Inc."}
+
+
+def test_device_page_without_a_company_page_has_no_company():
+    r = page_with_index({f"device|{DEV}": device_hit("unknown co")})
+    assert r.status_code == 200 and "company" not in r.json()["entity"]
+    r = page_with_index({f"device|{DEV}": device_hit(None)})
+    assert r.status_code == 200 and "company" not in r.json()["entity"]
+    r = page_with_index({})                       # the device is not in the index
+    assert r.status_code == 200 and "company" not in r.json()["entity"]
+
+
+def test_device_page_works_when_the_company_lookup_fails():
+    r = page_with_index(RuntimeError("index broken"))
+    assert r.status_code == 200 and "company" not in r.json()["entity"]
+
+
+def test_only_device_pages_get_a_company():
+    bot, _, _ = test_answer.make_bot(["counts"])
+    entries = {"manufacturer|respironics": company_hit()}
+    bot.index = IndexWithEntries(search.Resolution("resolved", [test_answer.hit()], "x"), entries)
+    c = TestClient(api.create_app(bot=bot, dataset="vigil_md_test", event_sink=lambda e: None))
+    assert api.page_company(bot.index, "respironics") is None   # no device entry of that id
+    r = c.get("/api/entity/manufacturer/respironics")
+    assert r.status_code == 200 and "company" not in (r.json().get("entity") or {})
+
+
 def test_unknown_entity_kind_is_404_json():
     c, bq = client()
     r = c.get(f"/api/entity/gadget/{DEV}")

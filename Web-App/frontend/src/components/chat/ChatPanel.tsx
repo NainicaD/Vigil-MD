@@ -4,6 +4,7 @@ import { MAX_QUESTION_LENGTH, type Suggestion } from "../../api/types";
 import { contextAbout, useChat } from "../../chat/chatStore";
 import { BotReply } from "./BotReply";
 import { SuggestionButtons } from "./SuggestionButtons";
+import { WatchOffer } from "./WatchOffer";
 
 export const CHAT_TOGGLE_ID = "chat-toggle";
 
@@ -205,6 +206,8 @@ export function ChatPanel() {
           "Ask about a device, a company or an FDA product code."
         )}
       </p>
+
+      <WatchOffer onNavigate={closeOnPhone} />
 
       <div className="chat-log" aria-live="polite" aria-relevant="additions">
         {turns.length === 0 && (

@@ -16,6 +16,7 @@ import {
   type AnswerContext,
   type AnswerEntity,
   type AnswerResponse,
+  type EntityRef,
   type SearchMatch,
   type Suggestion,
 } from "../api/types";
@@ -67,6 +68,11 @@ export type Turn =
 export interface PageEntity {
   entity: AnswerEntity;
   title: string;
+  /** A device page: the device's company page, if it has one (offered for the watchlist). */
+  company?: EntityRef | null;
+  /** The page's data has loaded and the entry has data: the assistant may offer to add it to
+   * the watchlist (before that, the title is only the id). */
+  watchable?: boolean;
 }
 
 export interface ChatController {
@@ -93,6 +99,10 @@ export interface ChatController {
   setWidth: (width: number | null) => void;
   pageEntity: PageEntity | null;
   setPageEntity: (entity: PageEntity | null) => void;
+  /** Pages ("kind|entity_id") whose watchlist offer the visitor closed ("Not now"). In memory
+   * only: the offer comes back after a reload. */
+  watchOfferHidden: string[];
+  hideWatchOffer: (key: string) => void;
 }
 
 export const ChatContext = createContext<ChatController | null>(null);
@@ -109,6 +119,11 @@ export function useChatController(): ChatController {
   const [wide, setWide] = useState(false);
   const [width, setWidth] = useState<number | null>(null);
   const [pageEntity, setPageEntity] = useState<PageEntity | null>(null);
+  const [watchOfferHidden, setWatchOfferHidden] = useState<string[]>([]);
+  const hideWatchOffer = useCallback(
+    (key: string) => setWatchOfferHidden((keys) => (keys.includes(key) ? keys : [...keys, key])),
+    [],
+  );
   const nextId = useRef(1);
   const busy = useRef(false);
   /** The last finished turn (one turn back), for the next question's context. */
@@ -187,5 +202,7 @@ export function useChatController(): ChatController {
     setWidth,
     pageEntity,
     setPageEntity,
+    watchOfferHidden,
+    hideWatchOffer,
   };
 }

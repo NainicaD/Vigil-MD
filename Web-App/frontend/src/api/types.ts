@@ -197,6 +197,12 @@ export interface PmaRecord {
 
 // ---------------------------------------------------------------- GET /api/entity/<kind>/<id>
 
+/** A page of the site named by its id and title (e.g. a device's company page). */
+export interface EntityRef {
+  entity_id: string;
+  title: string;
+}
+
 export interface EntityInfo {
   type: EntityKind;
   id: string;
@@ -205,6 +211,8 @@ export interface EntityInfo {
   title?: string | null;
   subtitle?: string | null;
   product_codes?: string[] | null;
+  /** Devices only: the device's company page, when its company has one. */
+  company?: EntityRef | null;
 }
 
 export interface Counts {

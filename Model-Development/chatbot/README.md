@@ -1135,6 +1135,12 @@ work: `filters.py` (parse and check), `data.py` (rows), `document.py` (what a fi
   limit: search tags come from the index (rebuilt at each deploy), the page box from the
   summary tables (rebuilt daily), so after a new recall the tag can lag the page until the
   next deploy.
+- **Company of a device page** (since 2027-01-01): for a device, `/api/entity` also returns
+  `entity.company` (`entity_id`, `title`): the index's manufacturer entry of the device's
+  company (`company_norm`, which is the manufacturer entry's id). Left out when the company
+  has no page. The assistant uses it to offer the device and its company for the watchlist.
+  Two index lookups by key, no BigQuery. In the PROD index (built 2026-12-17) 200,379 of
+  340,427 devices (59%) have one; they hold 98% of the devices' MAUDE reports.
 - **"All records" file** (`/api/export/records`): deliberately small, at most 10 × 50 rows a
   sheet. Recalls: one `entity_recalls` query for all 10 results; enforcement: the index's
   `enforcement` table (no `scope_text`, which alone would read 0.365 GB); MAUDE: one
